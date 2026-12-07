@@ -14,10 +14,10 @@ const dict = {
   profile: ["Profile", "පැතිකඩ"],
   admin: ["Admin", "පරිපාලක"],
   tagline: ["Learn Maths with Passion", "ආශාවෙන් ගණිතය ඉගෙන ගනිමු"],
-  heroTitle: ["Combined Maths, felt — not memorised.", "සංයුක්ත ගණිතය — කටපාඩම් නොව, හැඟීමෙන්."],
+  heroTitle: ["Build an intuition for Combined Maths.", "සංයුක්ත ගණිතය · කටපාඩම් නොව, හැඟීමෙන්."],
   heroSub: [
     "A/L Combined Mathematics with one tutor, one method and a classroom that refuses to be boring.",
-    "එක් ගුරුවරයෙක්, එක් ක්‍රමයක් — උසස් පෙළ සංයුක්ත ගණිතය අලුත් විදියට.",
+    "එක් ගුරුවරයෙක්, එක් ක්‍රමයක් · උසස් පෙළ සංයුක්ත ගණිතය අලුත් විදියට.",
   ],
   login: ["Student login", "ශිෂ්‍ය පිවිසුම"],
   joinGroup: ["Join WhatsApp group", "WhatsApp සමූහයට එක්වන්න"],

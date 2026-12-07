@@ -1,17 +1,19 @@
 import { Moon, Sun, Sigma } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { usePrefs } from "@/lib/prefs";
+import { useAcademy } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 
 export function Logo({ compact = false }: { compact?: boolean }) {
+  const { brand } = useAcademy();
   return (
-    <Link to="/" className="flex items-center gap-2.5">
+    <Link to="/" className="flex min-w-0 items-center gap-2.5">
       <span className="grid size-9 place-items-center rounded-xl bg-brand text-primary-foreground shadow-glow">
         <span className="font-display text-xl italic leading-none">∫</span>
       </span>
       {!compact && (
-        <span className="leading-tight">
-          <span className="block font-display text-lg font-semibold tracking-tight">Integral Academy</span>
+        <span className="min-w-0 leading-tight">
+          <span className="block truncate font-display text-lg font-semibold tracking-tight">{brand.name}</span>
           <span className="block text-[11px] uppercase tracking-[0.18em] text-muted-foreground">Combined Maths</span>
         </span>
       )}

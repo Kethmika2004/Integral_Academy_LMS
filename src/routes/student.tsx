@@ -1,0 +1,90 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { DemoLayout } from "@/components/ia/DemoLayout";
+import { useState } from "react";
+import { Tex } from "@/components/ia/Tex";
+import { Lightbulb, ArrowRight } from "lucide-react";
+import { isFirstReturn } from "@/lib/motion";
+import { useAcademy } from "@/lib/demo";
+import { Graph } from "@/components/ia/VelocityGraph";
+export const Route = createFileRoute("/student")({ component: Student });
+function Student() {
+  const { t } = useAcademy(),
+    [positive, setPositive] = useState(false),
+    [negative, setNegative] = useState(false),
+    [answer, setAnswer] = useState(""),
+    [result, setResult] = useState<"right" | "wrong" | "turn" | null>(null);
+  return (
+    <DemoLayout>
+      <div className="eyebrow">
+        <i />
+        {t("sample")}
+      </div>
+      <h1>{t("feed")}</h1>
+      <div className="workspaceGrid">
+        <article className="card challenge">
+          <div className="eyebrow">{t("mechanics")}</div>
+          <h2>{t("problem")}</h2>
+          <div className="equation"><Tex>{"v(t)=2-t, \\quad 0\\le t\\le4"}</Tex></div>
+          <p className="prompt">{t("question")}</p>
+          <div className="chart">
+            <Graph positive={positive} negative={negative} />
+          </div>
+          <div className="toggles">
+            {(
+              [
+                [positive, setPositive, "pos"],
+                [negative, setNegative, "neg"],
+              ] as const
+            ).map(([value, set, key]) => (
+              <label key={key}>
+                <input type="checkbox" checked={value} onChange={(e) => set(e.target.checked)} />
+                {t(key)}
+              </label>
+            ))}
+          </div>
+          <details>
+            <summary>{t("reading")}</summary>
+            <p>{t("graph")}</p>
+          </details>
+          <details>
+            <summary>{t("hint")}</summary>
+            <p>{t("hintText")}</p>
+          </details>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setResult(
+                isFirstReturn(Number(answer)) ? "right" : Number(answer) === 2 ? "turn" : "wrong",
+              );
+            }}
+          >
+            <label>
+              {t("answer")}
+              <input
+                type="number"
+                required
+                step="any"
+                min="0"
+                max="4"
+                value={answer}
+                onChange={(e) => {
+                  setAnswer(e.target.value);
+                  setResult(null);
+                }}
+              />
+            </label>
+            <button className="btn">
+              {t("check")} <ArrowRight size={16} />
+            </button>
+          </form>
+          <div role="status">{result && <p className="notice">{t(result)}</p>}</div>
+        </article>
+        <aside className="card note">
+          <Lightbulb />
+          <h3>{t("note")}</h3>
+          <p>{t("noteText")}</p>
+        </aside>
+      </div>
+    </DemoLayout>
+  );
+}

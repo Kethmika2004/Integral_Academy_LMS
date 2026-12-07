@@ -44,3 +44,18 @@ cd <repository-name>
 npm i
 npm run dev
 ```
+
+
+## Local Phase 1 review
+
+The original export at ee7742c contains the homepage. The numbered screens above describe the broader design brief. This branch adds /login (demo entry), /student (velocity challenge), and /admin (sample enrollment review and academy settings). Choose a role at demo entry without supplying credentials. Homepage tutor, contacts, class details, results and testimonials are prototype examples. The default academy name and motto are owner supplied. Changes and decisions are saved in this browser for this origin.
+
+From Windows PowerShell with Node 24 and npm installed:
+
+~~~powershell
+Set-Location "$env:USERPROFILE\OneDrive\Desktop\integral-island-academy"
+npm.cmd exec --yes --package=bun -- bun install --frozen-lockfile
+npm.cmd run dev -- --host 127.0.0.1 --port 5173 --strictPort
+~~~
+
+Open http://127.0.0.1:5173. Use Ctrl+C to stop. Run "npm.cmd test" and "npm.cmd run build" for verification. To replay the review queue from scratch, use a fresh private browsing window. The demo routes are public locally. Authentication, payments and server-side entitlements belong to a later phase.

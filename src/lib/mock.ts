@@ -27,8 +27,8 @@ export const testimonials = [
 ];
 
 export const upcoming = [
-  { title: "2027 Theory — Integration by Parts", day: "Sat", date: "Dec 12", time: "8:00 AM", place: "Colombo 07 Hall + Online", seats: 18 },
-  { title: "2026 Revision — Statics Marathon", day: "Sun", date: "Dec 13", time: "1:30 PM", place: "Online (Zoom)", seats: 42 },
+  { title: "2027 Theory · Integration by Parts", day: "Sat", date: "Dec 12", time: "8:00 AM", place: "Colombo 07 Hall + Online", seats: 18 },
+  { title: "2026 Revision · Statics Marathon", day: "Sun", date: "Dec 13", time: "1:30 PM", place: "Online (Zoom)", seats: 42 },
   { title: "2026 Paper Class #24", day: "Wed", date: "Dec 16", time: "4:00 PM", place: "Nugegoda Hall", seats: 9 },
 ];
 

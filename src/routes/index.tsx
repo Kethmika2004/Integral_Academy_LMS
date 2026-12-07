@@ -4,6 +4,7 @@ import { ArrowRight, CalendarDays, Clock, Lightbulb, Mail, MapPin, MessageCircle
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Avatar, LangSwitch, Logo, SectionTitle, ThemeToggle } from "@/components/ia/bits";
 import { RichTex, Tex } from "@/components/ia/Tex";
+import { useAcademy } from "@/lib/demo";
 import { usePrefs } from "@/lib/prefs";
 import { faqs, potd, results, stats, testimonials, tutor, upcoming } from "@/lib/mock";
 
@@ -58,7 +59,8 @@ function Counter({ to, suffix }: { to: number; suffix: string }) {
 }
 
 function Landing() {
-  const { t } = usePrefs();
+  const { t, lang } = usePrefs();
+  const {brand,motto}=useAcademy();
   const [showHint, setShowHint] = useState(false);
   const [showAns, setShowAns] = useState(false);
 
@@ -97,10 +99,10 @@ function Landing() {
         <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 pb-20 pt-14 md:pt-24 lg:grid-cols-[1.15fr_1fr]">
           <div className="animate-rise">
             <span className="glass inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium">
-              <span className="size-2 animate-pulse rounded-full bg-success" /> 2027 Theory enrolments open
+              <span className="size-2 animate-pulse rounded-full bg-success" /> {lang === "en" ? "Local demo · Sample academy details" : "දේශීය ආදර්ශය · ආදර්ශ ඇකඩමි විස්තර"}
             </span>
             <h1 className="mt-6 font-display text-5xl font-semibold leading-[1.02] tracking-tight md:text-7xl">
-              <span className="text-brand italic">{t("tagline")}</span>
+              <span className="text-brand italic">{motto}</span>
             </h1>
             <p className="mt-5 max-w-xl text-xl font-medium md:text-2xl">{t("heroTitle")}</p>
             <p className="mt-3 max-w-xl text-muted-foreground">{t("heroSub")}</p>
@@ -241,7 +243,7 @@ function Landing() {
       <section className="mx-auto max-w-7xl px-4 py-10">
         <div className="relative overflow-hidden rounded-[2rem] bg-brand p-8 text-primary-foreground md:p-12">
           <span aria-hidden className="absolute -right-6 -top-16 font-display text-[16rem] italic leading-none opacity-15">∫</span>
-          <h3 className="max-w-xl font-display text-3xl font-semibold md:text-4xl">Daily problems, class updates and revision tips — straight to WhatsApp.</h3>
+          <h3 className="max-w-xl font-display text-3xl font-semibold md:text-4xl">Get daily problems, class updates and revision tips on WhatsApp.</h3>
           <div className="mt-6 flex flex-wrap gap-3">
             <a href={WA_GROUP} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full bg-background px-5 py-3 font-semibold text-foreground"><MessageCircle className="size-4 text-success" />{t("joinGroup")}</a>
             <a href={WA_CHANNEL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full border border-primary-foreground/40 px-5 py-3 font-semibold"><Megaphone className="size-4" />{t("channel")}</a>
@@ -281,7 +283,7 @@ function Landing() {
       </section>
 
       <footer className="border-t border-border py-8 text-center text-sm text-muted-foreground">
-        © 2026 Integral Academy · {t("tagline")}
+        © 2026 {brand.name} · {motto}
       </footer>
     </div>
   );
