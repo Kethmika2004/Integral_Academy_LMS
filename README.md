@@ -1,14 +1,38 @@
-# Welcome to your Lovable project
+# Integral Island Academy
+
+Design a premium, one-of-a-kind web app UI called "Integral Academy" (tagline: "Learn Maths with Passion") for Advanced Level Combined Mathematics students in Sri Lanka, run by a single tutor. Build front-end only with realistic mock data. No backend needed.
+
+Screens:
+
+1. Public landing page: hero with tutor photo placeholder, name, class name, motto, animated math visuals (floating integrals, graphs, grid/particle effects), animated result counters, results/achievements gallery, testimonials, WhatsApp group and channel buttons, upcoming classes, "Problem of the Day" teaser, FAQ, contact.
+
+2. Login page (Student ID + password).
+
+3. Home feed after login: Instagram-style feed (posts, math questions with LaTeX, short-video reels, articles), a compact stories-style strip at the top showing the Top 3 students by average (avatar, name, average) plus admin announcement stories, reactions, comments, share to WhatsApp.
+
+4. Left side panel: Profile (top), Home, My Classes, Enrollments, Papers, Messages, Notifications, Settings. On mobile it becomes a bottom tab bar.
+
+5. Floating AI tutor chat button with quick actions: Explain, Short Note, Optimised Solution, Generate Questions. Chat shows equations and a graph.
+
+6. Profile page: avatar, wallpaper, marks history, trend chart vs class average, topic radar chart, badges.
+
+7. Enrollments page with a bank-slip upload step, Papers page, and group Messages page.
+
+8. Admin dashboard: pending approvals, student list, course management, moderation queue, stats cards.
+
+Style: modern, premium, creative, not generic. Deep navy and electric accents with a warm highlight color, glassmorphism touches, smooth micro-animations. Full dark and light themes with a toggle. Sinhala-friendly typography (Noto Sans Sinhala) and an English/Sinhala language switch. Fully responsive and mobile-first.
 
 This project was built with [Lovable](https://lovable.dev).
 
+**Live app**: https://integral-island-academy.lovable.app
+
 ## Build with Lovable
 
-Open your project in the [Lovable editor](https://lovable.dev) and keep building.
+Continue developing this project in the [Lovable editor](https://lovable.dev/projects/beb037a8-6639-439a-ba35-7ace4ea48d74).
 
 - **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: connect the project to GitHub and every change made in Lovable is committed straight to your repository.
-- **Full ownership**: this code is yours. Push to your repository and your changes sync back into Lovable, ready for your next prompt.
+- **Stay in sync**: every change made in Lovable is committed straight to this repository.
+- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
 
 ## Development
 
@@ -20,10 +44,3 @@ cd <repository-name>
 npm i
 npm run dev
 ```
-
-## Built with
-
-- TanStack Start
-- TypeScript
-- React
-- Tailwind CSS
