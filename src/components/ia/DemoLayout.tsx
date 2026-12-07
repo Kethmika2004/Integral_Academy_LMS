@@ -1,13 +1,15 @@
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Logo, LangSwitch, ThemeToggle } from "./bits";
 import { useAcademy } from "@/lib/demo";
 import "./demo.css";
 
 export function DemoLayout({ children }: { children: ReactNode }) {
   const { t } = useAcademy();
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   return (
-    <>
+    <div inert={!ready} aria-busy={!ready}>
       <header className="glass sticky top-0 z-40 border-x-0 border-t-0">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-3">
           <Logo />
@@ -24,6 +26,6 @@ export function DemoLayout({ children }: { children: ReactNode }) {
           <Link to="/login">{t("entry")}</Link>
         </nav>
       </main>
-    </>
+    </div>
   );
 }
