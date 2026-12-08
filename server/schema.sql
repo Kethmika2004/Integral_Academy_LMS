@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS inbox (
 CREATE TABLE IF NOT EXISTS batch (id serial PRIMARY KEY, name text UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS course (id serial PRIMARY KEY, batch int NOT NULL REFERENCES batch, name text NOT NULL, UNIQUE(batch,name));
 CREATE TABLE IF NOT EXISTS month (id serial PRIMARY KEY, course int NOT NULL REFERENCES course, name text NOT NULL, price int NOT NULL CHECK(price>=0), instructions text NOT NULL, starts date NOT NULL, ends date NOT NULL CHECK(ends>=starts), UNIQUE(course,name));
-CREATE TABLE IF NOT EXISTS lesson (id serial PRIMARY KEY, month int NOT NULL REFERENCES month, title text NOT NULL, body text NOT NULL);
+CREATE TABLE IF NOT EXISTS lesson (id serial PRIMARY KEY, month int NOT NULL REFERENCES month, title text NOT NULL, body text NOT NULL, video_url text NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS enrollment (
  id serial PRIMARY KEY, student bigint NOT NULL REFERENCES account, month int NOT NULL REFERENCES month,
  amount int NOT NULL, instructions text NOT NULL, slip bytea NOT NULL, status text NOT NULL DEFAULT 'pending'

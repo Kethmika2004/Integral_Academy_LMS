@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { BookOpen, ReceiptText } from "lucide-react";
+import { BookOpen, PlayCircle, ReceiptText } from "lucide-react";
 import { DemoLayout } from "./DemoLayout";
 import { useData, useWords, Submit, Field, Wait, statusName } from "./Forms";
-import { call, type StudentData } from "@/lib/client";
+import { call, type LessonDetail, type StudentData } from "@/lib/client";
 async function encoded(file: FormDataEntryValue | null) {
   if (!(file instanceof File) || file.size > 2000000 || file.size === 0) throw Error("image");
   return await new Promise<string>((resolve, reject) => {
@@ -15,7 +15,7 @@ async function encoded(file: FormDataEntryValue | null) {
 export function Learning({ classes = false }: { classes?: boolean }) {
   const w = useWords(),
     { data, error, refresh } = useData<StudentData>("student-data"),
-    [opened, setOpened] = useState<{ title: string; body: string } | null>(null);
+    [opened, setOpened] = useState<LessonDetail | null>(null);
   return (
     <DemoLayout area="student">
       <div className="eyebrow">{w("Student workspace", "ශිෂ්‍ය අවකාශය")}</div>
@@ -23,7 +23,7 @@ export function Learning({ classes = false }: { classes?: boolean }) {
       {!data ? (
         <Wait error={error} retry={refresh} />
       ) : classes ? (
-        <section className="card">
+        <section className="card animate-rise">
           <BookOpen className="text-primary" />
           <h2>{w("Available lessons", "ලබාගත හැකි පාඩම්")}</h2>
           {!data.lessons.length && (
@@ -35,20 +35,40 @@ export function Learning({ classes = false }: { classes?: boolean }) {
             </p>
           )}
           {data.lessons.map((l) => (
-            <div key={l.id}>
-              <p>{l.month_name}</p>
+            <div key={l.id} className="mb-4 border-b border-border pb-4 last:border-b-0">
+              <p className="flex flex-wrap items-center gap-2">
+                <span>{l.month_name}</span>
+                {l.has_video && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2.5 py-0.5 text-xs font-semibold text-primary">
+                    <PlayCircle className="size-3.5" />
+                    {w("YouTube recording", "YouTube පටිගත කිරීම")}
+                  </span>
+                )}
+              </p>
               <Submit
                 label={l.title}
                 run={async () => {
                   setOpened(null);
-                  setOpened(await call("lesson?id=" + l.id));
+                  setOpened(await call<LessonDetail>("lesson?id=" + l.id));
                 }}
               />
             </div>
           ))}
           {opened && (
-            <article className="notice">
+            <article className="notice animate-rise space-y-4">
               <h3>{opened.title}</h3>
+              {opened.video_id && (
+                <div className="aspect-video w-full overflow-hidden rounded-2xl border border-border bg-background shadow-glow">
+                  <iframe
+                    src={`https://www.youtube-nocookie.com/embed/${opened.video_id}?rel=0&modestbranding=1`}
+                    title={opened.title}
+                    className="size-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
+                  />
+                </div>
+              )}
               <p className="whitespace-pre-wrap">{opened.body}</p>
             </article>
           )}

@@ -137,6 +137,21 @@ describe("Phase 2 catalog, private bank slips, review decisions, and entitlement
     const [month] = await sql<{ id: number }[]>`select id from month where name = 'January Kinematics'`;
     const monthId = month!.id;
 
+    // Invalid YouTube URL is rejected
+    const badVideo = await post(
+      "new-lesson",
+      {
+        month: monthId,
+        title: "Bad Video Lesson",
+        body: "Notes",
+        video_url: "https://evil.example.test/watch?v=dQw4w9WgXcQ",
+      },
+      ownerCookie,
+    );
+    expect(badVideo.status).toBe(400);
+    expect(badVideo.json.error).toBe("video");
+
+    // Valid YouTube link is normalized and saved on the lesson
     expect(
       (
         await post(
@@ -145,6 +160,7 @@ describe("Phase 2 catalog, private bank slips, review decisions, and entitlement
             month: monthId,
             title: "Velocity-Time Signed Area",
             body: "Displacement equals the signed area under v(t).",
+            video_url: "https://youtu.be/dQw4w9WgXcQ",
           },
           ownerCookie,
         )
@@ -238,10 +254,14 @@ describe("Phase 2 catalog, private bank slips, review decisions, and entitlement
       ).status,
     ).toBe(200);
 
-    // Only approved Student A can open the lesson
+    // Only approved Student A can open the lesson and receive the YouTube video ID
     const lessonA = await get(`lesson?id=${lessonId}`, studentACookie);
     expect(lessonA.status).toBe(200);
     expect(lessonA.json.body).toContain("signed area");
+    expect(lessonA.json.video_id).toBe("dQw4w9WgXcQ");
+    expect(lessonA.json.video_url).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    const studentAData = await get("student-data", studentACookie);
+    expect(studentAData.json.lessons[0].has_video).toBe(true);
     expect((await get(`lesson?id=${lessonId}`, studentBCookie)).status).toBe(403);
     expect((await get("student-data", studentBCookie)).json.lessons).toEqual([]);
 

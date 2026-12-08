@@ -199,6 +199,7 @@ try {
   await expect(l.getByRole("option", { name: month })).toHaveCount(1);
   await l.getByLabel("Priced month").selectOption({ label: month });
   await l.getByLabel("Lesson", { exact: true }).fill(title);
+  await l.getByLabel("YouTube recording link (optional)").fill("https://youtu.be/dQw4w9WgXcQ");
   await l
     .getByLabel("Lesson content")
     .fill("Displacement equals the signed area under the velocity graph.");
@@ -244,9 +245,13 @@ try {
   await expect(card(second).locator("strong")).toHaveText("Rejected");
   await shot(admin, "admin");
   await a.goto("/classes");
+  await expect(a.getByText("YouTube recording")).toBeVisible();
   await button(a, title).click();
   await expect(
     a.getByText("Displacement equals the signed area under the velocity graph."),
+  ).toBeVisible();
+  await expect(
+    a.locator('iframe[src*="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"]'),
   ).toBeVisible();
   assert.equal((await api(b, "lesson?id=" + lesson.id)).status(), 403);
   await sql`update month set ends=${date(-1)} where id=${lesson.month}`;

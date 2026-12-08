@@ -21,7 +21,7 @@ function Student() {
         {Route.useRouteContext().account.name}
       </div>
       <h1>{t("feed")}</h1>
-      <div className="workspaceGrid">
+      <div className="workspaceGrid animate-rise">
         <article className="card challenge">
           <div className="eyebrow">{t("mechanics")}</div>
           <h2>{t("problem")}</h2>

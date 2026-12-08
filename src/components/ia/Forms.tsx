@@ -41,6 +41,10 @@ const errors: Record<string, [string, string]> = {
     "Enter a reason for this decision.",
     "මෙම තීරණය සඳහා හේතුවක් ඇතුළත් කරන්න.",
   ],
+  video: [
+    "Enter a valid YouTube video link (for example https://youtu.be/...).",
+    "වලංගු YouTube වීඩියෝ සබැඳියක් ඇතුළත් කරන්න (උදා: https://youtu.be/...).",
+  ],
 };
 export function useError() {
   const w = useWords();

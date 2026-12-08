@@ -21,10 +21,38 @@ const id = (v) => {
   requireValue(Number.isSafeInteger(n) && n > 0);
   return n;
 };
+export function parseYouTubeId(raw) {
+  if (raw === undefined || raw === null) return "";
+  requireValue(typeof raw === "string", 400, "video");
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  requireValue(trimmed.length <= 300, 400, "video");
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new Problem(400, "video");
+  }
+  requireValue(["http:", "https:"].includes(url.protocol), 400, "video");
+  const host = url.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
+  let videoId = "";
+  if (host === "youtu.be") {
+    videoId = url.pathname.split("/").filter(Boolean)[0] || "";
+  } else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+    if (url.pathname === "/watch") {
+      videoId = url.searchParams.get("v") || "";
+    } else {
+      const parts = url.pathname.split("/").filter(Boolean);
+      if (["embed", "live", "shorts", "v"].includes(parts[0])) videoId = parts[1] || "";
+    }
+  }
+  requireValue(/^[A-Za-z0-9_-]{11}$/.test(videoId), 400, "video");
+  return videoId;
+}
 export const catalog = (sql) =>
   sql`select m.id,m.course,m.name,m.price,m.instructions,m.starts::text starts,m.ends::text ends,c.name course_name,b.name batch_name from month m join course c on c.id=m.course join batch b on b.id=c.batch order by m.starts,m.id`;
 export const validLessons = (sql, user) =>
-  sql`select l.id,l.title,l.month,m.name month_name from lesson l join month m on m.id=l.month join access_grant g on g.month=l.month where g.student=${user.id} and not g.revoked and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends order by l.id`;
+  sql`select l.id,l.title,l.month,m.name month_name,(l.video_url <> '') has_video from lesson l join month m on m.id=l.month join access_grant g on g.month=l.month where g.student=${user.id} and not g.revoked and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends order by l.id`;
 export async function school(sql, action, b, user) {
   const admin = ["owner", "admin"].includes(user.role);
   if (action === "student-data") {
@@ -38,9 +66,10 @@ export async function school(sql, action, b, user) {
   }
   if (action === "lesson") {
     const [l] =
-      await sql`select l.title,l.body from lesson l join month m on m.id=l.month join access_grant g on g.month=l.month where g.student=${user.id} and not g.revoked and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends and l.id=${id(b.id)}`;
+      await sql`select l.title,l.body,l.video_url from lesson l join month m on m.id=l.month join access_grant g on g.month=l.month where g.student=${user.id} and not g.revoked and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends and l.id=${id(b.id)}`;
     requireValue(l, 403, "denied");
-    return l;
+    const videoId = l.video_url ? parseYouTubeId(l.video_url) : "";
+    return { title: l.title, body: l.body, video_url: l.video_url, video_id: videoId };
   }
   if (action === "enroll" || action === "replace") {
     requireValue(!admin, 403, "denied");
@@ -75,9 +104,11 @@ export async function school(sql, action, b, user) {
   else if (action === "month") {
     requireValue(Number.isInteger(+b.price) && +b.price >= 0 && +b.price <= 10000000);
     await sql`insert into month(course,name,price,instructions,starts,ends) values(${id(b.course)},${text(b.name)},${+b.price},${text(b.instructions, 1000)},${text(b.starts, 10)},${text(b.ends, 10)})`;
-  } else if (action === "new-lesson")
-    await sql`insert into lesson(month,title,body) values(${id(b.month)},${text(b.title)},${text(b.body, 8000)})`;
-  else if (action === "brand-save")
+  } else if (action === "new-lesson") {
+    const videoId = parseYouTubeId(b.video_url);
+    const videoUrl = videoId ? "https://www.youtube.com/watch?v=" + videoId : "";
+    await sql`insert into lesson(month,title,body,video_url) values(${id(b.month)},${text(b.title)},${text(b.body, 8000)},${videoUrl})`;
+  } else if (action === "brand-save")
     await sql`update brand set name=${text(b.name, 64)},tagline=${text(b.tagline, 100)} where id`;
   else if (action === "review") {
     const status = b.status;

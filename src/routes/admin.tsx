@@ -48,7 +48,7 @@ function Admin() {
       {!data ? (
         <Wait error={error} retry={refresh} />
       ) : (
-        <div className="reviewGrid">
+        <div className="reviewGrid animate-rise">
           <aside className="card">
             <ClipboardList className="text-primary" />
             <h2>{w("Academy desk", "ඇකඩමි අංශය")}</h2>
@@ -83,6 +83,13 @@ function Admin() {
               <Submit label={w("Create lesson", "පාඩම සාදන්න")} run={(d) => send("new-lesson", d)}>
                 {options("month", mn, data.months)}
                 <Field name="title" label={ln} />
+                <Field
+                  name="video_url"
+                  type="url"
+                  required={false}
+                  placeholder="https://youtu.be/..."
+                  label={w("YouTube recording link (optional)", "YouTube පටිගත කිරීමේ සබැඳිය (විකල්ප)")}
+                />
                 <label>
                   {w("Lesson content", "පාඩම් අන්තර්ගතය")}
                   <textarea name="body" required maxLength={8000} />

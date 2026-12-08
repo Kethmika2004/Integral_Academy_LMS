@@ -12,9 +12,9 @@ import { faqs, potd, results, stats, testimonials, tutor, upcoming } from "@/lib
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Integral Academy — A/L Combined Maths in Sri Lanka" },
+      { title: "Integral Academy · A/L Combined Maths in Sri Lanka" },
       { name: "description", content: "Learn A/L Combined Mathematics with passion. Results, upcoming classes, Problem of the Day and WhatsApp groups." },
-      { property: "og:title", content: "Integral Academy — Learn Maths with Passion" },
+      { property: "og:title", content: "Integral Academy · Learn Maths with Passion" },
       { property: "og:description", content: "A/L Combined Mathematics classes in Sri Lanka, run by one passionate tutor." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -256,7 +256,7 @@ function Landing() {
               { i: Phone, l: "+94 77 123 4567" },
               { i: Mail, l: "hello@integralacademy.lk" },
               { i: MapPin, l: "No. 42, Ward Place, Colombo 07" },
-              { i: CalendarDays, l: "Office: Mon–Sat, 9 AM – 6 PM" },
+              { i: CalendarDays, l: "Office: Mon to Sat, 9 AM to 6 PM" },
             ].map(({ i: I, l }) => (
               <p key={l} className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-secondary"><I className="size-4 text-primary" /></span>{l}</p>
             ))}

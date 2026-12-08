@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 export type Lang = "en" | "si";
+export const reservedLocales = ["ta"] as const;
 type Theme = "dark" | "light";
 
 const dict = {

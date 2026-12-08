@@ -39,14 +39,14 @@ export function AccountScreen({ mode }: { mode: Mode }) {
   );
   return (
     <DemoLayout>
-      <section className="card mx-auto max-w-md shadow-glow">
+      <section className="card animate-rise mx-auto max-w-md shadow-glow">
         <Fingerprint className="mb-5 size-9 text-primary" />
         <p className="eyebrow">{w("Academy account", "ඇකඩමි ගිණුම")}</p>
         <h1>{title}</h1>
         {mode === "login" && (
           <p>
             {w(
-              "Students use their academy-issued student ID.",
+              "Students use their academy issued student ID.",
               "සිසුන් ඇකඩමියෙන් ලැබුණු ශිෂ්‍ය අංකය භාවිත කරන්න.",
             )}
           </p>

@@ -84,10 +84,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Integral Academy — Learn Maths with Passion" },
+      { title: "Integral Academy · Learn Maths with Passion" },
       { name: "description", content: "A/L Combined Mathematics classes in Sri Lanka with results, papers, a student feed and an AI tutor." },
       { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Integral Academy — Learn Maths with Passion" },
+      { property: "og:title", content: "Integral Academy · Learn Maths with Passion" },
       { property: "og:description", content: "A/L Combined Mathematics classes in Sri Lanka with results, papers, a student feed and an AI tutor." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

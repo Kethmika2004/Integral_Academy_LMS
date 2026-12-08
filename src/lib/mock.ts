@@ -5,7 +5,7 @@ export const tutor = {
 };
 
 export const stats = [
-  { label: "A passes (2019–2025)", value: 1240, suffix: "+" },
+  { label: "A passes (2019 to 2025)", value: 1240, suffix: "+" },
   { label: "Island ranks in top 100", value: 38, suffix: "" },
   { label: "Students taught", value: 6800, suffix: "+" },
   { label: "Years of teaching", value: 14, suffix: "" },
@@ -55,8 +55,8 @@ export const topStudents = [
 
 export const announcements = [
   { title: "Paper #24 moved", body: "This Wednesday's paper class starts at 4:30 PM instead of 4:00 PM.", hue: 60 },
-  { title: "New tute out", body: "Complex Numbers Tute 07 is now in Papers. Finish Q1–Q12 before Saturday.", hue: 200 },
-  { title: "Seminar 🎉", body: "Island-wide revision seminar on Jan 4 at BMICH. Free for enrolled students.", hue: 20 },
+  { title: "New tute out", body: "Complex Numbers Tute 07 is now in Papers. Finish Q1 to Q12 before Saturday.", hue: 200 },
+  { title: "Seminar 🎉", body: "Islandwide revision seminar on Jan 4 at BMICH. Free for enrolled students.", hue: 20 },
 ];
 
 export type Post =
@@ -81,12 +81,12 @@ export const posts: Post[] = [
   {
     id: "p3", kind: "article", author: "Kasun Sir", time: "1d", read: "6 min read",
     title: "Projectiles without fear: 5 patterns that repeat every year",
-    text: "From 2015 to 2025, the projectile question has followed only five shapes. Here's how to spot which one you're facing in the first 30 seconds — and the exact equations to write down.",
+    text: "From 2015 to 2025, the projectile question has followed only five shapes. Here's how to spot which one you're facing in the first 30 seconds, and the exact equations to write down.",
     likes: 431, comments: [],
   },
   {
     id: "p4", kind: "post", author: "Integral Academy", time: "2d",
-    text: "Congratulations to our 2025 batch — 214 A passes and 9 island ranks in the top 50! 🏆 Thank you for the passion, the late-night questions and the courage.",
+    text: "Congratulations to our 2025 batch: 214 A passes and 9 island ranks in the top 50! 🏆 Thank you for the passion, the late night questions and the courage.",
     likes: 2310, comments: [{ by: "Nethmi", text: "Forever grateful Sir 🙏" }],
   },
   {
@@ -120,22 +120,22 @@ export const courses = [
   { id: "c1", name: "2026 A/L Revision", fee: 3500, schedule: "Sun 1:30 PM · Online + Hall", students: 842, status: "enrolled" as const },
   { id: "c2", name: "2026 Paper Class", fee: 2500, schedule: "Wed 4:00 PM · Nugegoda", students: 610, status: "pending" as const },
   { id: "c3", name: "2027 Theory", fee: 3000, schedule: "Sat 8:00 AM · Colombo 07", students: 1104, status: "open" as const },
-  { id: "c4", name: "Statics Crash Course", fee: 4500, schedule: "Dec 20–24 · Online", students: 233, status: "open" as const },
+  { id: "c4", name: "Statics Crash Course", fee: 4500, schedule: "Dec 20 to 24 · Online", students: 233, status: "open" as const },
 ];
 
 export const papers = [
-  { title: "2025 A/L Combined Maths — Paper I", type: "Past papers", size: "2.1 MB", tag: "Marking scheme" },
-  { title: "2025 A/L Combined Maths — Paper II", type: "Past papers", size: "2.4 MB", tag: "Marking scheme" },
+  { title: "2025 A/L Combined Maths · Paper I", type: "Past papers", size: "2.1 MB", tag: "Marking scheme" },
+  { title: "2025 A/L Combined Maths · Paper II", type: "Past papers", size: "2.4 MB", tag: "Marking scheme" },
   { title: "Integral Model Paper #24", type: "Model papers", size: "1.3 MB", tag: "New" },
   { title: "Integral Model Paper #23", type: "Model papers", size: "1.2 MB", tag: "Answers" },
-  { title: "Complex Numbers — Tute 07", type: "Tutorials", size: "860 KB", tag: "New" },
-  { title: "Vectors — Tute 04", type: "Tutorials", size: "740 KB", tag: "" },
-  { title: "2024 A/L Combined Maths — Paper I", type: "Past papers", size: "2.0 MB", tag: "" },
+  { title: "Complex Numbers · Tute 07", type: "Tutorials", size: "860 KB", tag: "New" },
+  { title: "Vectors · Tute 04", type: "Tutorials", size: "740 KB", tag: "" },
+  { title: "2024 A/L Combined Maths · Paper I", type: "Past papers", size: "2.0 MB", tag: "" },
 ];
 
 export const groups = [
   { id: "g1", name: "2026 Revision Batch", last: "Sir: Paper #24 is at 4:30 today", unread: 4, hue: 240 },
-  { id: "g2", name: "Paper Class — Nugegoda", last: "Dilki: Q7 (b) anyone?", unread: 0, hue: 30 },
+  { id: "g2", name: "Paper Class · Nugegoda", last: "Dilki: Q7 (b) anyone?", unread: 0, hue: 30 },
   { id: "g3", name: "Statics Doubts", last: "Kavindu: Thanks for the diagram!", unread: 1, hue: 160 },
 ];
 
@@ -143,12 +143,12 @@ export const groupMessages = [
   { by: "Kasun Sir", text: "Good morning everyone ☀️ Today's POTD is up. Hint: symmetry.", mine: false, time: "7:02" },
   { by: "Chamod", text: "Got π/4! Used the King's property 👑", mine: false, time: "7:15" },
   { by: "Hasini Dissanayake", text: "Sir, will Paper #24 cover projectiles?", mine: true, time: "7:20" },
-  { by: "Kasun Sir", text: "Yes — projectiles and relative velocity. Revise tute 05.", mine: false, time: "7:31" },
+  { by: "Kasun Sir", text: "Yes, projectiles and relative velocity. Revise tute 05.", mine: false, time: "7:31" },
 ];
 
 export const notifications = [
   { text: "Your enrollment for 2026 Paper Class is pending approval.", time: "10m", kind: "warm" },
-  { text: "Paper #22 marks released — you scored 88 (Rank 9). 🎉", time: "2h", kind: "primary" },
+  { text: "Paper #22 marks released: you scored 88 (Rank 9). 🎉", time: "2h", kind: "primary" },
   { text: "Kasun Sir replied to your comment.", time: "5h", kind: "primary" },
   { text: "New tute: Complex Numbers Tute 07.", time: "1d", kind: "muted" },
 ];

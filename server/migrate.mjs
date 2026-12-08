@@ -20,6 +20,12 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         await tx.unsafe(await readFile(new URL("./schema.sql", import.meta.url), "utf8"));
         await tx`insert into academy_migration(version) values(1)`;
       }
+      if (!(await tx`select version from academy_migration where version=2`).length) {
+        await tx.unsafe(
+          "ALTER TABLE lesson ADD COLUMN IF NOT EXISTS video_url text NOT NULL DEFAULT ''",
+        );
+        await tx`insert into academy_migration(version) values(2)`;
+      }
     });
   } finally {
     await sql.end();

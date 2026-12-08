@@ -35,10 +35,16 @@ export type Review = {
   reviewed: string;
   instructions: string;
 };
+export type LessonDetail = {
+  title: string;
+  body: string;
+  video_url: string;
+  video_id: string;
+};
 export type StudentData = {
   catalog: Month[];
   requests: Review[];
-  lessons: { id: number; title: string; month_name: string }[];
+  lessons: { id: number; title: string; month_name: string; has_video: boolean }[];
 };
 export type AdminData = {
   batches: { id: number; name: string }[];
