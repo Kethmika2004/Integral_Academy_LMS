@@ -60,10 +60,32 @@ All four requested issues were corrected in `server/tutor.mjs`, `server/math-ver
 
 | Target | Verification Status | Exact Findings |
 | --- | --- | --- |
-| **Android physical device** | **Bundle & API verified; physical device not connected** | `adb devices` reported 0 connected phones during this session. Android Hermes production bundle (`688 modules`, `1.93 MB`) compiled cleanly and all backend mobile API contracts passed live HTTP testing. Ready to run directly via Expo Go over local Wi-Fi (see Section 6). |
-| **Android emulator (`Pixel_8` AVD)** | **AVD detected (`Pixel_8`); bundle verified; interactive boot not run** | `Pixel_8` AVD is installed under `%LOCALAPPDATA%\Android\Sdk`, Android Hermes bundle compiled cleanly, and the `http://10.0.2.2:5180` emulator preset is wired in `LoginScreen.tsx` and verified in `mobile-api.test.ts`. Interactive emulator boot/UI click-through remains to be run locally. |
+| **Android emulator (`Pixel_8` AVD · Expo Go)** | **Verified live end to end** | Booted `Pixel_8` (`emulator-5554`), installed Expo Go (`exp://192.168.32.31:8081`), and verified live: Light/Dark theme toggle, Student A (`IA-TEST-A`) login, Top 3 strip & Feed, My Classes + approved lesson (`Velocity-Time Graphs & Signed Area`), session restoration across Metro reload (`expo-secure-store`), **actual 2-page PDF rendering** (Page 1 & Page 2 via PDF.js inside the incognito no-cache WebView after fixing Android WebView's blank `data:application/pdf` iframe), Android top SafeArea inset fix (`react-native-safe-area-context`), Profile marks chart (`88/100`), clean Logout wiping SecureStore, account switch to Student B (`IA-TEST-B`), and Student B opening Student A's copied deep link (`exp://192.168.32.31:8081/--/papers/9`) resulting in **`Access denied. You do not have permission for this resource.` (`403`)**. |
+| **Android physical device** | **Ready for phone test via Expo Go** | `adb devices` showed no USB phone connected during this build. Backend is reachable over Wi-Fi (`http://192.168.32.31:5180/api/brand` returned `200 OK`), Expo Dev Server is running at `exp://192.168.32.31:8081`, and `IA-TEST-A` / `IA-TEST-B` synthetic accounts are seeded. |
 | **iOS simulator** | **Unavailable on Windows (requires macOS + Xcode)** | Cannot run iOS Simulator on Windows 11. iOS Hermes production bundle (`683 modules`, `1.92 MB`) compiled cleanly via `expo export --platform ios` and `NSAllowsLocalNetworking` is enabled in `apps/mobile/app.json`. |
-| **Physical iPhone** | **Bundle verified; physical iPhone not connected** | iOS Hermes bundle compiled cleanly. You can test directly on a physical iPhone from Windows without a Mac using the **Expo Go** iOS app over the same local Wi-Fi network (see Section 6). |
+| **Physical iPhone** | **Ready for phone test via Expo Go** | iOS Hermes bundle compiled cleanly. Test directly on a physical iPhone from Windows without a Mac using **Expo Go** over the same Wi-Fi (`exp://192.168.32.31:8081`). |
+
+### Expo Go vs Development Build Check Matrix
+
+| Check | Verified in Expo Go? | Requires Development / Standalone Build? |
+| --- | --- | --- |
+| Single `"Log in"` + `expo-secure-store` session restore & logout | **Yes (verified live on `Pixel_8`)** | No |
+| My Classes + approved lesson + YouTube link | **Yes (verified live on `Pixel_8`)** | No |
+| Released 2-page PDF rendering (no-cache incognito viewer) | **Yes (verified live on `Pixel_8`, Page 1 & Page 2 via PDF.js + offline fallback)** | No |
+| Restricted-paper deep link (`exp://<lan-ip>:8081/--/papers/9`) -> `403` for Student B | **Yes (verified live on `Pixel_8`)** | Custom scheme `integralacademy://papers/9` (outside Expo Go) requires a **development/standalone build** |
+| Feed + Top 3 strip + Profile marks chart + Local-demo `$0.00` Tutor | **Yes (verified live on `Pixel_8`)** | No |
+| Background native push notifications (FCM / APNs) | No (in-app Notification Bell & revocation recheck work in Expo Go) | **Yes — requires EAS development build + FCM/APNs credentials** |
+| 16 KB page-size native library alignment (Android 15/16 Play Store) | Expo Go 52 displays Android 16 compatibility notice | **Yes — resolved when compiling release/dev binary with Expo SDK / RN 16 KB aligned NDK** |
+
+### Live `Pixel_8` Emulator Verification Captures (`docs/review/mobile/`)
+
+| Step | Screenshot |
+| --- | --- |
+| Login (Dark & Light) | ![Login dark](docs/review/mobile/emu-1-login.png) ![Login light](docs/review/mobile/emu-light.png) |
+| Student A Feed & Top 3 | ![Feed](docs/review/mobile/emu-2-feed.png) |
+| My Classes & Approved Lesson | ![Classes](docs/review/mobile/emu-3-classes.png) ![Lesson](docs/review/mobile/emu-4-lesson.png) |
+| Student A Papers & 2-Page PDF (Page 1 & Page 2) | ![Papers](docs/review/mobile/emu-5-papers.png) ![PDF Page 1](docs/review/mobile/emu-6-pdf-page1.png) ![PDF Page 2](docs/review/mobile/emu-7-pdf-page2.png) |
+| Profile Marks (`88/100`), Logout & Student B Restricted Link `403` | ![Profile](docs/review/mobile/emu-8-profile.png) ![Logged out](docs/review/mobile/emu-9-logged-out.png) ![Student B denied](docs/review/mobile/emu-11-studentb-denied.png) |
 
 ---
 

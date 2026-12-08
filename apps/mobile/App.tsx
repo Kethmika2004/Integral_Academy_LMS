@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as Linking from "expo-linking";
 import { apiCall, defaultApiBaseUrl } from "./src/api";
@@ -162,35 +163,40 @@ export default function App() {
 
   if (booting) {
     return (
-      <View style={[styles.center, { backgroundColor: palette.bg }]}>
-        <StatusBar style={themeMode === "dark" ? "light" : "dark"} />
-        <ActivityIndicator size="large" color={palette.primary} />
-      </View>
+      <SafeAreaProvider>
+        <View style={[styles.center, { backgroundColor: palette.bg }]}>
+          <StatusBar style={themeMode === "dark" ? "light" : "dark"} />
+          <ActivityIndicator size="large" color={palette.primary} />
+        </View>
+      </SafeAreaProvider>
     );
   }
 
   if (!token || !account) {
     return (
-      <>
-        <StatusBar style={themeMode === "dark" ? "light" : "dark"} />
-        <LoginScreen
-          brand={brand}
-          apiUrl={apiUrl}
-          onChangeApiUrl={handleChangeApiUrl}
-          lang={lang}
-          onToggleLang={() => setLang((l) => (l === "en" ? "si" : "en"))}
-          themeMode={themeMode}
-          onToggleTheme={() => setThemeMode((t) => (t === "dark" ? "light" : "dark"))}
-          palette={palette}
-          onAuthenticated={handleAuthenticated}
-        />
-      </>
+      <SafeAreaProvider>
+        <SafeAreaView edges={["top", "bottom"]} style={{ flex: 1, backgroundColor: palette.bg }}>
+          <StatusBar style={themeMode === "dark" ? "light" : "dark"} />
+          <LoginScreen
+            brand={brand}
+            apiUrl={apiUrl}
+            onChangeApiUrl={handleChangeApiUrl}
+            lang={lang}
+            onToggleLang={() => setLang((l) => (l === "en" ? "si" : "en"))}
+            themeMode={themeMode}
+            onToggleTheme={() => setThemeMode((t) => (t === "dark" ? "light" : "dark"))}
+            palette={palette}
+            onAuthenticated={handleAuthenticated}
+          />
+        </SafeAreaView>
+      </SafeAreaProvider>
     );
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }}>
-      <StatusBar style={themeMode === "dark" ? "light" : "dark"} />
+    <SafeAreaProvider>
+      <SafeAreaView edges={["top", "bottom"]} style={{ flex: 1, backgroundColor: palette.bg }}>
+        <StatusBar style={themeMode === "dark" ? "light" : "dark"} />
 
       {/* Top Header with Brand + Notification Bell + Language */}
       <View style={[styles.header, { backgroundColor: palette.card, borderBottomColor: palette.border }]}>
@@ -326,7 +332,8 @@ export default function App() {
         postId={tutorCtx.postId}
         problemTitle={tutorCtx.title}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
