@@ -3,15 +3,18 @@ import { createFileRoute } from "@tanstack/react-router";
 import { DemoLayout } from "@/components/ia/DemoLayout";
 import { useState } from "react";
 import { Tex } from "@/components/ia/Tex";
-import { Lightbulb, ArrowRight } from "lucide-react";
+import { Lightbulb, ArrowRight, Sparkles } from "lucide-react";
 import { isFirstReturn } from "@/lib/motion";
 import { useAcademy } from "@/lib/demo";
 import { Graph } from "@/components/ia/VelocityGraph";
 import { TopThreeStrip } from "@/components/ia/TopThreeStrip";
 import { CommunityFeed } from "@/components/ia/CommunityFeed";
+import { MathsTutor, openTutorProblem } from "@/components/ia/MathsTutor";
+import { useWords } from "@/components/ia/Forms";
 export const Route = createFileRoute("/student")({ component: Student, beforeLoad: protect("student") });
 function Student() {
   const { t } = useAcademy(),
+    w = useWords(),
     [positive, setPositive] = useState(false),
     [negative, setNegative] = useState(false),
     [answer, setAnswer] = useState(""),
@@ -82,6 +85,21 @@ function Student() {
             </button>
           </form>
           <div role="status">{result && <p className="notice">{t(result)}</p>}</div>
+          <div className="mt-3 border-t border-border pt-3">
+            <button
+              type="button"
+              className="secondaryButton text-sm"
+              onClick={() =>
+                openTutorProblem({
+                  contextKey: "velocity-challenge",
+                  title: w("Velocity challenge: v(t) = 2 − t", "ප්‍රවේග අභියෝගය: v(t) = 2 − t"),
+                })
+              }
+            >
+              <Sparkles className="size-4 text-primary" />
+              {w("Ask about this problem", "මෙම ගැටලුව ගැන අසන්න")}
+            </button>
+          </div>
         </article>
         <aside className="card note">
           <Lightbulb />
@@ -90,6 +108,7 @@ function Student() {
         </aside>
       </div>
       <CommunityFeed />
+      <MathsTutor />
     </DemoLayout>
   );
 }

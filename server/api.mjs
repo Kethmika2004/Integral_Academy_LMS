@@ -4,6 +4,7 @@ import { school } from "./enrollment.mjs";
 import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
 import { communityAction, publicPostView, servePostMedia } from "./community.mjs";
 import { messagingAction } from "./messaging.mjs";
+import { tutorAction } from "./tutor.mjs";
 import { digest } from "./security.mjs";
 let connection;
 const db = () => (connection ??= database());
@@ -57,6 +58,15 @@ const messagingPostActions = [
   "group-create",
   "group-mode",
   "group-pin",
+];
+const tutorGetActions = ["tutor-threads", "tutor-thread", "tutor-source-open", "admin-tutor-data"];
+const tutorPostActions = [
+  "tutor-ask",
+  "tutor-report-error",
+  "tutor-source-save",
+  "tutor-source-action",
+  "tutor-config-save",
+  "tutor-error-review",
 ];
 const authentication = [
   "login",
@@ -142,6 +152,8 @@ export async function api(req) {
         return json(await communityAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (messagingGetActions.includes(action))
         return json(await messagingAction(sql, action, Object.fromEntries(url.searchParams), a));
+      if (tutorGetActions.includes(action))
+        return json(await tutorAction(sql, action, Object.fromEntries(url.searchParams), a));
       throw new Problem(404, "missing");
     }
     requireValue(req.method === "POST", 405);
@@ -195,6 +207,7 @@ export async function api(req) {
     if (paperPostActions.includes(action)) return json(await papersAction(sql, action, b, a));
     if (communityPostActions.includes(action)) return json(await communityAction(sql, action, b, a));
     if (messagingPostActions.includes(action)) return json(await messagingAction(sql, action, b, a));
+    if (tutorPostActions.includes(action)) return json(await tutorAction(sql, action, b, a));
     return json(await school(sql, action, b, a));
   } catch (e) {
     if (e instanceof Problem) return json({ error: e.message }, e.status);

@@ -391,3 +391,168 @@ export type NotificationsData = {
     created: string;
   }[];
 };
+
+export type TutorDiagramData =
+  | {
+      kind: "velocity-time";
+      title: string;
+      xLabel: string;
+      yLabel: string;
+      highlight: "positive" | "negative" | "both" | "none";
+      points: { t: number; v: number; label: string }[];
+      areas: { interval: string; value: string; sign: "positive" | "negative" }[];
+      textEquivalent: string;
+    }
+  | {
+      kind: "inclined-plane";
+      title: string;
+      angleLabel: string;
+      forces: { symbol: string; label: string }[];
+      textEquivalent: string;
+    };
+
+export type TutorCitation = {
+  source_id: number;
+  title: string;
+  subject_area: "pure" | "applied";
+  topic: string;
+  syllabus_version: string;
+  language: "en" | "si" | "both";
+  page_or_section: string;
+  synthetic_example: boolean;
+};
+
+export type TutorVerification = {
+  auto_verified?: boolean;
+  domain?: string;
+  units?: Record<string, string>;
+  hint_only_guarded?: boolean;
+  clarification_required?: boolean;
+  missing_fields?: string[];
+  first_unsupported_step?: string;
+  teacher_judgment_note?: string;
+  [key: string]: unknown;
+};
+
+export type TutorTurn = {
+  id: number;
+  role: "student" | "tutor";
+  action: string;
+  language: "en" | "si" | "both";
+  content: string;
+  diagram: TutorDiagramData | null;
+  verification: TutorVerification | null;
+  citations: TutorCitation[];
+  provider_mode: string;
+  hint_only_applied: boolean;
+  created: string;
+};
+
+export type TutorThreadSummary = {
+  id: number;
+  post_id: number | null;
+  context_key: string;
+  title: string;
+  language: "en" | "si" | "both";
+  created: string;
+  updated: string;
+};
+
+export type TutorThreadsData = {
+  provider: "local-demo" | "anthropic" | "openai";
+  hint_only_active: boolean;
+  daily_used: number;
+  daily_limit: number;
+  threads: TutorThreadSummary[];
+};
+
+export type TutorThreadDetail = {
+  thread: TutorThreadSummary;
+  turns: TutorTurn[];
+};
+
+export type TutorAskResponse = {
+  thread_id: number;
+  student_turn_id: number;
+  turn: TutorTurn;
+};
+
+export type TutorSourceDetail = {
+  id: number;
+  title: string;
+  subject_area: "pure" | "applied";
+  topic: string;
+  syllabus_version: string;
+  language: "en" | "si" | "both";
+  page_or_section: string;
+  synthetic_example: boolean;
+  content: string;
+};
+
+export type AdminTutorSource = {
+  id: number;
+  title: string;
+  subject_area: "pure" | "applied";
+  topic: string;
+  syllabus_version: string;
+  language: "en" | "si" | "both";
+  page_or_section: string;
+  access_scope: "public" | "academy" | "course_month" | "paper_batch";
+  course_month: number | null;
+  paper_batch: number | null;
+  paper_id: number | null;
+  is_marking_scheme: boolean;
+  release_at: string;
+  synthetic_example: boolean;
+  content: string;
+  ocr_uncertain: boolean;
+  ocr_notes: string;
+  status: "draft" | "published" | "withdrawn";
+  created_by_login: string;
+  reviewed_by_login: string | null;
+  month_name: string | null;
+  batch_title: string | null;
+  updated_at: string;
+};
+
+export type AdminTutorData = {
+  config: {
+    provider: "local-demo" | "anthropic" | "openai";
+    hint_only_global: boolean;
+    monthly_cap_usd: number;
+    per_student_daily_limit: number;
+    timeout_ms: number;
+  };
+  usage: {
+    total_requests: number;
+    month_spend_usd: number;
+  };
+  sources: AdminTutorSource[];
+  sourceHistory: {
+    id: number;
+    source_id: number;
+    actor_login: string;
+    action: string;
+    note: string;
+    created: string;
+  }[];
+  errorReports: {
+    id: number;
+    turn_id: number;
+    student_login: string;
+    student_name: string;
+    reason: string;
+    student_prompt: string;
+    tutor_response: string;
+    verification_snapshot: string;
+    status: "open" | "reviewed" | "corrected" | "dismissed";
+    reviewer_login: string | null;
+    resolution_note: string;
+    created: string;
+  }[];
+  paperBatches: {
+    id: number;
+    title: string;
+    tutor_hint_only: boolean;
+  }[];
+};

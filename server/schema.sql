@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS paper_batch (
  min_papers int NOT NULL DEFAULT 2 CHECK(min_papers BETWEEN 1 AND 50),
  cohort_min int NOT NULL DEFAULT 5 CHECK(cohort_min BETWEEN 2 AND 200),
  active_window text NOT NULL DEFAULT 'Term 1',
+ tutor_hint_only boolean NOT NULL DEFAULT false,
  created timestamptz NOT NULL DEFAULT now(),
  UNIQUE(exam_year, class_name)
 );
@@ -224,5 +225,96 @@ CREATE TABLE IF NOT EXISTS push_subscription (
  endpoint text NOT NULL UNIQUE,
  p256dh text NOT NULL DEFAULT '',
  auth text NOT NULL DEFAULT '',
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS tutor_config (
+ id boolean PRIMARY KEY DEFAULT true CHECK(id),
+ provider text NOT NULL DEFAULT 'local-demo' CHECK(provider IN ('local-demo','anthropic','openai')),
+ hint_only_global boolean NOT NULL DEFAULT false,
+ monthly_cap_usd numeric(10,2) NOT NULL DEFAULT 0.00 CHECK(monthly_cap_usd >= 0),
+ per_student_daily_limit int NOT NULL DEFAULT 30 CHECK(per_student_daily_limit BETWEEN 1 AND 500),
+ timeout_ms int NOT NULL DEFAULT 15000 CHECK(timeout_ms BETWEEN 1000 AND 60000),
+ updated_by bigint REFERENCES account,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO tutor_config(id) VALUES (true) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS tutor_source (
+ id serial PRIMARY KEY,
+ title text NOT NULL,
+ subject_area text NOT NULL CHECK(subject_area IN ('pure','applied')),
+ topic text NOT NULL,
+ syllabus_version text NOT NULL DEFAULT 'A/L 2026',
+ language text NOT NULL DEFAULT 'both' CHECK(language IN ('en','si','both')),
+ page_or_section text NOT NULL DEFAULT '',
+ access_scope text NOT NULL DEFAULT 'academy' CHECK(access_scope IN ('public','academy','course_month','paper_batch')),
+ course_month int REFERENCES month,
+ paper_batch int REFERENCES paper_batch,
+ paper_id int REFERENCES paper,
+ is_marking_scheme boolean NOT NULL DEFAULT false,
+ release_at timestamptz NOT NULL DEFAULT now(),
+ synthetic_example boolean NOT NULL DEFAULT true,
+ content text NOT NULL,
+ ocr_uncertain boolean NOT NULL DEFAULT false,
+ ocr_notes text NOT NULL DEFAULT '',
+ status text NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','published','withdrawn')),
+ created_by bigint NOT NULL REFERENCES account,
+ reviewed_by bigint REFERENCES account,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS tutor_source_history (
+ id serial PRIMARY KEY,
+ source_id int NOT NULL REFERENCES tutor_source,
+ actor bigint NOT NULL REFERENCES account,
+ action text NOT NULL,
+ note text NOT NULL DEFAULT '',
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS tutor_thread (
+ id serial PRIMARY KEY,
+ student bigint NOT NULL REFERENCES account,
+ post_id int REFERENCES community_post,
+ context_key text NOT NULL DEFAULT 'velocity-challenge',
+ title text NOT NULL,
+ language text NOT NULL DEFAULT 'en' CHECK(language IN ('en','si','both')),
+ created timestamptz NOT NULL DEFAULT now(),
+ updated timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS tutor_turn (
+ id serial PRIMARY KEY,
+ thread_id int NOT NULL REFERENCES tutor_thread,
+ role text NOT NULL CHECK(role IN ('student','tutor')),
+ action text NOT NULL DEFAULT 'ask',
+ language text NOT NULL DEFAULT 'en',
+ content text NOT NULL,
+ diagram_json text NOT NULL DEFAULT '',
+ verification_json text NOT NULL DEFAULT '',
+ citations_json text NOT NULL DEFAULT '[]',
+ provider_mode text NOT NULL DEFAULT 'local-demo',
+ hint_only_applied boolean NOT NULL DEFAULT false,
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS tutor_usage (
+ id serial PRIMARY KEY,
+ student bigint NOT NULL REFERENCES account,
+ provider text NOT NULL,
+ input_tokens int NOT NULL DEFAULT 0,
+ output_tokens int NOT NULL DEFAULT 0,
+ estimated_cost_usd numeric(10,6) NOT NULL DEFAULT 0,
+ latency_ms int NOT NULL DEFAULT 0,
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS tutor_error_report (
+ id serial PRIMARY KEY,
+ turn_id int NOT NULL REFERENCES tutor_turn,
+ student bigint NOT NULL REFERENCES account,
+ reason text NOT NULL,
+ student_prompt text NOT NULL,
+ tutor_response text NOT NULL,
+ verification_snapshot text NOT NULL DEFAULT '',
+ status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','reviewed','corrected','dismissed')),
+ reviewer bigint REFERENCES account,
+ resolution_note text NOT NULL DEFAULT '',
+ reviewed_at timestamptz,
  created timestamptz NOT NULL DEFAULT now()
 );

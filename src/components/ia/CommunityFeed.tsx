@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { RichTex } from "./Tex";
 import { Field, Submit, Wait, useData, useWords } from "./Forms";
+import { openTutorProblem } from "./MathsTutor";
 import { call, type CommunityPost, type CommunityReply, type FeedData } from "@/lib/client";
 
 async function fileToBase64(file: FormDataEntryValue | null, maxBytes: number, errCode: string) {
@@ -495,6 +496,23 @@ function PostCard({
         >
           {w("Copy share link", "සබැඳිය පිටපත් කරන්න")}
         </button>
+
+        {["challenge", "question", "solution", "tip", "article"].includes(post.kind) && (
+          <button
+            type="button"
+            onClick={() =>
+              openTutorProblem({
+                contextKey: `post-${post.id}`,
+                postId: post.id,
+                title: post.title,
+              })
+            }
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary/50 bg-primary/10 px-3 py-1 text-primary hover:bg-primary/20"
+          >
+            <Sparkles className="size-3.5" />
+            {w("Ask about this problem", "මෙම ගැටලුව ගැන අසන්න")}
+          </button>
+        )}
 
         <button
           type="button"

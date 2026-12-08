@@ -61,6 +61,10 @@ const errors: Record<string, [string, string]> = {
     "Short maths videos must be between 1 and 120 seconds.",
     "කෙටි ගණිත වීඩියෝ තත්පර 1 සිට 120 දක්වා විය යුතුය.",
   ],
+  ocr: [
+    "Review and approve uncertain OCR equations before publishing.",
+    "ප්‍රකාශයට පත් කිරීමට පෙර අවිනිශ්චිත OCR සමීකරණ පරීක්ෂා කර අනුමත කරන්න.",
+  ],
 };
 export function useError() {
   const w = useWords();

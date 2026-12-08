@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Award, FileSpreadsheet, FileText, ShieldCheck } from "lucide-react";
 import { Field, Submit, Wait, statusName, useData, useWords } from "./Forms";
 import { AdminCommunityDesk } from "./AdminCommunityDesk";
+import { AdminTutorDesk } from "./AdminTutorDesk";
 import { call, type AdminPapersData, type CsvPreview, type Month } from "@/lib/client";
 
 async function encodePdf(file: FormDataEntryValue | null, required = true) {
@@ -771,6 +772,14 @@ export function AdminPapersDesk({ months }: { months: Month[] }) {
       </div>
 
       <AdminCommunityDesk paperBatches={data.batches.map((b) => ({ id: b.id, title: b.title }))} />
+      <AdminTutorDesk
+        months={months}
+        papers={data.papers.map((p) => ({
+          id: p.id,
+          title: p.title,
+          batch_title: p.batch_title,
+        }))}
+      />
     </section>
   );
 }

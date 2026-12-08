@@ -14,18 +14,29 @@ export function Tex({ children, block = false }: { children: string; block?: boo
   );
 }
 
-/** Renders text with inline $...$ and block $$...$$ maths. */
+function renderMathSegments(segment: string) {
+  const parts = segment.split(/(\$\$[^$]+\$\$|\$[^$]+\$)/g);
+  return parts.map((p, i) =>
+    p.startsWith("$$") ? (
+      <Tex key={i} block>{p.slice(2, -2)}</Tex>
+    ) : p.startsWith("$") && p.length > 1 ? (
+      <Tex key={i}>{p.slice(1, -1)}</Tex>
+    ) : (
+      <span key={i}>{p}</span>
+    ),
+  );
+}
+
+/** Renders text with **bold** spans, inline $...$, and block $$...$$ maths. */
 export function RichTex({ text, className }: { text: string; className?: string }) {
-  const parts = text.split(/(\$\$[^$]+\$\$|\$[^$]+\$)/g);
+  const boldParts = text.split(/(\*\*[^*]+\*\*)/g);
   return (
     <span className={className}>
-      {parts.map((p, i) =>
-        p.startsWith("$$") ? (
-          <Tex key={i} block>{p.slice(2, -2)}</Tex>
-        ) : p.startsWith("$") && p.length > 1 ? (
-          <Tex key={i}>{p.slice(1, -1)}</Tex>
+      {boldParts.map((bp, j) =>
+        bp.startsWith("**") && bp.endsWith("**") && bp.length > 4 ? (
+          <strong key={j}>{renderMathSegments(bp.slice(2, -2))}</strong>
         ) : (
-          <span key={i}>{p}</span>
+          <span key={j}>{renderMathSegments(bp)}</span>
         ),
       )}
     </span>
