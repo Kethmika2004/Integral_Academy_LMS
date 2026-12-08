@@ -142,7 +142,63 @@ try {
   await button(admin, "Verify your identity").click();
   await admin.waitForURL("**/admin");
 
+  // 0. Give Student B ordinary monthly course access ONLY (separate from paper batch)
+  const date = (offsetDays) =>
+    new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
+  const courseBatchName = `Course Batch ${code}`;
+  const courseName = `Course ${code}`;
+  const courseMonthName = `Course Month ${code}`;
+  const adminApi = (route, body) =>
+    admin.request.post(`/api/${route}`, { headers: { origin: base }, data: body });
+  assert.equal((await adminApi("batch", { name: courseBatchName })).status(), 200);
+  const [cb] = await sql`select id from batch where name = ${courseBatchName}`;
+  assert.equal((await adminApi("course", { batch: cb.id, name: courseName })).status(), 200);
+  const [cr] = await sql`select id from course where name = ${courseName}`;
+  assert.equal(
+    (
+      await adminApi("month", {
+        course: cr.id,
+        name: courseMonthName,
+        price: 2500,
+        starts: date(-5),
+        ends: date(25),
+        instructions: "Synthetic transfer",
+      })
+    ).status(),
+    200,
+  );
+  const [cm] = await sql`select id from month where name = ${courseMonthName}`;
+  assert.equal(
+    (
+      await adminApi("new-lesson", {
+        month: cm.id,
+        title: `Course Lesson ${code}`,
+        body: "Ordinary course access only.",
+      })
+    ).status(),
+    200,
+  );
+  const [cl] = await sql`select id from lesson where month = ${cm.id}`;
+  const slipBuf = makePngFile("slip.png", 180, 200, 220).buffer.toString("base64");
+  assert.equal(
+    (
+      await pageB.request.post("/api/enroll", {
+        headers: { origin: base },
+        data: { month: cm.id, image: slipBuf },
+      })
+    ).status(),
+    200,
+  );
+  const [enrB] = await sql`select id from enrollment where month = ${cm.id}`;
+  assert.equal(
+    (await adminApi("review", { id: enrB.id, status: "approved" })).status(),
+    200,
+  );
+  assert.equal((await pageB.request.get(`/api/lesson?id=${cl.id}`)).status(), 200);
+  assert.equal((await pageA.request.get(`/api/lesson?id=${cl.id}`)).status(), 403);
+
   // 1. Admin creates a separate Paper Batch
+  await admin.reload();
   const className = `Paper Class ${code}`;
   const batchTitle = `2027 ${className}`;
   const batchForm = admin.locator("form").filter({ has: button(admin, "Create paper batch") });
@@ -230,14 +286,15 @@ try {
   await expect(paperCardA.getByRole("link", { name: "Open marking scheme PDF" })).toBeVisible();
   await shot(pageA, "papers");
 
-  // 3. CSV Preview with invalid + duplicate rows, then clean CSV import, then manual mark correction for A
+  // 3. CSV Preview containing a zero, an absence, and a duplicate before saving
   const csvForm = admin.locator("form").filter({ has: button(admin, "Preview CSV") });
   await csvForm.getByLabel("Paper for CSV import").selectOption({ value: String(paperRow.id) });
   await csvForm.getByLabel("CSV rows").fill(
-    `student_id,status,score,note\n${studentA.id},scored,74,Good\n${studentA.id},scored,80,Dup\nIA999999,scored,50,Bad`,
+    `student_id,status,score,note\n${studentA.id},scored,0,Zero score test\n${studentB.id},absent,,Absent test\n${studentA.id},scored,74,Duplicate row`,
   );
   await button(admin, "Preview CSV").click();
-  await expect(admin.getByText(/invalid · 2 duplicates/)).toBeVisible();
+  await expect(admin.getByText(/1 valid · 2 invalid · 2 duplicates/)).toBeVisible();
+  await expect(admin.getByText(/Duplicate student ID in CSV/).first()).toBeVisible();
 
   // Fix CSV to clean rows (Student A scored 74, Student B absent) and commit
   await csvForm.getByLabel("CSV rows").fill(
@@ -310,8 +367,29 @@ try {
   await expect(pageA.getByLabel("Top 3 strip")).toContainText("92.0%");
   await shot(pageA, "student-top3");
 
+  // Exercise leaderboard opt-out -> Student A opts out and disappears from Top 3 strip
+  await pageA.goto("/profile");
+  await pageA.getByLabel("Opt in to appear on the Top 3 strip").uncheck();
+  await button(pageA, "Save leaderboard settings").click();
+  await expect(pageA.getByText("Leaderboard preferences saved.")).toBeVisible();
+  await pageA.goto("/student");
+  await expect(pageA.getByLabel("Top 3 strip")).not.toContainText("IntegralAce");
+
+  // Revoke Student A's paper batch access -> verify fresh downloads of BOTH paper and scheme are denied (403)
+  await admin.reload();
+  const revokeCard = admin
+    .getByLabel("Papers, marks and profiles desk")
+    .locator("div.rounded-2xl")
+    .filter({ hasText: `${studentA.name} · ${studentA.id}` })
+    .first();
+  await revokeCard.getByRole("textbox").fill("Handover revocation check.");
+  await revokeCard.getByRole("button", { name: "Save paper batch decision" }).click();
+  await expect(revokeCard.locator("strong").first()).toHaveText("Revoked");
+  assert.equal((await pageA.request.get(paperUrl)).status(), 403);
+  assert.equal((await pageA.request.get(schemeUrl)).status(), 403);
+
   console.log(
-    "Passed Phase 3 E2E: paper batch access, private PDFs, Colombo release gating, marking scheme release, CSV preview & import, mark correction audit, profile images & chart, privacy isolation, and Top 3 strip.",
+    "Passed Phase 3 E2E: separate course vs paper batch access, private PDFs, Colombo release gating, scheme release, revocation, CSV preview (zero/absent/duplicate) & import, mark correction audit, profile images & chart, privacy isolation, Top 3 strip, and opt-out.",
   );
 } finally {
   await browser.close();
