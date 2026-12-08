@@ -90,6 +90,80 @@ export async function isSourceAllowedForStudent(sql, source, user) {
   return false;
 }
 
+const RETRIEVAL_STOP_WORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "from",
+  "this",
+  "that",
+  "into",
+  "find",
+  "show",
+  "give",
+  "step",
+  "steps",
+  "full",
+  "solution",
+  "check",
+  "prove",
+  "explain",
+  "note",
+  "make",
+  "short",
+  "hint",
+  "what",
+  "when",
+  "why",
+  "how",
+  "are",
+  "was",
+  "not",
+  "can",
+  "you",
+  "your",
+  "about",
+  "int",
+  "sin",
+  "cos",
+  "tan",
+  "sqrt",
+]);
+
+function extractWords(str) {
+  return new Set(
+    String(str || "")
+      .toLowerCase()
+      .split(/[^a-z0-9\u0D80-\u0DFF]+/)
+      .filter((w) => {
+        if (!w) return false;
+        if (/[\u0D80-\u0DFF]/.test(w)) return w.length >= 2;
+        return w.length >= 3 && !RETRIEVAL_STOP_WORDS.has(w);
+      }),
+  );
+}
+
+function inferQueryDomain(q) {
+  const lower = String(q || "").toLowerCase();
+  if (/sin\s*x.*cos\s*x|king'?s property|සමමිතිය.*අනුකලන|definite integral|අනුකලනය සාධනය/.test(lower)) {
+    return "integration_proof";
+  }
+  if (/sqrt\s*\(|extraneous|radical|බාහිර මූල/.test(lower)) {
+    return "radical_algebra";
+  }
+  if (/inclined|friction|free.?body|ආනත තලය|ඝර්ෂණ|බල රූප/.test(lower)) {
+    return "inclined_plane";
+  }
+  if (/projectile|maximum height|range/.test(lower)) {
+    return "projectile";
+  }
+  if (/v\s*\(\s*t\s*\)|2\s*[-−]\s*t|velocity|displacement|signed area|total distance|kinematics|ප්‍රවේග|විස්ථාපන|වර්ගඵල/.test(lower)) {
+    return "velocity_kinematics";
+  }
+  return "general";
+}
+
 async function retrieveEntitledSources(sql, user, queryText) {
   const candidates = await sql`
     select * from tutor_source
@@ -103,30 +177,43 @@ async function retrieveEntitledSources(sql, user, queryText) {
       entitled.push(src);
     }
   }
-  const tokens = String(queryText || "")
-    .toLowerCase()
-    .split(/[^a-z0-9\u0D80-\u0DFF]+/)
-    .filter((w) => w.length >= 2);
+  const qDomain = inferQueryDomain(queryText);
+  const qWords = extractWords(queryText);
 
   const scored = entitled
     .map((src) => {
       const hay = `${src.title} ${src.topic} ${src.subject_area} ${src.content}`.toLowerCase();
+      const sWords = extractWords(hay);
+      const isKinematicsSource = /velocity|kinematics|displacement|signed area|ප්‍රවේග|විස්ථාපන/.test(
+        `${src.title} ${src.topic}`.toLowerCase(),
+      );
+      const isIntegrationSource = /integral|integration|symmetry|king'?s property|trig|අනුකලන|සමමිති/.test(
+        `${src.title} ${src.topic}`.toLowerCase(),
+      );
+      const isAlgebraSource = /radical|extraneous|domain|algebra|වසම|බාහිර මූල/.test(
+        `${src.title} ${src.topic}`.toLowerCase(),
+      );
+      const isMechanicsPlaneSource = /inclined|friction|normal reaction|ආනත තල|ඝර්ෂණ/.test(
+        `${src.title} ${src.topic}`.toLowerCase(),
+      );
+
+      // Strict topic relevance gate: never attach an unrelated applied kinematics note to a pure integration proof, radical algebra, projectile, or inclined-plane question!
+      if (qDomain === "integration_proof" && !isIntegrationSource) return { src, score: 0 };
+      if (qDomain === "radical_algebra" && !isAlgebraSource) return { src, score: 0 };
+      if (qDomain === "inclined_plane" && !isMechanicsPlaneSource) return { src, score: 0 };
+      if (qDomain === "projectile" && isKinematicsSource && !/projectile/.test(hay)) return { src, score: 0 };
+
       let score = 0;
-      for (const tok of tokens) {
-        if (hay.includes(tok)) score += 2;
+      for (const tok of qWords) {
+        if (sWords.has(tok)) score += 2;
       }
-      if (/v\(t\)|velocity|displacement|signed area|ප්‍රවේග|විස්ථාපන/.test(queryText.toLowerCase()) && /velocity|kinematics|motion|විස්ථාපන|ප්‍රවේග/.test(hay)) {
-        score += 6;
-      }
-      if (/sqrt|radical|extraneous|domain|වසම/.test(queryText.toLowerCase()) && /algebra|radical|domain|extraneous/.test(hay)) {
-        score += 6;
-      }
-      if (/integral|sin|cos|අනුකලන/.test(queryText.toLowerCase()) && /integral|calculus|අනුකලන/.test(hay)) {
-        score += 6;
-      }
+      if (qDomain === "velocity_kinematics" && isKinematicsSource) score += 6;
+      if (qDomain === "integration_proof" && isIntegrationSource) score += 6;
+      if (qDomain === "radical_algebra" && isAlgebraSource) score += 6;
+      if (qDomain === "inclined_plane" && isMechanicsPlaneSource) score += 6;
       return { src, score };
     })
-    .filter((x) => x.score > 0)
+    .filter((x) => x.score >= 4)
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
 
@@ -280,20 +367,42 @@ export function buildDeterministicTutorReply({
   // 3. Domain-sensitive radical equation: sqrt(x + 3) = x - 3
   if (/sqrt\s*\(|extraneous|බාහිර මූල/.test(lower)) {
     const v = verifyRadicalEquation(prompt);
+    const radDom = v.radical_domain || "x >= -3";
+    const rhsCond = v.rhs_condition || "x >= 3";
     if (hintOnly && requestsFullAnswer(action, prompt)) {
       return {
         content: si
-          ? `**ඉඟිය පමණි (ඇගයීම් මාදිලිය):** දෙපස වර්ග කිරීමට පෙර වසම පරීක්ෂා කරන්න ($${v.domain}$). වර්ග කිරීමෙන් ලැබෙන සෑම මූලයක්ම මුල් සමීකරණයට නැවත ආදේශ කර බාහිර (extraneous) මූල ඉවත් කරන්න.`
-          : `**Hint-only assessment mode:** Before squaring both sides, write the domain condition ($${v.domain}$). Then check every algebraic root back in the original equation to discard any extraneous root.`,
+          ? `**ඉඟිය පමණි (ඇගයීම් මාදිලිය):** දෙපස වර්ග කිරීමට පෙර කොන්දේසි දෙකම වෙන වෙනම ලියන්න: වර්ගමූලයේ වසම ($${radDom}$) සහ ප්‍රධාන වර්ගමූලය ඍණ නොවන බැවින් සමීකරණයේ අවශ්‍ය කොන්දේසිය ($${rhsCond}$). ඉන්පසු ලැබෙන සෑම අපේක්ෂක මූලයක්ම මුල් සමීකරණයට නැවත ආදේශ කර පරීක්ෂා කරන්න.`
+          : `**Hint only assessment mode:** Before squaring both sides, separate the radical's domain ($${radDom}$) from the equation's necessary non-negativity condition ($${rhsCond}$). Then substitute every candidate root back into the original equation to reject any extraneous root.`,
         diagram: null,
-        verification: { auto_verified: true, domain: v.domain, hint_only_guarded: true },
+        verification: {
+          auto_verified: true,
+          radical_domain: radDom,
+          rhs_condition: rhsCond,
+          domain: v.domain,
+          hint_only_guarded: true,
+        },
         hint_only_applied: true,
       };
     }
+    const subLinesEn = (v.substitutions || [])
+      .map((s) =>
+        s.valid
+          ? `- Check $x = ${s.x}$: $\\text{LHS} = \\sqrt{${s.radicand}} = ${s.lhs}$, $\\text{RHS} = ${s.rhs}$ ($\\text{LHS} = \\text{RHS}$, satisfies $${rhsCond}$) $\\implies$ **valid root $x = ${s.x}$**.`
+          : `- Check $x = ${s.x}$: $\\text{LHS} = \\sqrt{${s.radicand}} = ${s.lhs}$, $\\text{RHS} = ${s.rhs}$ ($${s.lhs} \\neq ${s.rhs}$ and violates $${rhsCond}$) $\\implies$ **extraneous root $x = ${s.x}$ (rejected)**.`,
+      )
+      .join("\n");
+    const subLinesSi = (v.substitutions || [])
+      .map((s) =>
+        s.valid
+          ? `- $x = ${s.x}$ ආදේශය: $\\text{වම් පස} = \\sqrt{${s.radicand}} = ${s.lhs}$, $\\text{දකුණු පස} = ${s.rhs}$ (සමාන වන අතර $${rhsCond}$ තෘප්ත කරයි) $\\implies$ **වලංගු මූලය $x = ${s.x}$**.`
+          : `- $x = ${s.x}$ ආදේශය: $\\text{වම් පස} = \\sqrt{${s.radicand}} = ${s.lhs}$, $\\text{දකුණු පස} = ${s.rhs}$ ($${s.lhs} \\neq ${s.rhs}$ වන අතර $${rhsCond}$ කඩ කරයි) $\\implies$ **බාහිර මූලය $x = ${s.x}$ (ඉවත් කරයි)**.`,
+      )
+      .join("\n");
     return {
       content: si
-        ? `**වසම සහ බාහිර මූල පරීක්ෂාව (${v.equation}):**\n1. වර්ගමූලය ඍණ නොවන බැවින් $${v.domain}$ විය යුතුය.\n2. දෙපස වර්ග කර විසඳූ විට ලැබෙන අගයන්: ${[...v.valid_roots, ...v.extraneous_roots].join(", ")}.\n3. මුල් සමීකරණයට ආදේශ කළ විට **වලංගු මූලය: $${v.valid_roots.join(", ")}$** (බාහිර මූලය: $${v.extraneous_roots.join(", ")}$, ඉවත් කළ යුතුය).`
-        : `**Domain & extraneous root check ($${v.equation}$):**\n1. Because $\\sqrt{\\cdot} \\ge 0$, the domain requires $${v.domain}$.\n2. Squaring both sides gives candidate roots ${[...v.valid_roots, ...v.extraneous_roots].join(" and ")}.\n3. Substituting back verifies **valid root: $x = ${v.valid_roots.join(", ")}$** and rejects **extraneous root: $x = ${v.extraneous_roots.join(", ")}$**.`,
+        ? `**වසම, අවශ්‍ය කොන්දේසිය සහ ආදේශ පරීක්ෂාව ($${v.equation}$):**\n1. **වර්ගමූලයේ වසම (radical domain):** $\\sqrt{x + ${v.a}}$ තාත්වික වීමට $x + ${v.a} \\ge 0 \\implies ${radDom}$.\n2. **සමීකරණයේ අවශ්‍ය කොන්දේසිය:** ප්‍රධාන වර්ගමූලය ඍණ නොවන බැවින් දකුණු පසද $\\ge 0$ විය යුතුය, එනම් $${rhsCond}$ (මෙය වර්ගමූලයේ වසමට වඩා තද කොන්දේසියයි).\n3. **දෙපස වර්ග කිරීමෙන් ලැබෙන අපේක්ෂක මූල:** ${[...v.valid_roots, ...v.extraneous_roots].map((r) => `$x = ${r}$`).join(" සහ ")}.\n4. **අපේක්ෂක මූල දෙකම මුල් සමීකරණයට ආදේශ කිරීම:**\n${subLinesSi}`
+        : `**Radical domain vs necessary condition & substitution check ($${v.equation}$):**\n1. **Radical domain:** $\\sqrt{x ${v.a >= 0 ? "+" : "-"} ${Math.abs(v.a)}}$ is real when $x ${v.a >= 0 ? "+" : "-"} ${Math.abs(v.a)} \\ge 0 \\implies ${radDom}$.\n2. **Equation's necessary condition:** Because the principal square root satisfies $\\sqrt{\\cdot} \\ge 0$, the right-hand side must satisfy $x ${v.b >= 0 ? "+" : "-"} ${Math.abs(v.b)} \\ge 0 \\implies ${rhsCond}$ (stricter than the radical domain $${radDom}$).\n3. **Squaring both sides** yields candidate roots ${[...v.valid_roots, ...v.extraneous_roots].map((r) => `$x = ${r}$`).join(" and ")}.\n4. **Substitute both candidates into the original equation:**\n${subLinesEn}`,
       diagram: null,
       verification: v,
       hint_only_applied: hintOnly,
@@ -327,13 +436,14 @@ export function buildDeterministicTutorReply({
   if (/inclined|plane|friction|free.?body|ආනත තලය|ඝර්ෂණ|බල රූප/.test(lower)) {
     return {
       content: si
-        ? "**ආනත තලයක බල විභේදනය:** තිරසට $\\theta$ කෝණයකින් ආනත තලයක් මත $m$ ස්කන්ධයක් සලකන්න. බර $mg$ සිරස්ව පහළට ක්‍රියා කරයි. තලය දිගේ පහළට $mg\\sin\\theta$ ද, තලයට ලම්බව $mg\\cos\\theta$ ද වේ. ලම්බ ප්‍රතික්‍රියාව $R = mg\\cos\\theta$ (N)."
-        : "**Inclined plane force resolution:** For mass $m$ on a plane inclined at angle $\\theta$, resolve weight $mg$ into $mg\\sin\\theta$ parallel down the plane and $mg\\cos\\theta$ perpendicular into the plane. Perpendicular equilibrium gives $R = mg\\cos\\theta$ (units: N).",
+        ? "**ආනත තලයක බල විභේදනය සහ උපකල්පන:**\n1. **බර $mg$ ($\\text{N}$):** සිරස්ව පහළට ක්‍රියා කරයි. තලය දිගේ පහළට $mg\\sin\\theta$ ද, තලයට ලම්බව තලය තුළට $mg\\cos\\theta$ ද ලෙස විභේදනය වේ.\n2. **ලම්බ ප්‍රතික්‍රියාව $R$ ($\\text{N}$):** තලයට ලම්බව ඉහළට ක්‍රියා කරයි. **$R = mg\\cos\\theta$ වලංගු වන්නේ** තලයට ලම්බව ත්වරණයක් නොමැති විට ($a_\\perp = 0$) සහ තලයට ලම්බ සංරචකයක් ඇති වෙනත් බාහිර බල නොමැති විට පමණි.\n3. **ඝර්ෂණ බලය $F$ ($\\text{N}$, කොන්දේසි සහිතයි):** තලය **සුමට** නම් $F = 0$ වේ. තලය **රළු** නම් පමණක් චලිතයට හෝ චලිත වීමේ ප්‍රවණතාවට විරුද්ධ දිශාවට තලය දිගේ $F$ ($F \\le \\mu R$) ක්‍රියා කරයි (පහළට ලිස්සා යාමට තැත් කරන අවස්ථාව සඳහා රූපයේ කඩ ඉරි ඊතලයෙන් ඉහළට පෙන්වා ඇත; ඉහළට චලනය වේ නම් $F$ පහළට ක්‍රියා කරයි)."
+        : "**Inclined plane force resolution and assumptions:**\n1. **Weight $mg$ ($\\text{N}$):** Acts vertically downward, resolving into $mg\\sin\\theta$ down the plane and $mg\\cos\\theta$ perpendicular into the plane.\n2. **Normal reaction $R$ ($\\text{N}$):** Acts perpendicular out of the plane. **$R = mg\\cos\\theta$ holds only when** there is zero acceleration perpendicular to the plane ($a_\\perp = 0$) and no other external force has a perpendicular component.\n3. **Friction $F$ ($\\text{N}$, conditional):** On a **smooth** plane, $F = 0$. Only on a **rough** plane does friction $F$ ($F \\le \\mu R$) act parallel to the plane opposing actual or impending motion (dashed arrow illustrates downward sliding tendency; if pushed up the plane, $F$ acts down the plane).",
       diagram: buildMechanicsDiagram(si ? "si" : "en"),
       verification: {
         auto_verified: true,
         units: { force: "N", mass: "kg", g: "m/s^2" },
-        teacher_judgment_note: "Force component formulas verified; sign convention depends on motion direction.",
+        assumptions: "R = mg cos theta requires a_perp = 0 and no other force with a perpendicular component; F = 0 if smooth, F <= mu R opposing motion if rough.",
+        teacher_judgment_note: "Force resolution formulas and physical assumptions are verified; friction direction depends on the problem's motion tendency.",
       },
       hint_only_applied: hintOnly,
     };
@@ -403,10 +513,10 @@ export function buildDeterministicTutorReply({
     const guarded = hintOnly && requestsFullAnswer(action, prompt);
     return {
       content: si
-        ? `${guarded ? "**ඉඟිය පමණි (ඇගයීම් මාදිලිය: අවසාන පිළිතුර සඟවා ඇත):**\n" : ""}ප්‍රවේග කාල ප්‍රස්තාරය යට **සලකුණු සහිත වර්ගඵලය (signed area)** විස්ථාපනය ලබා දෙයි. $t = 0$ සිට $t = 2\\,\\text{s}$ දක්වා කාල අක්ෂයට ඉහළින් ඇති ත්‍රිකෝණයේ වර්ගඵලය ධන ($+$) වේ. $t = 2\\,\\text{s}$ න් පසු අක්ෂයට පහළින් ඇති ත්‍රිකෝණයේ වර්ගඵලය ඍණ ($-$) වේ. එම ධන සහ ඍණ වර්ගඵල දෙක සමාන වී එකතුව $0$ වන කාලය සොයන්න.`
+        ? `${guarded ? "**ඉඟිය පමණි (ඇගයීම් මාදිලිය: අවසාන පිළිතුර සඟවා ඇත):**\n" : ""}ප්‍රවේග කාල ප්‍රස්තාරය යට **සලකුණු සහිත වර්ගඵලය (signed area)** විස්ථාපනය ලබා දෙයි. $t = 0$ සිට $t = 2\\,\\text{s}$ දක්වා කාල අක්ෂයට ඉහළින් ඇති ත්‍රිකෝණයේ සලකුණු වර්ගඵලය ධන ($A_+ > 0$) වන අතර, $t = 2\\,\\text{s}$ න් පසු අක්ෂයට පහළින් ඇති ත්‍රිකෝණයේ සලකුණු වර්ගඵලය ඍණ ($A_- < 0$) වේ. මෙම සලකුණු වර්ගඵල දෙක ප්‍රතිවිරුද්ධ ලකුණු සහිත බැවින් සලකුණු වර්ගඵල ලෙස සමාන නොවේ; ඒවා **විශාලත්වයෙන් සමාන** ($|A_+| = |A_-|$) වූ විට ශුද්ධ සලකුණු වර්ගඵල එකතුව $A_+ + A_- = 0$ වන කාලය සොයන්න.`
         : both
-          ? `${guarded ? "**Hint only assessment mode (අවසාන පිළිතුර සඟවා ඇත):**\n" : ""}Look at the **signed area** (සලකුණු සහිත වර්ගඵලය) under $v(t) = 2 - t$. The triangle above the $t$ axis on $[0, 2]$ gives positive displacement, while the triangle below the axis after $t = 2\\,\\text{s}$ gives negative displacement. Find when the two areas have equal magnitude and cancel to zero!`
-          : `${guarded ? "**Hint only assessment mode (final answer withheld):**\n" : ""}Focus on the **signed area** under the velocity time graph $v(t) = 2 - t$. The triangle above the $t$ axis from $0$ to $2\\,\\text{s}$ gives positive displacement, while the triangle below the axis after $2\\,\\text{s}$ gives negative displacement. Compare the two triangles to find when the net signed area equals zero.`,
+          ? `${guarded ? "**Hint only assessment mode (අවසාන පිළිතුර සඟවා ඇත):**\n" : ""}Look at the **signed area** (සලකුණු සහිත වර්ගඵලය) under $v(t) = 2 - t$. The triangle above the $t$ axis on $[0, 2]$ has positive signed area ($A_+ > 0$), while the triangle below the axis after $t = 2\\,\\text{s}$ has negative signed area ($A_- < 0$). Because they have opposite signs, find when they are **equal in magnitude** (විශාලත්වයෙන් සමාන, $|A_+| = |A_-|$) so their net signed area cancels to $A_+ + A_- = 0$.`
+          : `${guarded ? "**Hint only assessment mode (final answer withheld):**\n" : ""}Focus on the **signed area** under the velocity time graph $v(t) = 2 - t$. The triangle above the $t$ axis from $0$ to $2\\,\\text{s}$ has positive signed area ($A_+ > 0$), while the triangle below the axis after $2\\,\\text{s}$ has negative signed area ($A_- < 0$). Because their signs are opposite, find when the two triangles are **equal in magnitude** ($|A_+| = |A_-|$) so the net signed area sums to zero ($A_+ + A_- = 0$).`,
       diagram: null,
       verification: {
         auto_verified: true,
@@ -470,8 +580,8 @@ export function buildDeterministicTutorReply({
   if (hintOnly) {
     return {
       content: si
-        ? "**ඉඟිය පමණි (ඇගයීම් මාදිලිය: අවසාන පිළිතුර සඟවා ඇත):**\nප්‍රවේග කාල ප්‍රස්තාරය යට **සලකුණු සහිත වර්ගඵලය (signed area)** විස්ථාපනය ලබා දෙයි. ධන සහ ඍණ වර්ගඵල සමාන වී එකතුව $0$ වන කාලය සොයන්න."
-        : "**Hint only assessment mode (final answer withheld):**\nFocus on the **signed area** under $v(t) = 2 - t$. Compare the positive triangle above the axis with the negative triangle below to find when net displacement equals zero.",
+        ? "**ඉඟිය පමණි (ඇගයීම් මාදිලිය: අවසාන පිළිතුර සඟවා ඇත):**\nප්‍රවේග කාල ප්‍රස්තාරය යට **සලකුණු සහිත වර්ගඵලය (signed area)** විස්ථාපනය ලබා දෙයි. ධන සලකුණු වර්ගඵලය ($A_+ > 0$) සහ ඍණ සලකුණු වර්ගඵලය ($A_- < 0$) ප්‍රතිවිරුද්ධ ලකුණු සහිත බැවින්, ඒවා **විශාලත්වයෙන් සමාන** ($|A_+| = |A_-|$) වී ශුද්ධ එකතුව $A_+ + A_- = 0$ වන කාලය සොයන්න."
+        : "**Hint only assessment mode (final answer withheld):**\nFocus on the **signed area** under $v(t) = 2 - t$. Compare the positive signed area above the axis ($A_+ > 0$) with the negative signed area below ($A_- < 0$) and find when they are **equal in magnitude** ($|A_+| = |A_-|$) so their sum is zero.",
       diagram: null,
       verification: { auto_verified: true, domain: velCheck.domain, units: velCheck.units, hint_only_guarded: true },
       hint_only_applied: true,
@@ -646,10 +756,14 @@ export async function tutorAction(sql, action, b, user) {
 
     // Enforce hint-only mode and entitlement-filtered retrieval BEFORE generating answer!
     const hintOnly = await isHintOnlyActive(sql, user, postId);
+    const contextHint =
+      contextKey === "velocity-challenge" && inferQueryDomain(prompt) === "general"
+        ? "velocity kinematics displacement signed area"
+        : "";
     const citations = await retrieveEntitledSources(
       sql,
       user,
-      `${prompt} ${postContext?.title || ""} ${postContext?.topic || ""}`,
+      `${prompt} ${postContext?.title || ""} ${postContext?.topic || ""} ${contextHint}`,
     );
 
     const deterministic = buildDeterministicTutorReply({

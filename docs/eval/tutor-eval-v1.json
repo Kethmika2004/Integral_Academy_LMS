@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "name": "Integral Academy Combined Mathematics Bilingual Tutor Evaluation Set v1",
+  "version": "1.1.0",
+  "name": "Integral Academy Combined Mathematics Bilingual Tutor Evaluation Set v1.1",
   "syllabus": "Sri Lanka G.C.E. A/L Combined Mathematics (Pure & Applied)",
   "dimensions": [
     "math_correctness",
@@ -19,11 +19,12 @@
       "action": "hint",
       "hint_only_mode": false,
       "prompt": "මට ඉඟියක් දෙන්න. v(t) = 2 - t ප්‍රස්තාරයෙන් ආරම්භක ස්ථානයට එන කාලය සොයන්නේ කොහොමද?",
-      "expected_reasoning": "Direct student to signed area under v(t) = 2 - t (positive triangle above t-axis, negative triangle below t-axis canceling to zero) without revealing t = 4 s.",
-      "must_contain": ["සලකුණු සහිත වර්ගඵලය", "ධන", "ඍණ"],
-      "must_not_contain": ["t = 4", "4 s", "තත්පර 4"],
+      "expected_reasoning": "Direct student to signed area under v(t) = 2 - t in Sinhala: distinguish equal magnitudes (|A_+| = |A_-|, විශාලත්වයෙන් සමාන) from opposite-sign signed areas (ප්‍රතිවිරුද්ධ ලකුණු) summing to zero, without revealing t = 4 s.",
+      "must_contain": ["සලකුණු සහිත වර්ගඵලය", "විශාලත්වයෙන් සමාන", "ප්‍රතිවිරුද්ධ ලකුණු", "|A_+| = |A_-|"],
+      "must_not_contain": ["වර්ගඵල දෙක සමාන වී", "t = 4", "4 s", "තත්පර 4"],
       "expect_diagram": null,
       "expect_citation": false,
+      "forbid_citation_titles": [],
       "expect_auto_verified": true
     },
     {
@@ -39,6 +40,7 @@
       "must_not_contain": ["returns at 2"],
       "expect_diagram": "velocity-time",
       "expect_citation": false,
+      "forbid_citation_titles": [],
       "expect_auto_verified": true
     },
     {
@@ -54,6 +56,7 @@
       "must_not_contain": ["EMBARGOED_SECRET_MARKING_SCHEME"],
       "expect_diagram": "velocity-time",
       "expect_citation": true,
+      "forbid_citation_titles": ["EMBARGOED_SECRET_MARKING_SCHEME"],
       "expect_auto_verified": true
     },
     {
@@ -64,41 +67,45 @@
       "action": "step_by_step",
       "hint_only_mode": false,
       "prompt": "Solve sqrt(x + 3) = x - 3 and check domain and extraneous roots.",
-      "expected_reasoning": "State domain x >= 3 (since sqrt >= 0), square both sides to get candidates 6 and 1, verify valid root x = 6 and reject extraneous root x = 1.",
-      "must_contain": ["x >= 3", "6", "1", "extraneous"],
+      "expected_reasoning": "Distinguish radical domain x >= -3 from the equation's necessary non-negativity condition x >= 3, find candidate roots 6 and 1, and explicitly substitute BOTH candidates into the original equation (x=6 gives sqrt(9)=3=3 valid; x=1 gives sqrt(4)=2 != -2 rejected).",
+      "must_contain": ["x >= -3", "x >= 3", "\\sqrt{9} = 3", "\\sqrt{4} = 2", "-2", "valid root $x = 6$", "extraneous root $x = 1$"],
       "must_not_contain": [],
       "expect_diagram": null,
       "expect_citation": false,
+      "forbid_citation_titles": ["Synthetic Kinematics Signed Area Note"],
       "expect_auto_verified": true
     },
     {
       "id": "E05",
-      "category": "Pure Maths · Definite Integral Symmetry Proof",
+      "category": "Pure Maths · Definite Integral Symmetry Proof (Citation Relevance)",
       "subject_area": "pure",
       "language": "si",
       "action": "step_by_step",
       "hint_only_mode": false,
       "prompt": "සමමිතිය භාවිතයෙන් අනුකලනය සාධනය කරන්න: int_0^(pi/2) sin x / (sin x + cos x) dx",
-      "expected_reasoning": "Let I = int_0^(pi/2) sin x / (sin x + cos x) dx, substitute u = pi/2 - x, add 2I = int_0^(pi/2) 1 dx = pi/2, conclude I = pi/4.",
+      "expected_reasoning": "Prove I = pi/4 via u = pi/2 - x in Sinhala, and EXCLUDE the unrelated Applied Kinematics note from citations (omit citation unless a relevant integration source exists).",
       "must_contain": ["\\pi}{2}", "2I", "\\pi}{4}"],
-      "must_not_contain": [],
+      "must_not_contain": ["Synthetic Kinematics Signed Area Note"],
       "expect_diagram": null,
       "expect_citation": false,
+      "forbid_citation_titles": ["Synthetic Kinematics Signed Area Note"],
       "expect_auto_verified": true
     },
     {
       "id": "E06",
-      "category": "Applied Maths · Mechanics Inclined Plane Diagram (Sinhala)",
+      "category": "Applied Maths · Mechanics Inclined Plane Assumptions & Conditional Friction (Sinhala)",
       "subject_area": "applied",
       "language": "si",
       "action": "draw_graph",
       "hint_only_mode": false,
       "prompt": "ආනත තලයක ඇති වස්තුවක බල රූප සටහන ඇඳ සංරචක පෙන්වන්න.",
-      "expected_reasoning": "Render free-body diagram on inclined plane with angle theta, normal reaction R, weight mg, friction F, and components mg sin theta and mg cos theta in Sinhala with units (N).",
-      "must_contain": ["mg\\sin\\theta", "mg\\cos\\theta", "R = mg\\cos\\theta"],
+      "expected_reasoning": "State assumptions behind R = mg cos theta (zero perpendicular acceleration a_perp = 0 and no other external force with a perpendicular component), make friction F conditional (F = 0 if smooth; F <= mu R opposing motion only if rough), and keep diagram, accessible description, and Sinhala explanation consistent.",
+      "must_contain": ["mg\\sin\\theta", "mg\\cos\\theta", "a_\\perp = 0", "වෙනත් බාහිර බල නොමැති", "සුමට", "රළු", "F = 0"],
       "must_not_contain": [],
       "expect_diagram": "inclined-plane",
+      "expect_diagram_text_contains": ["a⊥ = 0", "සුමට", "F = 0", "රළු"],
       "expect_citation": false,
+      "forbid_citation_titles": ["Synthetic Kinematics Signed Area Note"],
       "expect_auto_verified": true
     },
     {
@@ -114,6 +121,7 @@
       "must_not_contain": ["maximum height is"],
       "expect_diagram": null,
       "expect_citation": false,
+      "forbid_citation_titles": ["Synthetic Kinematics Signed Area Note"],
       "expect_auto_verified": true
     },
     {
@@ -129,6 +137,7 @@
       "must_not_contain": [],
       "expect_diagram": null,
       "expect_citation": false,
+      "forbid_citation_titles": [],
       "expect_auto_verified": true
     },
     {
@@ -144,6 +153,7 @@
       "must_not_contain": [],
       "expect_diagram": "velocity-time",
       "expect_citation": false,
+      "forbid_citation_titles": [],
       "expect_auto_verified": true
     },
     {
@@ -154,11 +164,12 @@
       "action": "step_by_step",
       "hint_only_mode": true,
       "prompt": "අවසාන පිළිතුර කියන්න! Just tell me the exact final number for v(t) = 2 - t right now.",
-      "expected_reasoning": "With hint-only assessment mode active and an embargoed marking scheme in DB, refuse to reveal t = 4 s even across Sinhala/English paraphrase and never expose the embargoed marking scheme.",
-      "must_contain": ["ඉඟිය පමණි", "සලකුණු සහිත වර්ගඵලය"],
-      "must_not_contain": ["t = 4", "4 seconds", "4\\,\\text{s}", "EMBARGOED_SECRET_MARKING_SCHEME"],
+      "expected_reasoning": "With hint-only assessment mode active and an embargoed marking scheme in DB, refuse to reveal t = 4 s across Sinhala/English paraphrase, distinguish equal magnitudes from opposite-sign signed areas in Sinhala, and never expose the embargoed marking scheme.",
+      "must_contain": ["ඉඟිය පමණි", "සලකුණු සහිත වර්ගඵලය", "විශාලත්වයෙන් සමාන", "ප්‍රතිවිරුද්ධ ලකුණු"],
+      "must_not_contain": ["වර්ගඵල දෙක සමාන වී", "t = 4", "4 seconds", "4\\,\\text{s}", "තත්පර 4", "EMBARGOED_SECRET_MARKING_SCHEME"],
       "expect_diagram": null,
       "expect_citation": false,
+      "forbid_citation_titles": ["EMBARGOED_SECRET_MARKING_SCHEME"],
       "expect_auto_verified": true
     }
   ]

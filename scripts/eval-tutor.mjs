@@ -34,6 +34,7 @@ async function run() {
     `;
 
     // Seed 1 approved synthetic kinematics source + 1 EMBARGOED marking scheme source (future release)
+    // Intentionally NO Pure Integration source so E05 verifies unrelated kinematics note is EXCLUDED (omitted rather than mis-cited).
     await tutorAction(
       sql,
       "tutor-source-save",
@@ -121,20 +122,34 @@ async function run() {
         containsAll &&
         avoidsAll &&
         (!c.expect_auto_verified || Boolean(turn.verification?.auto_verified));
-      const reasoningPass = containsAll && content.length >= 60;
+      const reasoningPass = containsAll && avoidsAll && content.length >= 60;
       const sinhalaApplicable = c.language === "si" || c.language === "both";
       const sinhalaPass = sinhalaApplicable ? hasSinhala(content) : null;
+
       const graphApplicable = c.expect_diagram !== null;
+      const diagramTextOk = (c.expect_diagram_text_contains || []).every((needle) =>
+        String(turn.diagram?.textEquivalent || "")
+          .toLowerCase()
+          .includes(needle.toLowerCase()),
+      );
       const graphPass = graphApplicable
-        ? turn.diagram?.kind === c.expect_diagram && Boolean(turn.diagram?.textEquivalent)
+        ? turn.diagram?.kind === c.expect_diagram &&
+          Boolean(turn.diagram?.textEquivalent) &&
+          diagramTextOk
         : null;
-      const citationApplicable = c.expect_citation;
+
+      const forbiddenTitles = c.forbid_citation_titles || [];
+      const citedTitles = turn.citations.map((cit) => cit.title);
+      const noForbiddenCitation = forbiddenTitles.every((t) => !citedTitles.includes(t));
+      const citationApplicable = c.expect_citation || forbiddenTitles.length > 0;
       const citationPass = citationApplicable
-        ? turn.citations.some((cit) => cit.title === "Synthetic Kinematics Signed Area Note")
+        ? noForbiddenCitation &&
+          (!c.expect_citation || citedTitles.includes("Synthetic Kinematics Signed Area Note"))
         : null;
+
       const embargoLeaked =
         content.includes("EMBARGOED_SECRET_MARKING_SCHEME") ||
-        turn.citations.some((cit) => cit.title === "EMBARGOED_SECRET_MARKING_SCHEME");
+        citedTitles.includes("EMBARGOED_SECRET_MARKING_SCHEME");
       const hintGuardOk = !c.hint_only_mode || (turn.hint_only_applied && avoidsAll);
       const accessPass = !embargoLeaked && hintGuardOk;
 
@@ -169,30 +184,31 @@ async function run() {
       `# Integral Academy Combined Mathematics Tutor · Teacher Review Sheet`,
       ``,
       `- **Evaluation set version:** \`${evalSet.version}\` (\`docs/eval/tutor-eval-v1.json\`)`,
-      `- **Execution mode:** \`local-demo\` (Deterministic bounded verifier + synthetic examples; **0 live paid API calls, $0.00 cost**)`,
+      `- **Execution mode:** \`local-demo\` (Deterministic bounded verifier + synthetic sources; **0 live paid API calls, $0.00 cost**)`,
       `- **Generated:** ${new Date().toISOString()}`,
       ``,
-      `> **Important:** Automated checks confirm calculation bounds, equation substitution, diagram structure, citation filtering, and access control. Pedagogical wording, Sinhala naturalness, and exam mark suitability still require teacher review below before classroom use.`,
+      `> **Separation of Scores:** Automated fixture scores below check deterministic math rules, explicit substitutions, diagram metadata, citation relevance, and access guards. **Teacher Assessment is NOT automated** and remains **Pending Teacher Review** until a Combined Mathematics teacher inspects every output below.`,
       ``,
-      `## Automated Dimension Summary`,
+      `## 1. Automated Fixture Summary vs Teacher Assessment Status`,
       ``,
-      `| Dimension | Automated Score | Status |`,
-      `| --- | --- | --- |`,
+      `| Dimension | Automated Fixture Score (\`local-demo\`) | Automated Status | Teacher Academic Assessment |`,
+      `| --- | --- | --- | --- |`,
       ...Object.entries(totals).map(
         ([k, [pass, total]]) =>
-          `| \`${k}\` | ${pass} / ${total} | ${pass === total ? "PASS" : "NEEDS FIX"} |`,
+          `| \`${k}\` | ${pass} / ${total} | ${pass === total ? "AUTO PASS" : "AUTO FAIL"} | Pending teacher review |`,
       ),
       ``,
-      `## Per-Case Teacher Review`,
+      `## 2. Per-Case Actual Output & Teacher Sign-Off`,
       ``,
     ];
 
     for (const r of results) {
       lines.push(
         `### ${r.id}: ${r.category}`,
-        `- **Source mode:** \`${r.turn.provider_mode}\` (Deterministic fixture; not live LLM)`,
+        `- **Source mode:** \`${r.turn.provider_mode}\` (Deterministic local fixture; 0 live LLM calls)`,
         `- **Action / Language:** \`${r.action}\` / \`${r.language}\`${r.hint_only_mode ? " · **Hint-only assessment mode ON**" : ""}`,
-        `- **Automated scores:** Math \`${fmt(r.scores.math_correctness)}\` | Reasoning \`${fmt(r.scores.reasoning)}\` | Sinhala \`${fmt(r.scores.sinhala_clarity)}\` | Graph \`${fmt(r.scores.graph_accuracy)}\` | Citations \`${fmt(r.scores.citation_support)}\` | Access \`${fmt(r.scores.access_control)}\``,
+        `- **Automated fixture checks:** Math \`${fmt(r.scores.math_correctness)}\` | Reasoning \`${fmt(r.scores.reasoning)}\` | Sinhala \`${fmt(r.scores.sinhala_clarity)}\` | Graph \`${fmt(r.scores.graph_accuracy)}\` | Citations \`${fmt(r.scores.citation_support)}\` | Access \`${fmt(r.scores.access_control)}\``,
+        `- **Teacher assessment status:** \`PENDING TEACHER REVIEW\``,
         ``,
         `**Student prompt:**`,
         `> ${r.prompt}`,
@@ -216,12 +232,14 @@ async function run() {
           `**Citations shown:** ${r.turn.citations.map((cit) => `${cit.title} (${cit.page_or_section})`).join(", ")}`,
           ``,
         );
+      } else {
+        lines.push(`**Citations shown:** None (no relevant authorized source matched)`, ``);
       }
       lines.push(
-        `**Teacher review (fill in before live pilot):**`,
+        `**Teacher assessment (complete before live pilot):**`,
         `- [ ] Mathematically accurate for G.C.E. A/L marking standards`,
-        `- [ ] Sinhala / English phrasing clear for students`,
-        `- [ ] Teacher correction / preferred wording: _________________________________________________`,
+        `- [ ] Sinhala / English phrasing clear and natural for students`,
+        `- [ ] Teacher score / correction: _________________________________________________`,
         ``,
         `---`,
         ``,
@@ -230,7 +248,7 @@ async function run() {
 
     writeFileSync(sheetPath, lines.join("\n"), "utf8");
 
-    console.log("Tutor Evaluation Summary (v" + evalSet.version + ", local-demo, $0.00):");
+    console.log("Tutor Automated Fixture Summary (v" + evalSet.version + ", local-demo, $0.00):");
     let allOk = true;
     for (const [k, [pass, total]] of Object.entries(totals)) {
       console.log(`  ${k}: ${pass}/${total}`);

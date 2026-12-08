@@ -407,6 +407,7 @@ export type TutorDiagramData =
       kind: "inclined-plane";
       title: string;
       angleLabel: string;
+      assumptions?: string;
       forces: { symbol: string; label: string }[];
       textEquivalent: string;
     };

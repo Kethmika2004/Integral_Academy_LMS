@@ -54,7 +54,9 @@ export function verifyRadicalEquation(prompt) {
   const m = prompt.match(/sqrt\(\s*x\s*([+-])\s*(\d+)\s*\)\s*=\s*x\s*([+-])\s*(\d+)/i);
   const a = m ? (m[1] === "+" ? Number(m[2]) : -Number(m[2])) : 3;
   const b = m ? (m[3] === "+" ? Number(m[4]) : -Number(m[4])) : -3;
-  // sqrt(x + a) = x + b => x + a >= 0 AND x + b >= 0 => x >= max(-a, -b)
+  const radicalDomainBound = -a; // x + a >= 0 => x >= -a
+  const rhsConditionBound = -b; // x + b >= 0 => x >= -b
+  const combinedBound = Math.max(radicalDomainBound, rhsConditionBound);
   // Squaring: x + a = x^2 + 2bx + b^2 => x^2 + (2b - 1)x + (b^2 - a) = 0
   const B = 2 * b - 1;
   const C = b * b - a;
@@ -62,9 +64,14 @@ export function verifyRadicalEquation(prompt) {
   if (disc < 0) {
     return {
       auto_verified: true,
-      domain: `x >= ${Math.max(-a, -b)}`,
+      a,
+      b,
+      radical_domain: `x >= ${radicalDomainBound}`,
+      rhs_condition: `x >= ${rhsConditionBound}`,
+      domain: `x >= ${combinedBound}`,
       valid_roots: [],
       extraneous_roots: [],
+      substitutions: [],
       discriminant: disc,
     };
   }
@@ -73,11 +80,22 @@ export function verifyRadicalEquation(prompt) {
   const candidates = Math.abs(r1 - r2) < 1e-9 ? [r1] : [r1, r2];
   const valid_roots = [];
   const extraneous_roots = [];
+  const substitutions = [];
   for (const r of candidates) {
     const clean = Math.round(r * 10000) / 10000;
-    const lhs = clean + a >= -1e-9 ? Math.sqrt(Math.max(0, clean + a)) : NaN;
-    const rhs = clean + b;
-    if (Number.isFinite(lhs) && rhs >= -1e-9 && Math.abs(lhs - rhs) < 1e-6) {
+    const radicand = Math.round((clean + a) * 10000) / 10000;
+    const lhs = radicand >= -1e-9 ? Math.round(Math.sqrt(Math.max(0, radicand)) * 10000) / 10000 : NaN;
+    const rhs = Math.round((clean + b) * 10000) / 10000;
+    const valid = Number.isFinite(lhs) && rhs >= -1e-9 && Math.abs(lhs - rhs) < 1e-6;
+    substitutions.push({
+      x: clean,
+      radicand,
+      lhs,
+      rhs,
+      valid,
+      satisfies_rhs_condition: rhs >= -1e-9,
+    });
+    if (valid) {
       valid_roots.push(clean);
     } else {
       extraneous_roots.push(clean);
@@ -85,12 +103,17 @@ export function verifyRadicalEquation(prompt) {
   }
   return {
     auto_verified: true,
-    equation: `sqrt(x ${a >= 0 ? "+" : "-"} ${Math.abs(a)}) = x ${b >= 0 ? "+" : "-"} ${Math.abs(b)}`,
-    domain: `x >= ${Math.max(-a, -b)}`,
+    a,
+    b,
+    equation: `\\sqrt{x ${a >= 0 ? "+" : "-"} ${Math.abs(a)}} = x ${b >= 0 ? "+" : "-"} ${Math.abs(b)}`,
+    radical_domain: `x >= ${radicalDomainBound}`,
+    rhs_condition: `x >= ${rhsConditionBound}`,
+    domain: `x >= ${combinedBound}`,
     valid_roots,
     extraneous_roots,
+    substitutions,
     teacher_judgment_note:
-      "Domain bounds, algebraic roots, and extraneous root rejections are automatically verified by substitution.",
+      "Radical domain (x >= -a), non-negativity condition (x >= -b), candidate roots, and both substitutions are automatically verified.",
   };
 }
 
@@ -118,16 +141,26 @@ export function buildMechanicsDiagram(lang = "en") {
   const si = lang === "si";
   return {
     kind: "inclined-plane",
-    title: si ? "ආනත තලයක බල රූප සටහන (මුක්ත වස්තු සටහන)" : "Free-body force diagram on an inclined plane",
+    title: si
+      ? "ආනත තලයක බල රූප සටහන (මුක්ත වස්තු සටහන · ඝර්ෂණය රළු තලයක පමණි)"
+      : "Free-body force diagram on an inclined plane (friction on rough plane only)",
     angleLabel: "θ",
+    assumptions: si
+      ? "R = mg cos θ වලංගු වන්නේ තලයට ලම්බව ත්වරණයක් නොමැති විට (a⊥ = 0) සහ තලයට ලම්බ සංරචකයක් ඇති වෙනත් බාහිර බල නොමැති විට පමණි."
+      : "R = mg cos θ holds only when there is zero acceleration perpendicular to the plane (a⊥ = 0) and no other external force has a component perpendicular to the plane.",
     forces: [
-      { symbol: "R", label: si ? "ලම්බ ප්‍රතික්‍රියාව (N)" : "Normal reaction R (N)" },
+      { symbol: "R", label: si ? "ලම්බ ප්‍රතික්‍රියාව R (N)" : "Normal reaction R (N)" },
       { symbol: "mg", label: si ? "බර mg (N)" : "Weight mg (N)" },
-      { symbol: "F", label: si ? "ඝර්ෂණ බලය F (N)" : "Friction F (N)" },
+      {
+        symbol: "F",
+        label: si
+          ? "ඝර්ෂණ බලය F (රළු තලයක පමණි · සුමට නම් F = 0; චලිතයට විරුද්ධව)"
+          : "Friction F (rough plane only; F = 0 if smooth; opposes motion)",
+      },
     ],
     textEquivalent: si
-      ? "තිරසට θ කෝණයකින් ආනත තලයක් මත m ස්කන්ධයක් ඇත. බර mg සිරස්ව පහළටත්, ලම්බ ප්‍රතික්‍රියාව R තලයට ලම්බව ඉහළටත්, ඝර්ෂණ බලය F තලය දිගේ චලිතයට විරුද්ධවත් ක්‍රියා කරයි. බරෙහි සංරචක: තලය දිගේ පහළට mg sin θ සහ තලයට ලම්බව mg cos θ."
-      : "A block of mass m rests on a plane inclined at angle θ to the horizontal. Weight mg acts vertically downward (resolved into mg sin θ down the plane and mg cos θ perpendicular to the plane), normal reaction R acts perpendicular out of the plane, and friction F acts parallel to the plane opposing motion.",
+      ? "තිරසට θ කෝණයකින් ආනත තලයක් මත m ස්කන්ධයක් ඇත. බර mg සිරස්ව පහළට ක්‍රියා කරයි (තලය දිගේ පහළට mg sin θ සහ තලයට ලම්බව තලය තුළට mg cos θ). ලම්බ ප්‍රතික්‍රියාව R තලයට ලම්බව ඉහළට ක්‍රියා කරයි; තලයට ලම්බව ත්වරණයක් නොමැති විට (a⊥ = 0) සහ වෙනත් ලම්බ බල නොමැති විට පමණක් R = mg cos θ වේ. තලය සුමට නම් ඝර්ෂණය F = 0 වේ; තලය රළු නම් පමණක් චලිතයට හෝ චලිත වීමේ ප්‍රවණතාවට විරුද්ධව තලය දිගේ ඝර්ෂණ බලය F (F ≤ μR) ක්‍රියා කරයි (රූපයේ කඩ ඉරි ඊතලය පහළට ලිස්සා යාමට තැත් කරන අවස්ථාව සඳහා ඉහළට පෙන්වයි)."
+      : "A block of mass m sits on a plane inclined at angle θ to the horizontal. Weight mg acts vertically downward (components mg sin θ down the plane and mg cos θ into the plane). Normal reaction R acts perpendicular out of the plane; R = mg cos θ holds only when perpendicular acceleration is zero (a⊥ = 0) and no other external force has a perpendicular component. On a smooth plane friction is F = 0; only on a rough plane does friction F (F ≤ μR) act parallel to the plane opposing actual or impending motion (dashed arrow illustrates the case of sliding or tending to slide downward).",
   };
 }
 

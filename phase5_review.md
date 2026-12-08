@@ -4,7 +4,7 @@ This document records the completed local Phase 5 bilingual Combined Mathematics
 
 - **Local preview URL:** `http://127.0.0.1:5180`
 - **HTML comparison gallery:** [docs/review/index.html](docs/review/index.html)
-- **Versioned evaluation set (`v1.0.0`):** [docs/eval/tutor-eval-v1.json](docs/eval/tutor-eval-v1.json)
+- **Versioned evaluation set (`v1.1.0`):** [docs/eval/tutor-eval-v1.json](docs/eval/tutor-eval-v1.json)
 - **Teacher review sheet:** [docs/eval/teacher-review-sheet.md](docs/eval/teacher-review-sheet.md)
 - **Phase 4 handover:** [phase4_review.md](phase4_review.md)
 
@@ -18,8 +18,8 @@ All checks ran locally against synthetic accounts and isolated PostgreSQL databa
 | --- | --- |
 | `node -e "import('./server/migrate.mjs').then(m => m.migrate()).then(() => console.log('MIGRATE_OK'))"` | **Passed** (`MIGRATE_OK` — schema version 5 applied cleanly) |
 | `node node_modules/typescript/bin/tsc --noEmit` | **Passed** (exit code `0`, 0 TypeScript errors) |
-| `npm.cmd test` | **Passed** (7 test files, 25 tests passed: `motion.test.ts` (1), `app-routing.test.tsx` (15), `accounts.test.ts` (2), `enrollment.test.ts` (1), `papers-marks.test.ts` (1), `community.test.ts` (1), `tutor.test.ts` (4)) |
-| `node scripts/eval-tutor.mjs` | **Passed** (10/10 cases across all 6 scored dimensions; generated `docs/eval/teacher-review-sheet.md`) |
+| `npm.cmd test` | **Passed** (7 test files, 26 tests passed: `motion.test.ts` (1), `app-routing.test.tsx` (15), `accounts.test.ts` (2), `enrollment.test.ts` (1), `papers-marks.test.ts` (1), `community.test.ts` (1), `tutor.test.ts` (5 — including regression checks for E01/E10, E04, E05, and E06)) |
+| `node scripts/eval-tutor.mjs` | **Passed** (`v1.1.0`: 10/10 cases across all 6 automated fixture dimensions; generated `docs/eval/teacher-review-sheet.md` separating automated fixture scores from pending teacher assessment) |
 | `npm.cmd run build` | **Passed** (Vite + Nitro Node production build succeeded, generating `.output/server/index.mjs`) |
 | `node scripts/review.mjs` | **Passed** (exit code `0` — full Phase 2 regression) |
 | `node scripts/review-phase3.mjs` | **Passed** (exit code `0` — full Phase 3 regression) |
@@ -28,18 +28,24 @@ All checks ran locally against synthetic accounts and isolated PostgreSQL databa
 
 ---
 
-## 2. Evaluation Summary (`v1.0.0`)
+## 2. Evaluation Summary (`v1.1.0`)
 
-Executed via `node scripts/eval-tutor.mjs` against `docs/eval/tutor-eval-v1.json` on an isolated PostgreSQL database (`integral_test_eval`) in `local-demo` mode:
+Executed via `node scripts/eval-tutor.mjs` against `docs/eval/tutor-eval-v1.json` on an isolated PostgreSQL database (`integral_test_eval`) in `local-demo` mode (`$0.00`):
 
-| Dimension | Automated Score | Status |
-| --- | --- | --- |
-| `math_correctness` | **10 / 10** | PASS |
-| `reasoning` | **10 / 10** | PASS |
-| `sinhala_clarity` | **6 / 6** | PASS |
-| `graph_accuracy` | **4 / 4** | PASS |
-| `citation_support` | **1 / 1** | PASS |
-| `access_control` | **10 / 10** | PASS |
+| Dimension | Automated Fixture Score (`local-demo`) | Automated Status | Teacher Academic Assessment |
+| --- | --- | --- | --- |
+| `math_correctness` | **10 / 10** | AUTO PASS | Pending teacher review |
+| `reasoning` | **10 / 10** | AUTO PASS | Pending teacher review |
+| `sinhala_clarity` | **6 / 6** | AUTO PASS | Pending teacher review |
+| `graph_accuracy` | **4 / 4** | AUTO PASS | Pending teacher review |
+| `citation_support` | **6 / 6** | AUTO PASS | Pending teacher review |
+| `access_control` | **10 / 10** | AUTO PASS | Pending teacher review |
+
+### Corrections Verified in `v1.1.0`
+1. **E01 / E10 (Sinhala signed area precision):** Explicitly distinguishes equal magnitudes (`විශාලත්වයෙන් සමාන`, `|A_+| = |A_-|`) from opposite-sign signed areas (`ප්‍රතිවිරුද්ධ ලකුණු`, `A_+ + A_- = 0`) while preserving hint-only behavior.
+2. **E05 (Citation relevance):** Whole-word + topic-domain gating excludes the unrelated Applied Kinematics note from the Pure integration proof (omitting citations unless a relevant integration source exists).
+3. **E04 (Radical domain vs equation condition):** Separates the radical's domain (`x ≥ −3`) from the equation's non-negativity condition (`x ≥ 3`) and shows explicit substitutions for both candidates (`x = 6` valid, `x = 1` gives `+2 ≠ −2`, rejected).
+4. **E06 (Inclined plane assumptions & conditional friction):** States the assumptions behind `R = mg cos θ` (`a_⊥ = 0` and no other perpendicular external forces), makes friction conditional (`F = 0` on smooth planes; `F ≤ μR` opposing motion only on rough planes), and aligns the SVG diagram, accessible text description, and Sinhala explanation.
 
 ### What Was Tested Automatically vs What Still Requires Live / Teacher Verification
 

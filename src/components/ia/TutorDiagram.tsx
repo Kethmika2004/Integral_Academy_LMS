@@ -144,7 +144,7 @@ export function TutorDiagram({ diagram }: { diagram: TutorDiagramData }) {
           <text x="8" y="-76" fill="var(--electric)" fontSize="13" fontWeight="700">
             R (N)
           </text>
-          {/* Friction F up the plane */}
+          {/* Conditional friction F up the plane (dashed: rough plane only, opposes downward tendency) */}
           <line
             x1="26"
             y1="-17"
@@ -152,10 +152,11 @@ export function TutorDiagram({ diagram }: { diagram: TutorDiagramData }) {
             y2="-17"
             stroke="var(--warm)"
             strokeWidth="2.5"
+            strokeDasharray="5 3"
             markerEnd={`url(#arrow-${uid})`}
           />
-          <text x="48" y="-26" fill="var(--warm)" fontSize="13" fontWeight="700">
-            F (N)
+          <text x="38" y="-26" fill="var(--warm)" fontSize="11.5" fontWeight="700">
+            F (rough only)
           </text>
         </g>
         {/* Weight mg vertically downward from center of mass */}
@@ -179,6 +180,11 @@ export function TutorDiagram({ diagram }: { diagram: TutorDiagramData }) {
           </span>
         ))}
       </div>
+      {diagram.assumptions && (
+        <p className="mt-2 text-[11px] text-muted-foreground leading-relaxed">
+          {diagram.assumptions}
+        </p>
+      )}
       <details className="mt-2 text-xs text-muted-foreground">
         <summary className="cursor-pointer font-semibold text-foreground">
           {w("Text description of diagram", "රූප සටහනේ පෙළ විස්තරය")}

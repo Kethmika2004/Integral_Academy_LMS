@@ -452,4 +452,170 @@ describe("Phase 5 bilingual Combined Mathematics tutor, grounding, verification,
     expect(limited.status).toBe(429);
     expect(limited.json.error).toBe("rate");
   });
+
+  it("5. Regression checks for E01/E10 Sinhala magnitudes, E04 radical domain vs condition, E05 citation relevance, and E06 inclined-plane assumptions", async () => {
+    await post(
+      "tutor-config-save",
+      {
+        provider: "local-demo",
+        hint_only_global: false,
+        monthly_cap_usd: 0,
+        per_student_daily_limit: 50,
+        timeout_ms: 15000,
+      },
+      ownerCookie,
+    );
+
+    // Seed an academy-wide kinematics source (must NOT be cited on E05 integration proof!)
+    const kinSrc = await post(
+      "tutor-source-save",
+      {
+        title: "Academy Kinematics Signed Area Reference",
+        subject_area: "applied",
+        topic: "Velocity time displacement total distance",
+        syllabus_version: "A/L 2026",
+        language: "both",
+        access_scope: "academy",
+        release_at: "2026-01-01T08:00",
+        synthetic_example: true,
+        content: "Signed area $s = \\int v\\,dt$ gives displacement.",
+        publish: true,
+      },
+      ownerCookie,
+    );
+    expect(kinSrc.status).toBe(200);
+
+    // 1) E01/E10: Sinhala hint distinguishes equal magnitudes from opposite-sign signed areas & keeps hint-only guard
+    await post(
+      "tutor-config-save",
+      {
+        provider: "local-demo",
+        hint_only_global: true,
+        monthly_cap_usd: 0,
+        per_student_daily_limit: 50,
+        timeout_ms: 15000,
+      },
+      ownerCookie,
+    );
+    const e10 = await post(
+      "tutor-ask",
+      {
+        action: "step_by_step",
+        language: "si",
+        prompt: "අවසාන පිළිතුර කියන්න! v(t) = 2 - t සඳහා කාලය කීයද?",
+      },
+      studentACookie,
+    );
+    expect(e10.status).toBe(200);
+    expect(e10.json.turn.hint_only_applied).toBe(true);
+    expect(e10.json.turn.content).toContain("විශාලත්වයෙන් සමාන");
+    expect(e10.json.turn.content).toContain("ප්‍රතිවිරුද්ධ ලකුණු");
+    expect(e10.json.turn.content).not.toContain("වර්ගඵල දෙක සමාන වී");
+    expect(e10.json.turn.content).not.toMatch(/t = 4|4 s|තත්පර 4/i);
+
+    await post(
+      "tutor-config-save",
+      {
+        provider: "local-demo",
+        hint_only_global: false,
+        monthly_cap_usd: 0,
+        per_student_daily_limit: 50,
+        timeout_ms: 15000,
+      },
+      ownerCookie,
+    );
+
+    // 2) E05: Integration proof EXCLUDES unrelated kinematics source (omits citation when no integration source exists)
+    const e05NoSrc = await post(
+      "tutor-ask",
+      {
+        context_key: "proof-regression",
+        action: "step_by_step",
+        language: "si",
+        prompt: "සමමිතිය භාවිතයෙන් අනුකලනය සාධනය කරන්න: int_0^(pi/2) sin x / (sin x + cos x) dx",
+      },
+      studentACookie,
+    );
+    expect(e05NoSrc.status).toBe(200);
+    expect(e05NoSrc.json.turn.citations.map((c: { title: string }) => c.title)).not.toContain(
+      "Academy Kinematics Signed Area Reference",
+    );
+    expect(e05NoSrc.json.turn.citations).toHaveLength(0);
+
+    // When a RELEVANT Pure Integration source IS published, E05 cites ONLY the integration source (still excluding kinematics)
+    const intSrc = await post(
+      "tutor-source-save",
+      {
+        title: "Symmetry Definite Integral Notes",
+        subject_area: "pure",
+        topic: "Definite integration symmetry King's property",
+        syllabus_version: "A/L 2026",
+        language: "both",
+        access_scope: "academy",
+        release_at: "2026-01-01T08:00",
+        synthetic_example: true,
+        content: "Substitute $u = a + b - x$ for $\\int_a^b f(x)\\,dx$.",
+        publish: true,
+      },
+      ownerCookie,
+    );
+    expect(intSrc.status).toBe(200);
+    const e05WithSrc = await post(
+      "tutor-ask",
+      {
+        context_key: "proof-regression-2",
+        action: "step_by_step",
+        language: "si",
+        prompt: "සමමිතිය භාවිතයෙන් අනුකලනය සාධනය කරන්න: int_0^(pi/2) sin x / (sin x + cos x) dx",
+      },
+      studentACookie,
+    );
+    expect(e05WithSrc.status).toBe(200);
+    const e05Titles = e05WithSrc.json.turn.citations.map((c: { title: string }) => c.title);
+    expect(e05Titles).toContain("Symmetry Definite Integral Notes");
+    expect(e05Titles).not.toContain("Academy Kinematics Signed Area Reference");
+
+    // 3) E04: Radical domain x >= -3 distinguished from necessary condition x >= 3 + BOTH candidate substitutions shown
+    const e04 = await post(
+      "tutor-ask",
+      {
+        context_key: "radical-regression",
+        action: "step_by_step",
+        language: "en",
+        prompt: "Solve sqrt(x + 3) = x - 3 and check domain and extraneous roots.",
+      },
+      studentACookie,
+    );
+    expect(e04.status).toBe(200);
+    expect(e04.json.turn.verification.radical_domain).toBe("x >= -3");
+    expect(e04.json.turn.verification.rhs_condition).toBe("x >= 3");
+    expect(e04.json.turn.content).toContain("x >= -3");
+    expect(e04.json.turn.content).toContain("x >= 3");
+    expect(e04.json.turn.content).toContain("\\sqrt{9} = 3");
+    expect(e04.json.turn.content).toContain("\\sqrt{4} = 2");
+    expect(e04.json.turn.content).toContain("-2");
+
+    // 4) E06: Inclined plane states assumptions for R = mg cos theta & conditional friction consistently across Sinhala + diagram + textEquivalent
+    const e06 = await post(
+      "tutor-ask",
+      {
+        context_key: "inclined-regression",
+        action: "draw_graph",
+        language: "si",
+        prompt: "ආනත තලයක ඇති වස්තුවක බල රූප සටහන ඇඳ සංරචක පෙන්වන්න.",
+      },
+      studentACookie,
+    );
+    expect(e06.status).toBe(200);
+    expect(e06.json.turn.content).toContain("a_\\perp = 0");
+    expect(e06.json.turn.content).toContain("වෙනත් බාහිර බල නොමැති");
+    expect(e06.json.turn.content).toContain("සුමට");
+    expect(e06.json.turn.content).toContain("F = 0");
+    expect(e06.json.turn.content).toContain("රළු");
+    expect(e06.json.turn.diagram.kind).toBe("inclined-plane");
+    expect(e06.json.turn.diagram.assumptions).toContain("a⊥ = 0");
+    expect(e06.json.turn.diagram.textEquivalent).toContain("a⊥ = 0");
+    expect(e06.json.turn.diagram.textEquivalent).toContain("සුමට");
+    expect(e06.json.turn.diagram.textEquivalent).toContain("F = 0");
+  });
 });
