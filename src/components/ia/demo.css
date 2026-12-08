@@ -1,0 +1,216 @@
+.demo {
+  overflow-wrap: anywhere;
+}
+.demo h1,
+.demo h2,
+.demo h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.demo h1 {
+  font-size: clamp(2.25rem, 5vw, 4rem);
+  margin: 0.4rem 0 1rem;
+}
+.demo h2 {
+  font-size: clamp(1.65rem, 3vw, 2.4rem);
+  margin: 0.5rem 0 1rem;
+}
+.demo h3 {
+  font-size: 1.45rem;
+  margin: 0.75rem 0;
+}
+.demo .eyebrow {
+  color: var(--warm);
+  font-size: 0.75rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+.demo p,
+.demo dt,
+.demo small {
+  color: var(--muted-foreground);
+}
+.demo .workspaceGrid,
+.demo .reviewGrid {
+  display: grid;
+  gap: 1.25rem;
+  margin-block: 1.5rem;
+  align-items: start;
+}
+@media (min-width: 768px) {
+  .demo .workspaceGrid {
+    grid-template-columns: 2fr 1fr;
+  }
+  .demo .reviewGrid {
+    grid-template-columns: 1fr 2fr;
+  }
+}
+.demo .card {
+  min-width: 0;
+  background: color-mix(in oklab, var(--card) 92%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 1.5rem;
+  padding: clamp(1.1rem, 3vw, 2.2rem);
+}
+.demo .btn,
+.demo .secondaryButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  border-radius: 99px;
+  padding: 0.55rem 1.2rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.demo .btn {
+  background: var(--gradient-brand, var(--primary));
+  color: var(--primary-foreground);
+}
+.demo .secondaryButton,
+.demo details,
+.demo .queue {
+  border: 1px solid var(--border);
+}
+.demo .actions,
+.demo .toggles {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+.demo .queue,
+.demo details {
+  display: block;
+  padding: 0.8rem 1rem;
+  margin: 0.65rem 0;
+  border-radius: 0.8rem;
+}
+.demo .queue {
+  width: 100%;
+  text-align: start;
+  cursor: pointer;
+}
+.demo .queue.active {
+  border-color: var(--primary);
+  background: var(--secondary);
+}
+.demo .queue small,
+.demo label,
+.demo input:not([type="checkbox"]),
+.demo textarea {
+  display: block;
+}
+.demo label {
+  margin: 0.8rem 0;
+  font-weight: 600;
+}
+.demo .toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  margin: 0;
+  cursor: pointer;
+}
+.demo input[type="checkbox"] {
+  accent-color: var(--primary);
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.demo input:not([type="checkbox"]),
+.demo textarea {
+  border-radius: 0.65rem;
+  padding: 0.65rem 0.9rem;
+  width: 100%;
+  margin-top: 0.3rem;
+  background: var(--background);
+  border: 1px solid var(--border);
+}
+.demo input[type="number"] {
+  max-width: 12rem;
+}
+.demo .equation,
+.demo aside > svg {
+  color: var(--primary);
+}
+.demo .prompt,
+.demo .equation {
+  margin-bottom: 1rem;
+}
+.demo .chart,
+.demo .slip,
+.demo .notice {
+  background: var(--secondary);
+  border-radius: 1rem;
+  padding: 0.75rem;
+}
+.demo .graph {
+  width: 100%;
+  max-height: 320px;
+}
+.demo .areaLabel {
+  fill: currentColor;
+  font-family: var(--font-display);
+  font-style: italic;
+}
+.demo .slip {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  border: 1px dashed var(--border);
+  margin: 1rem 0;
+  padding: 1.5rem;
+}
+.demo dd {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+.demo summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.demo .notice,
+.demo form,
+.demo .settings span[role="status"] {
+  margin-top: 1rem;
+}
+.demo .settings span[role="status"] {
+  display: block;
+}
+.demo .settings {
+  max-width: 52rem;
+}
+.demo :focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.demo select {
+  display: block;
+  width: 100%;
+  padding: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--background);
+  color: var(--foreground);
+}
+.demo small {
+  display: block;
+}
+.demo .card {
+  box-shadow: 0 18px 60px color-mix(in srgb, var(--primary) 7%, transparent);
+}
+.demo input,
+.demo select,
+.demo textarea {
+  font-size: 16px;
+}
+.demo button:disabled {
+  opacity: 0.6;
+}

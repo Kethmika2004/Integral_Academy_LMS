@@ -1,0 +1,168 @@
+import { database } from "./local.mjs";
+import { accountAction, Problem, requireValue, viewer } from "./accounts.mjs";
+import { school } from "./enrollment.mjs";
+import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
+import { digest } from "./security.mjs";
+let connection;
+const db = () => (connection ??= database());
+export async function closeDb() {
+  if (connection) {
+    const active = connection;
+    connection = undefined;
+    await active.end();
+  }
+}
+export const principal = (req, active = true) => viewer(db(), req, active);
+const cache = {
+  "cache-control": "private, no-store",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+};
+const json = (body, status = 200, headers = {}) =>
+  Response.json(body, { status, headers: { ...cache, ...headers } });
+const paperGetActions = ["papers-data", "profile-data", "leaderboard", "admin-papers-data"];
+const paperPostActions = [
+  "paper-access-request",
+  "profile-save",
+  "profile-image-upload",
+  "paper-batch",
+  "paper-batch-settings",
+  "paper-access-review",
+  "paper-create",
+  "paper-scheme",
+  "mark-save",
+  "marks-csv-preview",
+  "marks-csv-commit",
+];
+const authentication = [
+  "login",
+  "signup",
+  "forgot-password",
+  "forgot-id",
+  "resend",
+  "verify",
+  "reset",
+  "mfa",
+  "logout",
+  "staff",
+];
+async function payload(req, limit) {
+  requireValue(req.headers.get("content-type")?.startsWith("application/json"), 415);
+  const reader = req.body?.getReader();
+  requireValue(reader);
+  let size = 0;
+  const chunks = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      throw new Problem(413, "image");
+    }
+    chunks.push(value);
+  }
+  try {
+    const b = JSON.parse(Buffer.concat(chunks).toString());
+    requireValue(b && typeof b === "object" && !Array.isArray(b));
+    return b;
+  } catch {
+    throw new Problem(400, "invalid");
+  }
+}
+export async function api(req) {
+  try {
+    const sql = db(),
+      url = new URL(req.url),
+      action = url.pathname.slice(5);
+    requireValue(["127.0.0.1", "localhost"].includes(url.hostname), 403, "denied");
+    if (req.method === "GET") {
+      if (action === "brand") {
+        const [b] = await sql`select name,tagline from brand`;
+        return json(b);
+      }
+      const a = await viewer(sql, req);
+      requireValue(a, 401, "credentials");
+      if (action.startsWith("slip/")) {
+        const raw = action.slice(5);
+        requireValue(/^\d{1,9}$/.test(raw));
+        const [e] =
+          await sql`select slip from enrollment where id=${Number(raw)} and (student=${a.id} or ${a.role !== "student"})`;
+        requireValue(e, 403, "denied");
+        return new Response(e.slip, {
+          headers: {
+            ...cache,
+            "content-type": "image/png",
+            "content-disposition": 'inline; filename="payment-slip.png"',
+          },
+        });
+      }
+      if (action.startsWith("paper-file/")) {
+        return await servePaperFile(sql, action, url, a, cache);
+      }
+      if (action.startsWith("profile-image/")) {
+        return await serveProfileImage(sql, action.slice("profile-image/".length), a, cache);
+      }
+      if (action === "me") return json(a);
+      if (["admin-data", "student-data", "lesson"].includes(action))
+        return json(await school(sql, action, Object.fromEntries(url.searchParams), a));
+      if (paperGetActions.includes(action))
+        return json(await papersAction(sql, action, Object.fromEntries(url.searchParams), a));
+      throw new Problem(404, "missing");
+    }
+    requireValue(req.method === "POST", 405);
+    requireValue(req.headers.get("origin") === url.origin, 403, "denied");
+    const limit = ["paper-create", "paper-scheme"].includes(action)
+      ? 24000000
+      : ["enroll", "replace", "profile-image-upload"].includes(action)
+        ? 2850000
+        : ["marks-csv-preview", "marks-csv-commit"].includes(action)
+          ? 600000
+          : 20000;
+    const b = await payload(req, limit);
+    if (authentication.includes(action)) {
+      if (!["logout", "staff"].includes(action)) {
+        let subject;
+        if (action === "mfa") subject = (await viewer(sql, req, false))?.id || "unknown";
+        else if (action === "login")
+          subject = String(b.login || "")
+            .trim()
+            .toUpperCase();
+        else if (action === "verify" || action === "reset") subject = String(b.token || "");
+        else
+          subject = String(b.email || "")
+            .trim()
+            .toLowerCase();
+        const key = digest(action + ":" + subject.slice(0, 300));
+        const [limit] =
+          await sql`insert into attempt values(${key},1,now()+interval '10 minutes') on conflict(bucket) do update set count=case when attempt.until_at<now() then 1 else attempt.count+1 end,until_at=case when attempt.until_at<now() then excluded.until_at else attempt.until_at end returning count`;
+        requireValue(limit.count <= 15, 429, "rate");
+      }
+      const result = await accountAction(sql, action, b, req);
+      return json(
+        result.body,
+        200,
+        result.cookie === undefined
+          ? {}
+          : {
+              "set-cookie":
+                "ia_session=" +
+                result.cookie +
+                "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
+                result.seconds +
+                (url.protocol === "https:" ? "; Secure" : ""),
+            },
+      );
+    }
+    const a = await viewer(sql, req);
+    requireValue(a, 401, "credentials");
+    if (paperPostActions.includes(action)) return json(await papersAction(sql, action, b, a));
+    return json(await school(sql, action, b, a));
+  } catch (e) {
+    if (e instanceof Problem) return json({ error: e.message }, e.status);
+    if (["23505", "23514", "23503", "22007", "22008", "22P02"].includes(e.code))
+      return json({ error: "invalid" }, 400);
+    console.error("Academy service failure", e.code || e.name);
+    return json({ error: "unavailable" }, 503);
+  }
+}

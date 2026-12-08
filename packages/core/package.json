@@ -1,9 +1,0 @@
-{
-  "name": "@academy/core",
-  "private": true,
-  "version": "0.1.0",
-  "exports": {
-    "./content": "./content.ts",
-    "./math": "./math.ts"
-  }
-}
