@@ -19,6 +19,7 @@ describe("App routing", () => {
     "/classes",
     "/enrollments",
     "/papers",
+    "/messages",
     "/profile",
     "/admin",
   ])("matches the exported route %s", (path) => {
@@ -27,5 +28,11 @@ describe("App routing", () => {
     const matches = router.matchRoutes(path);
 
     expect(matches.at(-1)?.routeId).toBe(path);
+  });
+
+  it("matches the shared post route /p/$postId", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+    const matches = router.matchRoutes("/p/1");
+    expect(matches.at(-1)?.routeId).toBe("/p/$postId");
   });
 });

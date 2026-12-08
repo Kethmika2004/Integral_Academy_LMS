@@ -237,3 +237,157 @@ export type AdminPapersData = {
     paper_title: string;
   }[];
 };
+export type CommunityReply = {
+  id: number;
+  post: number;
+  author_name: string;
+  author_role: string;
+  is_mine: boolean;
+  body: string;
+  language: "en" | "si" | "both";
+  is_worked_solution: boolean;
+  endorsed: boolean;
+  endorsed_by_login: string | null;
+  endorsed_at: string | null;
+  needs_re_review: boolean;
+  status: string;
+  staff_edited: boolean;
+  edited_at: string | null;
+  created: string;
+  updated: string;
+};
+export type CommunityPost = {
+  id: number;
+  kind: "challenge" | "question" | "solution" | "tip" | "article" | "image" | "video" | "curated";
+  audience: "public" | "academy" | "batch";
+  paper_batch: number | null;
+  batch_title: string | null;
+  topic: string;
+  language: "en" | "si" | "both";
+  title: string;
+  body: string;
+  hint: string;
+  solution: string;
+  has_media: boolean;
+  media_mime: string;
+  media_size: number;
+  video_duration_sec: number | null;
+  has_poster: boolean;
+  media_status: "ready" | "processing";
+  external_url: string;
+  external_youtube_id: string;
+  external_creator: string;
+  source_verified: boolean;
+  source_available: boolean;
+  status: string;
+  moderation_note: string;
+  staff_edited: boolean;
+  edited_at: string | null;
+  author_id: string;
+  author_name: string;
+  author_role: string;
+  is_mine: boolean;
+  created: string;
+  updated: string;
+  bookmarked: boolean;
+  trending_in_batch?: boolean;
+  why_recommended?: string;
+  reactions: {
+    like: { count: number; mine: boolean };
+    insightful: { count: number; mine: boolean };
+    helpful: { count: number; mine: boolean };
+  };
+  replies: CommunityReply[];
+};
+export type FeedData = {
+  sort: "latest" | "recommended";
+  eligible_batches: { id: number; title: string }[];
+  trending_supported: boolean;
+  posts: CommunityPost[];
+};
+export type PublicPostResponse = {
+  public_only: boolean;
+  post: CommunityPost;
+};
+export type AdminCommunityData = {
+  posts: CommunityPost[];
+  reports: {
+    id: number;
+    target_type: "post" | "reply";
+    target_id: number;
+    reason: string;
+    status: string;
+    resolution_note: string;
+    resolved_at: string | null;
+    created: string;
+    reporter_login: string;
+    reporter_name: string;
+    resolver_login: string | null;
+  }[];
+  audit: {
+    id: number;
+    target_type: string;
+    target_id: number;
+    action: string;
+    reason: string;
+    snapshot: string;
+    created: string;
+    actor_login: string;
+  }[];
+  reReviewReplies: {
+    id: number;
+    post: number;
+    body: string;
+    updated: string;
+    author_login: string;
+    author_name: string;
+    post_title: string;
+  }[];
+};
+export type GroupItem = {
+  id: number;
+  paper_batch: number;
+  name: string;
+  mode: "announcement" | "discussion";
+  batch_title: string;
+  muted: boolean;
+  unread_count: number;
+  last_message: string | null;
+  last_at: string | null;
+};
+export type GroupMessagesData = {
+  group: {
+    id: number;
+    name: string;
+    mode: "announcement" | "discussion";
+    batch_title: string;
+    paper_batch: number;
+    muted: boolean;
+    can_post: boolean;
+  };
+  pinned: { id: number; body: string; created: string; author_name: string }[];
+  messages: {
+    id: number;
+    group_id: number;
+    body: string;
+    pinned: boolean;
+    created: string;
+    author_name: string;
+    author_role: string;
+    is_mine: boolean;
+  }[];
+};
+export type NotificationsData = {
+  unread: number;
+  push_registered: boolean;
+  items: {
+    id: number;
+    kind: string;
+    title: string;
+    body: string;
+    link: string;
+    group_id: number | null;
+    read: boolean;
+    created: string;
+  }[];
+};

@@ -2,6 +2,8 @@ import { database } from "./local.mjs";
 import { accountAction, Problem, requireValue, viewer } from "./accounts.mjs";
 import { school } from "./enrollment.mjs";
 import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
+import { communityAction, publicPostView, servePostMedia } from "./community.mjs";
+import { messagingAction } from "./messaging.mjs";
 import { digest } from "./security.mjs";
 let connection;
 const db = () => (connection ??= database());
@@ -33,6 +35,28 @@ const paperPostActions = [
   "mark-save",
   "marks-csv-preview",
   "marks-csv-commit",
+];
+const communityGetActions = ["feed", "admin-community-data"];
+const communityPostActions = [
+  "post-create",
+  "post-edit",
+  "reply-create",
+  "reply-edit",
+  "reply-endorse",
+  "react",
+  "bookmark",
+  "report",
+  "moderate",
+];
+const messagingGetActions = ["groups-data", "group-messages", "notifications"];
+const messagingPostActions = [
+  "group-send",
+  "group-mute",
+  "notifications-read",
+  "push-subscribe",
+  "group-create",
+  "group-mode",
+  "group-pin",
 ];
 const authentication = [
   "login",
@@ -82,6 +106,12 @@ export async function api(req) {
         return json(b);
       }
       const a = await viewer(sql, req);
+      if (action === "public-post") {
+        return json(await publicPostView(sql, Object.fromEntries(url.searchParams), a));
+      }
+      if (action.startsWith("post-media/")) {
+        return await servePostMedia(sql, action, req, a, cache);
+      }
       requireValue(a, 401, "credentials");
       if (action.startsWith("slip/")) {
         const raw = action.slice(5);
@@ -108,17 +138,23 @@ export async function api(req) {
         return json(await school(sql, action, Object.fromEntries(url.searchParams), a));
       if (paperGetActions.includes(action))
         return json(await papersAction(sql, action, Object.fromEntries(url.searchParams), a));
+      if (communityGetActions.includes(action))
+        return json(await communityAction(sql, action, Object.fromEntries(url.searchParams), a));
+      if (messagingGetActions.includes(action))
+        return json(await messagingAction(sql, action, Object.fromEntries(url.searchParams), a));
       throw new Problem(404, "missing");
     }
     requireValue(req.method === "POST", 405);
     requireValue(req.headers.get("origin") === url.origin, 403, "denied");
     const limit = ["paper-create", "paper-scheme"].includes(action)
       ? 24000000
-      : ["enroll", "replace", "profile-image-upload"].includes(action)
-        ? 2850000
-        : ["marks-csv-preview", "marks-csv-commit"].includes(action)
-          ? 600000
-          : 20000;
+      : action === "post-create"
+        ? 12000000
+        : ["enroll", "replace", "profile-image-upload"].includes(action)
+          ? 2850000
+          : ["marks-csv-preview", "marks-csv-commit"].includes(action)
+            ? 600000
+            : 20000;
     const b = await payload(req, limit);
     if (authentication.includes(action)) {
       if (!["logout", "staff"].includes(action)) {
@@ -157,6 +193,8 @@ export async function api(req) {
     const a = await viewer(sql, req);
     requireValue(a, 401, "credentials");
     if (paperPostActions.includes(action)) return json(await papersAction(sql, action, b, a));
+    if (communityPostActions.includes(action)) return json(await communityAction(sql, action, b, a));
+    if (messagingPostActions.includes(action)) return json(await messagingAction(sql, action, b, a));
     return json(await school(sql, action, b, a));
   } catch (e) {
     if (e instanceof Problem) return json({ error: e.message }, e.status);

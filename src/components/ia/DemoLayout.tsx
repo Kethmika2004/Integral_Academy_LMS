@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Logo, LangSwitch, ThemeToggle } from "./bits";
 import { MathBackdrop } from "./MathBackdrop";
+import { NotificationBell } from "./NotificationBell";
 import { useWords } from "./Forms";
 import { call } from "@/lib/client";
 import "./demo.css";
@@ -23,22 +24,27 @@ export function DemoLayout({
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-3">
           <Logo />
           <div className="flex items-center gap-2">
+            {area && <NotificationBell />}
             <LangSwitch />
             <ThemeToggle />
           </div>
         </div>
         {area && (
-          <nav className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 pb-3 text-sm font-semibold text-primary">
+          <nav className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-5 gap-y-2 px-4 pb-3 text-sm font-semibold text-primary">
             {area === "student" ? (
               <>
                 <a href="/student">{w("Home", "මුල් පිටුව")}</a>
                 <a href="/classes">{w("My classes", "මගේ පන්ති")}</a>
                 <a href="/enrollments">{w("Enrollments", "ලියාපදිංචි")}</a>
                 <a href="/papers">{w("Papers", "ප්‍රශ්න පත්‍ර")}</a>
+                <a href="/messages">{w("Messages", "පණිවිඩ")}</a>
                 <a href="/profile">{w("Profile", "පැතිකඩ")}</a>
               </>
             ) : (
-              <a href="/admin">{w("Admin dashboard", "පරිපාලන පුවරුව")}</a>
+              <>
+                <a href="/admin">{w("Admin dashboard", "පරිපාලන පුවරුව")}</a>
+                <a href="/messages">{w("Messages", "පණිවිඩ")}</a>
+              </>
             )}
             <button
               className="ml-auto"

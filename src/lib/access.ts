@@ -25,6 +25,13 @@ export function protect(area: "student" | "admin") {
     return { account };
   };
 }
+export function protectAny() {
+  return async () => {
+    const account = await identity();
+    if (!account) throw redirect({ to: "/login" });
+    return { account };
+  };
+}
 export function protectMfa() {
   return async () => {
     const status = await mfaState();

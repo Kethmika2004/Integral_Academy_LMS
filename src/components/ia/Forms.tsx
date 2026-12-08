@@ -53,6 +53,14 @@ const errors: Record<string, [string, string]> = {
     "Fix invalid or duplicate rows in the CSV preview before saving.",
     "සුරැකීමට පෙර CSV පෙරදසුනේ ඇති වැරදි හෝ අනුපිටපත් පේළි නිවැරදි කරන්න.",
   ],
+  videoFile: [
+    "Choose an MP4 or WebM video under 6 MB.",
+    "මෙගාබයිට් 6 ට අඩු MP4 හෝ WebM වීඩියෝවක් තෝරන්න.",
+  ],
+  videoDuration: [
+    "Short maths videos must be between 1 and 120 seconds.",
+    "කෙටි ගණිත වීඩියෝ තත්පර 1 සිට 120 දක්වා විය යුතුය.",
+  ],
 };
 export function useError() {
   const w = useWords();

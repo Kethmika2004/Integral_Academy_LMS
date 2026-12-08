@@ -101,3 +101,128 @@ CREATE TABLE IF NOT EXISTS mark_history (
  reason text NOT NULL DEFAULT '',
  created timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS community_post (
+ id serial PRIMARY KEY,
+ author bigint NOT NULL REFERENCES account,
+ kind text NOT NULL CHECK(kind IN ('challenge','question','solution','tip','article','image','video','curated')),
+ audience text NOT NULL DEFAULT 'academy' CHECK(audience IN ('public','academy','batch')),
+ paper_batch int REFERENCES paper_batch,
+ topic text NOT NULL DEFAULT '',
+ language text NOT NULL DEFAULT 'both' CHECK(language IN ('en','si','both')),
+ title text NOT NULL,
+ body text NOT NULL,
+ hint text NOT NULL DEFAULT '',
+ solution text NOT NULL DEFAULT '',
+ media_bytes bytea,
+ media_mime text NOT NULL DEFAULT '',
+ media_size int NOT NULL DEFAULT 0,
+ video_duration_sec int,
+ poster_bytes bytea,
+ poster_mime text NOT NULL DEFAULT '',
+ media_status text NOT NULL DEFAULT 'ready' CHECK(media_status IN ('ready','processing')),
+ external_url text NOT NULL DEFAULT '',
+ external_creator text NOT NULL DEFAULT '',
+ source_verified boolean NOT NULL DEFAULT true,
+ source_available boolean NOT NULL DEFAULT true,
+ status text NOT NULL DEFAULT 'published' CHECK(status IN ('published','hidden','removed')),
+ moderation_note text NOT NULL DEFAULT '',
+ edited_by bigint REFERENCES account,
+ edited_at timestamptz,
+ created timestamptz NOT NULL DEFAULT now(),
+ updated timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS community_reply (
+ id serial PRIMARY KEY,
+ post int NOT NULL REFERENCES community_post,
+ author bigint NOT NULL REFERENCES account,
+ body text NOT NULL,
+ language text NOT NULL DEFAULT 'both' CHECK(language IN ('en','si','both')),
+ is_worked_solution boolean NOT NULL DEFAULT false,
+ endorsed boolean NOT NULL DEFAULT false,
+ endorsed_by bigint REFERENCES account,
+ endorsed_at timestamptz,
+ needs_re_review boolean NOT NULL DEFAULT false,
+ status text NOT NULL DEFAULT 'published' CHECK(status IN ('published','hidden','removed')),
+ edited_by bigint REFERENCES account,
+ edited_at timestamptz,
+ created timestamptz NOT NULL DEFAULT now(),
+ updated timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS community_reaction (
+ post int NOT NULL REFERENCES community_post,
+ account bigint NOT NULL REFERENCES account,
+ kind text NOT NULL CHECK(kind IN ('like','insightful','helpful')),
+ created timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(post, account, kind)
+);
+CREATE TABLE IF NOT EXISTS community_bookmark (
+ post int NOT NULL REFERENCES community_post,
+ account bigint NOT NULL REFERENCES account,
+ created timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(post, account)
+);
+CREATE TABLE IF NOT EXISTS community_report (
+ id serial PRIMARY KEY,
+ target_type text NOT NULL CHECK(target_type IN ('post','reply')),
+ target_id int NOT NULL,
+ reporter bigint NOT NULL REFERENCES account,
+ reason text NOT NULL,
+ status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved','dismissed')),
+ resolver bigint REFERENCES account,
+ resolution_note text NOT NULL DEFAULT '',
+ resolved_at timestamptz,
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS moderation_audit (
+ id serial PRIMARY KEY,
+ target_type text NOT NULL,
+ target_id int NOT NULL,
+ actor bigint NOT NULL REFERENCES account,
+ action text NOT NULL,
+ reason text NOT NULL DEFAULT '',
+ snapshot text NOT NULL DEFAULT '',
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS batch_group (
+ id serial PRIMARY KEY,
+ paper_batch int NOT NULL REFERENCES paper_batch,
+ name text NOT NULL,
+ mode text NOT NULL DEFAULT 'discussion' CHECK(mode IN ('announcement','discussion')),
+ created_by bigint NOT NULL REFERENCES account,
+ created timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(paper_batch, name)
+);
+CREATE TABLE IF NOT EXISTS group_message (
+ id serial PRIMARY KEY,
+ group_id int NOT NULL REFERENCES batch_group,
+ author bigint NOT NULL REFERENCES account,
+ body text NOT NULL,
+ pinned boolean NOT NULL DEFAULT false,
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS group_member_pref (
+ group_id int NOT NULL REFERENCES batch_group,
+ account bigint NOT NULL REFERENCES account,
+ muted boolean NOT NULL DEFAULT false,
+ last_read_id int NOT NULL DEFAULT 0,
+ PRIMARY KEY(group_id, account)
+);
+CREATE TABLE IF NOT EXISTS notification (
+ id serial PRIMARY KEY,
+ recipient bigint NOT NULL REFERENCES account,
+ kind text NOT NULL,
+ title text NOT NULL,
+ body text NOT NULL,
+ link text NOT NULL DEFAULT '/student',
+ group_id int REFERENCES batch_group,
+ read boolean NOT NULL DEFAULT false,
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS push_subscription (
+ id serial PRIMARY KEY,
+ account bigint NOT NULL REFERENCES account,
+ endpoint text NOT NULL UNIQUE,
+ p256dh text NOT NULL DEFAULT '',
+ auth text NOT NULL DEFAULT '',
+ created timestamptz NOT NULL DEFAULT now()
+);

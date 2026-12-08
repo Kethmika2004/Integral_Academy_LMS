@@ -8,6 +8,7 @@ import { isFirstReturn } from "@/lib/motion";
 import { useAcademy } from "@/lib/demo";
 import { Graph } from "@/components/ia/VelocityGraph";
 import { TopThreeStrip } from "@/components/ia/TopThreeStrip";
+import { CommunityFeed } from "@/components/ia/CommunityFeed";
 export const Route = createFileRoute("/student")({ component: Student, beforeLoad: protect("student") });
 function Student() {
   const { t } = useAcademy(),
@@ -88,6 +89,7 @@ function Student() {
           <p>{t("noteText")}</p>
         </aside>
       </div>
+      <CommunityFeed />
     </DemoLayout>
   );
 }

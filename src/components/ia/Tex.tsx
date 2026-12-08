@@ -2,7 +2,16 @@ import katex from "katex";
 
 export function Tex({ children, block = false }: { children: string; block?: boolean }) {
   const html = katex.renderToString(children, { throwOnError: false, displayMode: block });
-  return <span className={block ? "block overflow-x-auto py-1" : ""} dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <span
+      className={
+        block
+          ? "block max-w-full overflow-x-auto py-1"
+          : "inline-block max-w-full overflow-x-auto align-bottom"
+      }
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
 }
 
 /** Renders text with inline $...$ and block $$...$$ maths. */

@@ -14,6 +14,7 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as ClassesRouteImport } from './routes/classes'
 import { Route as EnrollmentsRouteImport } from './routes/enrollments'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as MessagesRouteImport } from './routes/messages'
 import { Route as MfaRouteImport } from './routes/mfa'
 import { Route as PapersRouteImport } from './routes/papers'
 import { Route as ProfileRouteImport } from './routes/profile'
@@ -23,6 +24,7 @@ import { Route as SignupRouteImport } from './routes/signup'
 import { Route as StudentRouteImport } from './routes/student'
 import { Route as VerifyRouteImport } from './routes/verify'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
+import { Route as PPostIdRouteImport } from './routes/p.$postId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -47,6 +49,11 @@ const EnrollmentsRoute = EnrollmentsRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MessagesRoute = MessagesRouteImport.update({
+  id: '/messages',
+  path: '/messages',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MfaRoute = MfaRouteImport.update({
@@ -94,6 +101,11 @@ const ApiSplatRoute = ApiSplatRouteImport.update({
   path: '/api/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PPostIdRoute = PPostIdRouteImport.update({
+  id: '/p/$postId',
+  path: '/p/$postId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -101,6 +113,7 @@ export interface FileRoutesByFullPath {
   '/classes': typeof ClassesRoute
   '/enrollments': typeof EnrollmentsRoute
   '/login': typeof LoginRoute
+  '/messages': typeof MessagesRoute
   '/mfa': typeof MfaRoute
   '/papers': typeof PapersRoute
   '/profile': typeof ProfileRoute
@@ -110,6 +123,7 @@ export interface FileRoutesByFullPath {
   '/student': typeof StudentRoute
   '/verify': typeof VerifyRoute
   '/api/$': typeof ApiSplatRoute
+  '/p/$postId': typeof PPostIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -117,6 +131,7 @@ export interface FileRoutesByTo {
   '/classes': typeof ClassesRoute
   '/enrollments': typeof EnrollmentsRoute
   '/login': typeof LoginRoute
+  '/messages': typeof MessagesRoute
   '/mfa': typeof MfaRoute
   '/papers': typeof PapersRoute
   '/profile': typeof ProfileRoute
@@ -126,6 +141,7 @@ export interface FileRoutesByTo {
   '/student': typeof StudentRoute
   '/verify': typeof VerifyRoute
   '/api/$': typeof ApiSplatRoute
+  '/p/$postId': typeof PPostIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -134,6 +150,7 @@ export interface FileRoutesById {
   '/classes': typeof ClassesRoute
   '/enrollments': typeof EnrollmentsRoute
   '/login': typeof LoginRoute
+  '/messages': typeof MessagesRoute
   '/mfa': typeof MfaRoute
   '/papers': typeof PapersRoute
   '/profile': typeof ProfileRoute
@@ -143,6 +160,7 @@ export interface FileRoutesById {
   '/student': typeof StudentRoute
   '/verify': typeof VerifyRoute
   '/api/$': typeof ApiSplatRoute
+  '/p/$postId': typeof PPostIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -152,6 +170,7 @@ export interface FileRouteTypes {
     | '/classes'
     | '/enrollments'
     | '/login'
+    | '/messages'
     | '/mfa'
     | '/papers'
     | '/profile'
@@ -161,6 +180,7 @@ export interface FileRouteTypes {
     | '/student'
     | '/verify'
     | '/api/$'
+    | '/p/$postId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -168,6 +188,7 @@ export interface FileRouteTypes {
     | '/classes'
     | '/enrollments'
     | '/login'
+    | '/messages'
     | '/mfa'
     | '/papers'
     | '/profile'
@@ -177,6 +198,7 @@ export interface FileRouteTypes {
     | '/student'
     | '/verify'
     | '/api/$'
+    | '/p/$postId'
   id:
     | '__root__'
     | '/'
@@ -184,6 +206,7 @@ export interface FileRouteTypes {
     | '/classes'
     | '/enrollments'
     | '/login'
+    | '/messages'
     | '/mfa'
     | '/papers'
     | '/profile'
@@ -193,6 +216,7 @@ export interface FileRouteTypes {
     | '/student'
     | '/verify'
     | '/api/$'
+    | '/p/$postId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -201,6 +225,7 @@ export interface RootRouteChildren {
   ClassesRoute: typeof ClassesRoute
   EnrollmentsRoute: typeof EnrollmentsRoute
   LoginRoute: typeof LoginRoute
+  MessagesRoute: typeof MessagesRoute
   MfaRoute: typeof MfaRoute
   PapersRoute: typeof PapersRoute
   ProfileRoute: typeof ProfileRoute
@@ -210,6 +235,7 @@ export interface RootRouteChildren {
   StudentRoute: typeof StudentRoute
   VerifyRoute: typeof VerifyRoute
   ApiSplatRoute: typeof ApiSplatRoute
+  PPostIdRoute: typeof PPostIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -247,6 +273,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/messages': {
+      id: '/messages'
+      path: '/messages'
+      fullPath: '/messages'
+      preLoaderRoute: typeof MessagesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/mfa': {
@@ -312,6 +345,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/p/$postId': {
+      id: '/p/$postId'
+      path: '/p/$postId'
+      fullPath: '/p/$postId'
+      preLoaderRoute: typeof PPostIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -321,6 +361,7 @@ const rootRouteChildren: RootRouteChildren = {
   ClassesRoute: ClassesRoute,
   EnrollmentsRoute: EnrollmentsRoute,
   LoginRoute: LoginRoute,
+  MessagesRoute: MessagesRoute,
   MfaRoute: MfaRoute,
   PapersRoute: PapersRoute,
   ProfileRoute: ProfileRoute,
@@ -330,6 +371,7 @@ const rootRouteChildren: RootRouteChildren = {
   StudentRoute: StudentRoute,
   VerifyRoute: VerifyRoute,
   ApiSplatRoute: ApiSplatRoute,
+  PPostIdRoute: PPostIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
