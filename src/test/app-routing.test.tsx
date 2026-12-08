@@ -18,6 +18,8 @@ describe("App routing", () => {
     "/student",
     "/classes",
     "/enrollments",
+    "/papers",
+    "/profile",
     "/admin",
   ])("matches the exported route %s", (path) => {
     const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });

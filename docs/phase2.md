@@ -74,3 +74,15 @@ node scripts/review.mjs
 ~~~
 
 This release is for local review. The phone checks use a Chrome viewport and focus the Sinhala login field. A physical Android/iOS keyboard, delivered email, production storage retention and deployment operations require separate checks before launch.
+
+## Five-Screen Visual Comparison
+
+Open [the side-by-side HTML comparison gallery](review/index.html) or inspect each captured screen directly below:
+
+| Screen | Desktop (1440 × 940) | Phone (390 × 844) |
+| --- | --- | --- |
+| Public Homepage (`/`) | ![Homepage desktop](review/homepage-desktop.jpg) | ![Homepage phone](review/homepage-phone.jpg) |
+| Common Login (`/login`) | ![Common login desktop](review/login-desktop.jpg) | ![Common login phone](review/login-phone.jpg) |
+| Create Account (`/signup`) | ![Create account desktop](review/signup-desktop.jpg) | ![Create account phone](review/signup-phone.jpg) |
+| Student Home (`/student`) | ![Student home desktop](review/student-desktop.jpg) | ![Student home phone](review/student-phone.jpg) |
+| Admin Dashboard (`/admin`) | ![Admin dashboard desktop](review/admin-desktop.jpg) | ![Admin dashboard phone](review/admin-phone.jpg) |

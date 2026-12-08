@@ -15,6 +15,8 @@ import { Route as ClassesRouteImport } from './routes/classes'
 import { Route as EnrollmentsRouteImport } from './routes/enrollments'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MfaRouteImport } from './routes/mfa'
+import { Route as PapersRouteImport } from './routes/papers'
+import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as RecoverRouteImport } from './routes/recover'
 import { Route as ResetRouteImport } from './routes/reset'
 import { Route as SignupRouteImport } from './routes/signup'
@@ -50,6 +52,16 @@ const LoginRoute = LoginRouteImport.update({
 const MfaRoute = MfaRouteImport.update({
   id: '/mfa',
   path: '/mfa',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PapersRoute = PapersRouteImport.update({
+  id: '/papers',
+  path: '/papers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProfileRoute = ProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RecoverRoute = RecoverRouteImport.update({
@@ -90,6 +102,8 @@ export interface FileRoutesByFullPath {
   '/enrollments': typeof EnrollmentsRoute
   '/login': typeof LoginRoute
   '/mfa': typeof MfaRoute
+  '/papers': typeof PapersRoute
+  '/profile': typeof ProfileRoute
   '/recover': typeof RecoverRoute
   '/reset': typeof ResetRoute
   '/signup': typeof SignupRoute
@@ -104,6 +118,8 @@ export interface FileRoutesByTo {
   '/enrollments': typeof EnrollmentsRoute
   '/login': typeof LoginRoute
   '/mfa': typeof MfaRoute
+  '/papers': typeof PapersRoute
+  '/profile': typeof ProfileRoute
   '/recover': typeof RecoverRoute
   '/reset': typeof ResetRoute
   '/signup': typeof SignupRoute
@@ -119,6 +135,8 @@ export interface FileRoutesById {
   '/enrollments': typeof EnrollmentsRoute
   '/login': typeof LoginRoute
   '/mfa': typeof MfaRoute
+  '/papers': typeof PapersRoute
+  '/profile': typeof ProfileRoute
   '/recover': typeof RecoverRoute
   '/reset': typeof ResetRoute
   '/signup': typeof SignupRoute
@@ -135,6 +153,8 @@ export interface FileRouteTypes {
     | '/enrollments'
     | '/login'
     | '/mfa'
+    | '/papers'
+    | '/profile'
     | '/recover'
     | '/reset'
     | '/signup'
@@ -149,6 +169,8 @@ export interface FileRouteTypes {
     | '/enrollments'
     | '/login'
     | '/mfa'
+    | '/papers'
+    | '/profile'
     | '/recover'
     | '/reset'
     | '/signup'
@@ -163,6 +185,8 @@ export interface FileRouteTypes {
     | '/enrollments'
     | '/login'
     | '/mfa'
+    | '/papers'
+    | '/profile'
     | '/recover'
     | '/reset'
     | '/signup'
@@ -178,6 +202,8 @@ export interface RootRouteChildren {
   EnrollmentsRoute: typeof EnrollmentsRoute
   LoginRoute: typeof LoginRoute
   MfaRoute: typeof MfaRoute
+  PapersRoute: typeof PapersRoute
+  ProfileRoute: typeof ProfileRoute
   RecoverRoute: typeof RecoverRoute
   ResetRoute: typeof ResetRoute
   SignupRoute: typeof SignupRoute
@@ -228,6 +254,20 @@ declare module '@tanstack/react-router' {
       path: '/mfa'
       fullPath: '/mfa'
       preLoaderRoute: typeof MfaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/papers': {
+      id: '/papers'
+      path: '/papers'
+      fullPath: '/papers'
+      preLoaderRoute: typeof PapersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/profile': {
+      id: '/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof ProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/recover': {
@@ -282,6 +322,8 @@ const rootRouteChildren: RootRouteChildren = {
   EnrollmentsRoute: EnrollmentsRoute,
   LoginRoute: LoginRoute,
   MfaRoute: MfaRoute,
+  PapersRoute: PapersRoute,
+  ProfileRoute: ProfileRoute,
   RecoverRoute: RecoverRoute,
   ResetRoute: ResetRoute,
   SignupRoute: SignupRoute,

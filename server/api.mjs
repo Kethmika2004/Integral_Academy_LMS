@@ -1,6 +1,7 @@
 import { database } from "./local.mjs";
 import { accountAction, Problem, requireValue, viewer } from "./accounts.mjs";
 import { school } from "./enrollment.mjs";
+import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
 import { digest } from "./security.mjs";
 let connection;
 const db = () => (connection ??= database());
@@ -19,6 +20,20 @@ const cache = {
 };
 const json = (body, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { ...cache, ...headers } });
+const paperGetActions = ["papers-data", "profile-data", "leaderboard", "admin-papers-data"];
+const paperPostActions = [
+  "paper-access-request",
+  "profile-save",
+  "profile-image-upload",
+  "paper-batch",
+  "paper-batch-settings",
+  "paper-access-review",
+  "paper-create",
+  "paper-scheme",
+  "mark-save",
+  "marks-csv-preview",
+  "marks-csv-commit",
+];
 const authentication = [
   "login",
   "signup",
@@ -82,14 +97,29 @@ export async function api(req) {
           },
         });
       }
+      if (action.startsWith("paper-file/")) {
+        return await servePaperFile(sql, action, url, a, cache);
+      }
+      if (action.startsWith("profile-image/")) {
+        return await serveProfileImage(sql, action.slice("profile-image/".length), a, cache);
+      }
       if (action === "me") return json(a);
       if (["admin-data", "student-data", "lesson"].includes(action))
         return json(await school(sql, action, Object.fromEntries(url.searchParams), a));
+      if (paperGetActions.includes(action))
+        return json(await papersAction(sql, action, Object.fromEntries(url.searchParams), a));
       throw new Problem(404, "missing");
     }
     requireValue(req.method === "POST", 405);
     requireValue(req.headers.get("origin") === url.origin, 403, "denied");
-    const b = await payload(req, ["enroll", "replace"].includes(action) ? 2850000 : 20000);
+    const limit = ["paper-create", "paper-scheme"].includes(action)
+      ? 24000000
+      : ["enroll", "replace", "profile-image-upload"].includes(action)
+        ? 2850000
+        : ["marks-csv-preview", "marks-csv-commit"].includes(action)
+          ? 600000
+          : 20000;
+    const b = await payload(req, limit);
     if (authentication.includes(action)) {
       if (!["logout", "staff"].includes(action)) {
         let subject;
@@ -126,6 +156,7 @@ export async function api(req) {
     }
     const a = await viewer(sql, req);
     requireValue(a, 401, "credentials");
+    if (paperPostActions.includes(action)) return json(await papersAction(sql, action, b, a));
     return json(await school(sql, action, b, a));
   } catch (e) {
     if (e instanceof Problem) return json({ error: e.message }, e.status);

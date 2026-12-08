@@ -54,7 +54,7 @@ export default {
       const response = await handler.fetch(request, env, ctx);
       const result = await normalizeCatastrophicSsrResponse(response);
       const pathname = new URL(request.url).pathname;
-      if (/^\/(admin|student|classes|enrollments|login|verify|reset|mfa|recover)(?:\/|$)/.test(pathname)) {
+      if (/^\/(admin|student|classes|enrollments|papers|profile|login|verify|reset|mfa|recover)(?:\/|$)/.test(pathname)) {
         const headers = new Headers(result.headers);
         headers.set("cache-control","private, no-store");
         headers.set("referrer-policy","no-referrer");

@@ -7,6 +7,7 @@ import { Lightbulb, ArrowRight } from "lucide-react";
 import { isFirstReturn } from "@/lib/motion";
 import { useAcademy } from "@/lib/demo";
 import { Graph } from "@/components/ia/VelocityGraph";
+import { TopThreeStrip } from "@/components/ia/TopThreeStrip";
 export const Route = createFileRoute("/student")({ component: Student, beforeLoad: protect("student") });
 function Student() {
   const { t } = useAcademy(),
@@ -21,6 +22,7 @@ function Student() {
         {Route.useRouteContext().account.name}
       </div>
       <h1>{t("feed")}</h1>
+      <TopThreeStrip />
       <div className="workspaceGrid animate-rise">
         <article className="card challenge">
           <div className="eyebrow">{t("mechanics")}</div>

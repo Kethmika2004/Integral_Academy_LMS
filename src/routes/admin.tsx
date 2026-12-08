@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ClipboardList } from "lucide-react";
 import { protect } from "@/lib/access";
 import { DemoLayout } from "@/components/ia/DemoLayout";
+import { AdminPapersDesk } from "@/components/ia/AdminPapersDesk";
 import { useData, useWords, Field, Submit, Wait, statusName } from "@/components/ia/Forms";
 import { call, type AdminData } from "@/lib/client";
 import { useAcademy } from "@/lib/demo";
@@ -48,6 +49,7 @@ function Admin() {
       {!data ? (
         <Wait error={error} retry={refresh} />
       ) : (
+      <>
         <div className="reviewGrid animate-rise">
           <aside className="card">
             <ClipboardList className="text-primary" />
@@ -231,6 +233,8 @@ function Admin() {
             ))}
           </section>
         </div>
+        <AdminPapersDesk months={data.months} />
+      </>
       )}
     </DemoLayout>
   );

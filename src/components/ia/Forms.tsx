@@ -45,6 +45,14 @@ const errors: Record<string, [string, string]> = {
     "Enter a valid YouTube video link (for example https://youtu.be/...).",
     "වලංගු YouTube වීඩියෝ සබැඳියක් ඇතුළත් කරන්න (උදා: https://youtu.be/...).",
   ],
+  pdf: [
+    "Choose a valid PDF file up to 8 MB.",
+    "මෙගාබයිට් 8 ට අඩු වලංගු PDF ගොනුවක් තෝරන්න.",
+  ],
+  csv: [
+    "Fix invalid or duplicate rows in the CSV preview before saving.",
+    "සුරැකීමට පෙර CSV පෙරදසුනේ ඇති වැරදි හෝ අනුපිටපත් පේළි නිවැරදි කරන්න.",
+  ],
 };
 export function useError() {
   const w = useWords();
@@ -155,6 +163,16 @@ export function statusName(status: string, w: ReturnType<typeof useWords>) {
     revoked: ["Revoked", "ප්‍රවේශය ඉවත් කර ඇත"],
     enroll: ["Submitted", "ඉදිරිපත් කර ඇත"],
     replace: ["Slip replaced", "රිසිට්පත වෙනස් කළා"],
+    requested_access: ["Access requested", "ප්‍රවේශය ඉල්ලා ඇත"],
+    bundled: ["Included via course bundle", "පාඨමාලා පැකේජය හරහා ඇතුළත්"],
+    none: ["Not requested", "තවම ඉල්ලා නැත"],
+    awaiting_approval: ["Awaiting batch approval", "කණ්ඩායම් අනුමැතිය අපේක්ෂාවෙන්"],
+    upcoming: ["Upcoming", "ඉදිරියේදී නිකුත් වේ"],
+    available: ["Available", "ලබාගත හැකියි"],
+    scored: ["Scored", "ලකුණු ලබා දී ඇත"],
+    absent: ["Absent", "නොපැමිණියා"],
+    exempt: ["Exempt", "නිදහස්"],
+    ungraded: ["Ungraded", "තවම ලකුණු කර නැත"],
   };
   return labels[status] ? w(...labels[status]) : status;
 }

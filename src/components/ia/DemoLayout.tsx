@@ -34,6 +34,8 @@ export function DemoLayout({
                 <a href="/student">{w("Home", "මුල් පිටුව")}</a>
                 <a href="/classes">{w("My classes", "මගේ පන්ති")}</a>
                 <a href="/enrollments">{w("Enrollments", "ලියාපදිංචි")}</a>
+                <a href="/papers">{w("Papers", "ප්‍රශ්න පත්‍ර")}</a>
+                <a href="/profile">{w("Profile", "පැතිකඩ")}</a>
               </>
             ) : (
               <a href="/admin">{w("Admin dashboard", "පරිපාලන පුවරුව")}</a>

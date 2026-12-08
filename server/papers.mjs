@@ -1,0 +1,996 @@
+import { PNG } from "pngjs";
+import { Problem, requireValue, text } from "./accounts.mjs";
+
+const posId = (v) => {
+  const n = Number(v);
+  requireValue(Number.isSafeInteger(n) && n > 0);
+  return n;
+};
+
+export function colomboTimestamp(raw) {
+  const value = text(raw, 40);
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value)
+    ? value + "+05:30"
+    : value;
+  const parsed = new Date(normalized);
+  requireValue(!Number.isNaN(parsed.getTime()), 400, "invalid");
+  return parsed.toISOString();
+}
+
+export function pdfBytes(base64) {
+  requireValue(typeof base64 === "string" && base64.length > 0 && base64.length <= 11000000, 400, "pdf");
+  const buf = Buffer.from(base64, "base64");
+  requireValue(
+    buf.length >= 16 &&
+      buf.length <= 8 * 1024 * 1024 &&
+      buf.subarray(0, 5).toString("ascii") === "%PDF-",
+    400,
+    "pdf",
+  );
+  return buf;
+}
+
+export function safePdfName(raw, fallback = "document.pdf") {
+  const clean = String(raw || fallback)
+    .replace(/[^A-Za-z0-9._ ]+/g, "")
+    .trim()
+    .slice(0, 80);
+  if (!clean) return fallback;
+  return clean.toLowerCase().endsWith(".pdf") ? clean : clean + ".pdf";
+}
+
+export function profileImageBytes(base64, mime) {
+  requireValue(typeof base64 === "string" && base64.length > 0 && base64.length <= 2800000, 400, "image");
+  const buf = Buffer.from(base64, "base64");
+  requireValue(buf.length >= 33 && buf.length <= 2000000, 400, "image");
+  if (buf.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
+    requireValue(buf.readUInt32BE(16) * buf.readUInt32BE(20) <= 4000000, 400, "image");
+    try {
+      return { bytes: PNG.sync.write(PNG.sync.read(buf)), mime: "image/png" };
+    } catch {
+      throw new Problem(400, "image");
+    }
+  }
+  if (
+    (mime === "image/jpeg" || mime === "image/jpg" || !mime) &&
+    buf[0] === 0xff &&
+    buf[1] === 0xd8 &&
+    buf[2] === 0xff &&
+    buf[buf.length - 2] === 0xff &&
+    buf[buf.length - 1] === 0xd9
+  ) {
+    return { bytes: buf, mime: "image/jpeg" };
+  }
+  throw new Problem(400, "image");
+}
+
+function parseMarkValue(statusRaw, scoreRaw, maxMarks) {
+  const status = String(statusRaw || "").trim().toLowerCase();
+  requireValue(["scored", "absent", "exempt", "ungraded"].includes(status), 400, "invalid");
+  if (status !== "scored") {
+    return { status, score: null };
+  }
+  requireValue(
+    scoreRaw !== "" && scoreRaw !== null && scoreRaw !== undefined,
+    400,
+    "invalid",
+  );
+  const num = Number(scoreRaw);
+  requireValue(
+    Number.isFinite(num) && num >= 0 && num <= Number(maxMarks),
+    400,
+    "invalid",
+  );
+  return { status: "scored", score: Math.round(num * 100) / 100 };
+}
+
+function parseCsvLines(rawCsv) {
+  requireValue(typeof rawCsv === "string" && rawCsv.trim().length > 0 && rawCsv.length <= 450000, 400, "invalid");
+  const lines = rawCsv
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  requireValue(lines.length > 0 && lines.length <= 2000, 400, "invalid");
+  const firstCols = lines[0].split(",").map((c) => c.trim().toLowerCase());
+  const hasHeader =
+    firstCols[0] === "student_id" ||
+    firstCols[0] === "login" ||
+    firstCols[0] === "account_id";
+  const dataLines = hasHeader ? lines.slice(1) : lines;
+  return dataLines.map((line, idx) => ({
+    rowNumber: idx + (hasHeader ? 2 : 1),
+    cols: line.split(",").map((c) => c.trim()),
+  }));
+}
+
+async function evaluateCsv(sql, paperId, rawCsv) {
+  const [paperRow] = await sql`select id, max_marks, title from paper where id = ${paperId}`;
+  requireValue(paperRow, 404, "missing");
+  const parsedLines = parseCsvLines(rawCsv);
+  const students = await sql`select id, login, name from account where role = 'student' and verified`;
+  const byLogin = new Map(students.map((s) => [String(s.login).toUpperCase(), s]));
+  const existing = await sql`select student, status, score from paper_mark where paper = ${paperId}`;
+  const existingMap = new Map(existing.map((m) => [String(m.student), m]));
+
+  const seenCounts = new Map();
+  for (const item of parsedLines) {
+    const login = (item.cols[0] || "").toUpperCase();
+    if (login) seenCounts.set(login, (seenCounts.get(login) || 0) + 1);
+  }
+
+  const rows = [];
+  for (const item of parsedLines) {
+    const login = (item.cols[0] || "").toUpperCase();
+    const rawSecond = item.cols[1] ?? "";
+    const rawThird = item.cols[2] ?? "";
+    const rawFourth = item.cols[3] ?? "";
+
+    const errors = [];
+    const student = byLogin.get(login);
+    if (!login) errors.push("Missing student ID");
+    else if (!student) errors.push("Unknown verified student ID");
+
+    const duplicate = Boolean(login && (seenCounts.get(login) || 0) > 1);
+    if (duplicate) errors.push("Duplicate student ID in CSV");
+
+    let status = "";
+    let score = null;
+    let note = "";
+
+    const secondLower = rawSecond.toLowerCase();
+    if (["scored", "absent", "exempt", "ungraded"].includes(secondLower)) {
+      status = secondLower;
+      if (status === "scored") {
+        if (rawThird === "") {
+          errors.push("Missing numeric score");
+        } else {
+          const n = Number(rawThird);
+          if (!Number.isFinite(n) || n < 0 || n > Number(paperRow.max_marks)) {
+            errors.push(`Score must be between 0 and ${paperRow.max_marks}`);
+          } else {
+            score = Math.round(n * 100) / 100;
+          }
+        }
+        note = rawFourth.slice(0, 300);
+      } else {
+        note = (rawFourth || rawThird).slice(0, 300);
+      }
+    } else if (rawSecond === "") {
+      status = "ungraded";
+      note = rawThird.slice(0, 300);
+    } else {
+      const n = Number(rawSecond);
+      if (!Number.isFinite(n) || n < 0 || n > Number(paperRow.max_marks)) {
+        errors.push(`Invalid mark or status "${rawSecond}"`);
+      } else {
+        status = "scored";
+        score = Math.round(n * 100) / 100;
+        note = rawThird.slice(0, 300);
+      }
+    }
+
+    const prev = student ? existingMap.get(String(student.id)) : undefined;
+    rows.push({
+      rowNumber: item.rowNumber,
+      login,
+      student_id: student ? String(student.id) : null,
+      student_name: student?.name || "",
+      status,
+      score,
+      note,
+      duplicate,
+      valid: errors.length === 0,
+      errors,
+      change: prev ? "correction" : "new",
+      old_status: prev?.status ?? null,
+      old_score: prev?.score !== null && prev?.score !== undefined ? Number(prev.score) : null,
+    });
+  }
+
+  return {
+    paper_id: paperRow.id,
+    paper_title: paperRow.title,
+    max_marks: Number(paperRow.max_marks),
+    total: rows.length,
+    valid_count: rows.filter((r) => r.valid).length,
+    invalid_count: rows.filter((r) => !r.valid).length,
+    duplicate_count: rows.filter((r) => r.duplicate).length,
+    rows,
+  };
+}
+
+async function saveMarkRow(tx, { paperId, studentId, status, score, note, actorId, reason }) {
+  const [prev] = await tx`
+    select id, status, score from paper_mark
+    where paper = ${paperId} and student = ${studentId}
+    for update
+  `;
+  let markId;
+  if (prev) {
+    const [updated] = await tx`
+      update paper_mark
+      set status = ${status}, score = ${score}, note = ${note}, updated_by = ${actorId}, updated_at = now()
+      where id = ${prev.id}
+      returning id
+    `;
+    markId = updated.id;
+  } else {
+    const [inserted] = await tx`
+      insert into paper_mark(paper, student, status, score, note, updated_by)
+      values(${paperId}, ${studentId}, ${status}, ${score}, ${note}, ${actorId})
+      returning id
+    `;
+    markId = inserted.id;
+  }
+  await tx`
+    insert into mark_history(mark_id, paper, student, actor, old_status, old_score, new_status, new_score, reason)
+    values(
+      ${markId}, ${paperId}, ${studentId}, ${actorId},
+      ${prev?.status ?? null}, ${prev?.score ?? null},
+      ${status}, ${score}, ${reason}
+    )
+  `;
+  return markId;
+}
+
+export async function hasPaperBatchAccess(sql, studentId, batchId) {
+  const [row] = await sql`
+    select (
+      exists(
+        select 1 from paper_batch_access
+        where student = ${studentId} and paper_batch = ${batchId} and status = 'approved'
+      )
+      or exists(
+        select 1 from paper_batch pb
+        join access_grant g on g.month = pb.bundled_month
+        join month m on m.id = g.month
+        where pb.id = ${batchId}
+          and pb.bundled_month is not null
+          and g.student = ${studentId}
+          and not g.revoked
+          and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends
+      )
+    ) as allowed
+  `;
+  return Boolean(row?.allowed);
+}
+
+export async function computeBatchLeaderboard(sql, batch, viewerId = null) {
+  const comparablePapers = await sql`
+    select id, title, max_marks from paper
+    where paper_batch = ${batch.id}
+      and assessment_window = ${batch.active_window}
+      and paper_release_at <= now()
+    order by paper_release_at asc, id asc
+  `;
+  const paperIds = comparablePapers.map((p) => p.id);
+  if (!paperIds.length) {
+    return {
+      batch_id: batch.id,
+      batch_title: batch.title,
+      active_window: batch.active_window,
+      min_papers: Number(batch.min_papers),
+      leaderboard_enabled: Boolean(batch.leaderboard_enabled),
+      comparable_paper_count: 0,
+      eligible_student_count: 0,
+      entries: [],
+    };
+  }
+
+  const rows = await sql`
+    with members as (
+      select a.id, a.name, a.leaderboard_alias, a.leaderboard_opt_in
+      from account a
+      where a.role = 'student' and a.verified
+        and (
+          exists(
+            select 1 from paper_batch_access pba
+            where pba.student = a.id and pba.paper_batch = ${batch.id} and pba.status = 'approved'
+          )
+          or exists(
+            select 1 from paper_batch pb
+            join access_grant g on g.month = pb.bundled_month
+            join month m on m.id = g.month
+            where pb.id = ${batch.id}
+              and pb.bundled_month is not null
+              and g.student = a.id
+              and not g.revoked
+              and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends
+          )
+        )
+    ),
+    scored as (
+      select
+        m.student,
+        count(distinct m.paper)::int as papers_counted,
+        round(avg((m.score / p.max_marks::numeric) * 100.0), 1)::float as avg_pct
+      from paper_mark m
+      join paper p on p.id = m.paper
+      where p.paper_batch = ${batch.id}
+        and p.assessment_window = ${batch.active_window}
+        and p.paper_release_at <= now()
+        and m.status = 'scored'
+        and m.score is not null
+      group by m.student
+    )
+    select
+      mem.id,
+      mem.name,
+      mem.leaderboard_alias,
+      mem.leaderboard_opt_in,
+      s.papers_counted,
+      s.avg_pct
+    from members mem
+    join scored s on s.student = mem.id
+    where mem.leaderboard_opt_in = true
+      and s.papers_counted >= ${Number(batch.min_papers)}
+    order by s.avg_pct desc, s.papers_counted desc, mem.id asc
+  `;
+
+  // Competition ranking with ties (1, 1, 3 or 1, 2, 2); include all tied entries within top 3 ranks
+  let lastAvg = null;
+  let rank = 0;
+  const ranked = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (lastAvg === null || r.avg_pct !== lastAvg) {
+      rank = i + 1;
+      lastAvg = r.avg_pct;
+    }
+    if (rank <= 3) {
+      ranked.push({
+        rank,
+        label: (r.leaderboard_alias || "").trim() || r.name,
+        avg_pct: Number(r.avg_pct),
+        papers_counted: Number(r.papers_counted),
+        is_me: viewerId !== null && String(r.id) === String(viewerId),
+      });
+    }
+  }
+
+  return {
+    batch_id: batch.id,
+    batch_title: batch.title,
+    active_window: batch.active_window,
+    min_papers: Number(batch.min_papers),
+    leaderboard_enabled: Boolean(batch.leaderboard_enabled),
+    comparable_paper_count: paperIds.length,
+    eligible_student_count: rows.length,
+    entries: ranked,
+  };
+}
+
+export async function servePaperFile(sql, action, url, user, cacheHeaders) {
+  // action is "paper-file/<id>/paper" or "paper-file/<id>/scheme"
+  const parts = action.split("/");
+  requireValue(parts.length === 3 && /^\d{1,9}$/.test(parts[1]) && ["paper", "scheme"].includes(parts[2]));
+  const paperId = Number(parts[1]);
+  const kind = parts[2];
+
+  const [p] = await sql`
+    select
+      id, paper_batch, title,
+      paper_pdf, paper_filename, (paper_release_at <= now()) as paper_released,
+      scheme_pdf, scheme_filename, (scheme_pdf is not null and scheme_release_at is not null and scheme_release_at <= now()) as scheme_released
+    from paper
+    where id = ${paperId}
+  `;
+  requireValue(p, 404, "missing");
+
+  const isAdmin = ["owner", "admin"].includes(user.role);
+  if (!isAdmin) {
+    const allowed = await hasPaperBatchAccess(sql, user.id, p.paper_batch);
+    requireValue(allowed, 403, "denied");
+    if (kind === "paper") {
+      requireValue(p.paper_released, 403, "denied");
+    } else {
+      requireValue(p.scheme_released, 403, "denied");
+    }
+  }
+
+  const bytes = kind === "paper" ? p.paper_pdf : p.scheme_pdf;
+  requireValue(bytes, 404, "missing");
+  const filename = safePdfName(
+    kind === "paper" ? p.paper_filename || "paper.pdf" : p.scheme_filename || "marking-scheme.pdf",
+  );
+  const disposition = url.searchParams.get("download") === "1" ? "attachment" : "inline";
+  return new Response(bytes, {
+    headers: {
+      ...cacheHeaders,
+      "content-type": "application/pdf",
+      "content-disposition": `${disposition}; filename="${filename}"`,
+    },
+  });
+}
+
+export async function serveProfileImage(sql, kind, user, cacheHeaders) {
+  requireValue(kind === "avatar" || kind === "cover", 404, "missing");
+  const [row] = await sql`
+    select avatar_bytes, avatar_mime, cover_bytes, cover_mime
+    from account where id = ${user.id}
+  `;
+  const bytes = kind === "avatar" ? row?.avatar_bytes : row?.cover_bytes;
+  const mime = kind === "avatar" ? row?.avatar_mime : row?.cover_mime;
+  requireValue(bytes && mime, 404, "missing");
+  return new Response(bytes, {
+    headers: {
+      ...cacheHeaders,
+      "content-type": mime,
+      "content-disposition": `inline; filename="${kind}.${mime === "image/png" ? "png" : "jpg"}"`,
+    },
+  });
+}
+
+export async function papersAction(sql, action, b, user) {
+  const isAdmin = ["owner", "admin"].includes(user.role);
+
+  if (action === "papers-data") {
+    requireValue(!isAdmin, 403, "denied");
+    const batches = await sql`
+      select
+        pb.id, pb.exam_year, pb.class_name, pb.title, pb.bundled_month,
+        pb.leaderboard_enabled, pb.min_papers, pb.cohort_min, pb.active_window,
+        m.name as bundled_month_name,
+        pba.id as access_id, pba.status as request_status, pba.note as request_note, pba.reviewed,
+        exists(
+          select 1 from access_grant g
+          join month bm on bm.id = g.month
+          where pb.bundled_month is not null
+            and g.month = pb.bundled_month
+            and g.student = ${user.id}
+            and not g.revoked
+            and (now() at time zone 'Asia/Colombo')::date between bm.starts and bm.ends
+        ) as bundled_active
+      from paper_batch pb
+      left join month m on m.id = pb.bundled_month
+      left join paper_batch_access pba on pba.paper_batch = pb.id and pba.student = ${user.id}
+      order by pb.exam_year desc, pb.id desc
+    `;
+
+    const accessMap = new Map(
+      batches.map((row) => [
+        row.id,
+        row.request_status === "approved" || Boolean(row.bundled_active),
+      ]),
+    );
+
+    const rawPapers = await sql`
+      select
+        p.id, p.paper_batch, p.title, p.assessment_window, p.max_marks,
+        p.paper_release_at, (p.paper_release_at <= now()) as paper_released,
+        (p.scheme_pdf is not null) as scheme_uploaded,
+        p.scheme_release_at,
+        (p.scheme_pdf is not null and p.scheme_release_at is not null and p.scheme_release_at <= now()) as scheme_released,
+        pb.title as batch_title, pb.exam_year, pb.class_name
+      from paper p
+      join paper_batch pb on pb.id = p.paper_batch
+      order by p.paper_release_at desc, p.id desc
+    `;
+
+    const papers = rawPapers.map((p) => {
+      const approved = accessMap.get(p.paper_batch) === true;
+      const paper_status = !approved
+        ? "awaiting_approval"
+        : p.paper_released
+          ? "available"
+          : "upcoming";
+      const scheme_status = !p.scheme_uploaded
+        ? "none"
+        : !approved
+          ? "awaiting_approval"
+          : p.scheme_released
+            ? "available"
+            : "upcoming";
+      return {
+        id: p.id,
+        paper_batch: p.paper_batch,
+        batch_title: p.batch_title,
+        exam_year: p.exam_year,
+        class_name: p.class_name,
+        title: p.title,
+        assessment_window: p.assessment_window,
+        max_marks: Number(p.max_marks),
+        paper_release_at: p.paper_release_at,
+        paper_status,
+        scheme_uploaded: Boolean(p.scheme_uploaded),
+        scheme_release_at: p.scheme_release_at,
+        scheme_status,
+      };
+    });
+
+    return {
+      batches: batches.map((row) => ({
+        id: row.id,
+        exam_year: row.exam_year,
+        class_name: row.class_name,
+        title: row.title,
+        bundled_month: row.bundled_month,
+        bundled_month_name: row.bundled_month_name,
+        active_window: row.active_window,
+        status: row.request_status === "approved"
+          ? "approved"
+          : row.bundled_active
+            ? "bundled"
+            : row.request_status || "none",
+        note: row.request_note || "",
+        reviewed: row.reviewed,
+      })),
+      papers,
+    };
+  }
+
+  if (action === "paper-access-request") {
+    requireValue(!isAdmin, 403, "denied");
+    const batchId = posId(b.paper_batch);
+    const [batch] = await sql`select id from paper_batch where id = ${batchId}`;
+    requireValue(batch, 404, "missing");
+    return sql.begin(async (tx) => {
+      const [existing] = await tx`
+        select id, status from paper_batch_access
+        where student = ${user.id} and paper_batch = ${batchId}
+        for update
+      `;
+      let accessId;
+      if (!existing) {
+        const [inserted] = await tx`
+          insert into paper_batch_access(student, paper_batch, status)
+          values(${user.id}, ${batchId}, 'pending')
+          returning id
+        `;
+        accessId = inserted.id;
+      } else {
+        requireValue(existing.status === "rejected", 409, "conflict");
+        const [updated] = await tx`
+          update paper_batch_access
+          set status = 'pending', note = '', reviewer = null, reviewed = null
+          where id = ${existing.id}
+          returning id
+        `;
+        accessId = updated.id;
+      }
+      await tx`
+        insert into paper_batch_history(access_id, actor, action, note)
+        values(${accessId}, ${user.id}, 'requested_access', '')
+      `;
+      return { ok: true };
+    });
+  }
+
+  if (action === "profile-data") {
+    requireValue(!isAdmin, 403, "denied");
+    const [acct] = await sql`
+      select
+        name, login,
+        (avatar_bytes is not null) as has_avatar,
+        (cover_bytes is not null) as has_cover,
+        leaderboard_opt_in, leaderboard_alias
+      from account where id = ${user.id}
+    `;
+    const marks = await sql`
+      with cohort as (
+        select
+          m.paper,
+          count(*)::int as scored_count,
+          round(avg((m.score / p.max_marks::numeric) * 100.0), 1)::float as avg_pct
+        from paper_mark m
+        join paper p on p.id = m.paper
+        where m.status = 'scored' and m.score is not null
+        group by m.paper
+      )
+      select
+        pm.id, pm.paper as paper_id, pm.status, pm.score, pm.note, pm.updated_at,
+        p.title as paper_title, p.max_marks, p.assessment_window, p.paper_release_at,
+        pb.title as batch_title, pb.cohort_min,
+        coalesce(c.scored_count, 0)::int as scored_count,
+        case when coalesce(c.scored_count, 0) >= pb.cohort_min then c.avg_pct else null end as batch_avg_pct
+      from paper_mark pm
+      join paper p on p.id = pm.paper
+      join paper_batch pb on pb.id = p.paper_batch
+      left join cohort c on c.paper = p.id
+      where pm.student = ${user.id}
+        and p.paper_release_at <= now()
+      order by p.paper_release_at asc, p.id asc
+    `;
+    return {
+      profile: {
+        name: acct.name,
+        login: acct.login,
+        has_avatar: Boolean(acct.has_avatar),
+        has_cover: Boolean(acct.has_cover),
+        leaderboard_opt_in: Boolean(acct.leaderboard_opt_in),
+        leaderboard_alias: acct.leaderboard_alias || "",
+      },
+      marks: marks.map((m) => ({
+        id: m.id,
+        paper_id: m.paper_id,
+        paper_title: m.paper_title,
+        batch_title: m.batch_title,
+        assessment_window: m.assessment_window,
+        paper_release_at: m.paper_release_at,
+        max_marks: Number(m.max_marks),
+        status: m.status,
+        score: m.score !== null && m.score !== undefined ? Number(m.score) : null,
+        percentage:
+          m.status === "scored" && m.score !== null
+            ? Math.round((Number(m.score) / Number(m.max_marks)) * 1000) / 10
+            : null,
+        note: m.note,
+        updated_at: m.updated_at,
+        batch_avg_pct:
+          m.batch_avg_pct !== null && m.batch_avg_pct !== undefined
+            ? Number(m.batch_avg_pct)
+            : null,
+        cohort_min: Number(m.cohort_min),
+        cohort_eligible: Number(m.scored_count) >= Number(m.cohort_min),
+      })),
+    };
+  }
+
+  if (action === "profile-save") {
+    requireValue(!isAdmin, 403, "denied");
+    const optIn = Boolean(b.leaderboard_opt_in);
+    const alias = typeof b.leaderboard_alias === "string" ? b.leaderboard_alias.trim() : "";
+    requireValue(alias.length <= 40, 400, "invalid");
+    await sql`
+      update account
+      set leaderboard_opt_in = ${optIn}, leaderboard_alias = ${alias}
+      where id = ${user.id}
+    `;
+    return { ok: true };
+  }
+
+  if (action === "profile-image-upload") {
+    requireValue(!isAdmin, 403, "denied");
+    const kind = String(b.kind || "");
+    requireValue(kind === "avatar" || kind === "cover", 400, "invalid");
+    const img = profileImageBytes(b.image, b.mime);
+    if (kind === "avatar") {
+      await sql`update account set avatar_bytes = ${img.bytes}, avatar_mime = ${img.mime} where id = ${user.id}`;
+    } else {
+      await sql`update account set cover_bytes = ${img.bytes}, cover_mime = ${img.mime} where id = ${user.id}`;
+    }
+    return { ok: true };
+  }
+
+  if (action === "leaderboard") {
+    requireValue(!isAdmin, 403, "denied");
+    const enabledBatches = await sql`
+      select pb.*
+      from paper_batch pb
+      where pb.leaderboard_enabled = true
+        and (
+          exists(
+            select 1 from paper_batch_access pba
+            where pba.student = ${user.id} and pba.paper_batch = pb.id and pba.status = 'approved'
+          )
+          or exists(
+            select 1 from access_grant g
+            join month m on m.id = g.month
+            where pb.bundled_month is not null
+              and g.month = pb.bundled_month
+              and g.student = ${user.id}
+              and not g.revoked
+              and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends
+          )
+        )
+      order by pb.exam_year desc, pb.id desc
+    `;
+    const boards = [];
+    for (const batch of enabledBatches) {
+      boards.push(await computeBatchLeaderboard(sql, batch, user.id));
+    }
+    const [acct] = await sql`select leaderboard_opt_in, leaderboard_alias from account where id = ${user.id}`;
+    return {
+      opt_in: Boolean(acct?.leaderboard_opt_in),
+      alias: acct?.leaderboard_alias || "",
+      boards,
+    };
+  }
+
+  // Admin-only actions below
+  requireValue(isAdmin, 403, "denied");
+
+  if (action === "admin-papers-data") {
+    const batches = await sql`
+      select pb.*, m.name as bundled_month_name
+      from paper_batch pb
+      left join month m on m.id = pb.bundled_month
+      order by pb.exam_year desc, pb.id desc
+    `;
+    const previews = {};
+    for (const batch of batches) {
+      previews[batch.id] = await computeBatchLeaderboard(sql, batch, null);
+    }
+    const accessRequests = await sql`
+      select
+        pba.id, pba.paper_batch, pba.status, pba.note, pba.reviewed, pba.created,
+        a.login, a.name, pb.title as batch_title, r.login as reviewer_name
+      from paper_batch_access pba
+      join account a on a.id = pba.student
+      join paper_batch pb on pb.id = pba.paper_batch
+      left join account r on r.id = pba.reviewer
+      order by (pba.status = 'pending') desc, pba.id desc
+    `;
+    const accessHistory = await sql`
+      select h.access_id, h.action, h.note, h.created, a.login as actor
+      from paper_batch_history h
+      join account a on a.id = h.actor
+      order by h.id desc
+      limit 150
+    `;
+    const papers = await sql`
+      select
+        p.id, p.paper_batch, p.title, p.assessment_window, p.max_marks,
+        p.paper_filename, p.paper_release_at, (p.paper_release_at <= now()) as paper_released,
+        (p.scheme_pdf is not null) as scheme_uploaded,
+        p.scheme_filename, p.scheme_release_at,
+        (p.scheme_pdf is not null and p.scheme_release_at is not null and p.scheme_release_at <= now()) as scheme_released,
+        pb.title as batch_title
+      from paper p
+      join paper_batch pb on pb.id = p.paper_batch
+      order by p.id desc
+    `;
+    const students = await sql`
+      select id, login, name from account
+      where role = 'student' and verified
+      order by id desc
+      limit 300
+    `;
+    const marks = await sql`
+      select
+        pm.id, pm.paper, pm.student, pm.status, pm.score, pm.note, pm.updated_at,
+        a.login, a.name, p.title as paper_title, p.max_marks, u.login as updated_by_login
+      from paper_mark pm
+      join account a on a.id = pm.student
+      join paper p on p.id = pm.paper
+      join account u on u.id = pm.updated_by
+      order by pm.updated_at desc, pm.id desc
+      limit 400
+    `;
+    const markHistory = await sql`
+      select
+        h.id, h.paper, h.old_status, h.old_score, h.new_status, h.new_score, h.reason, h.created,
+        s.login as student_login, s.name as student_name,
+        act.login as actor_login, p.title as paper_title
+      from mark_history h
+      join account s on s.id = h.student
+      join account act on act.id = h.actor
+      join paper p on p.id = h.paper
+      order by h.id desc
+      limit 150
+    `;
+    return {
+      batches: batches.map((row) => ({
+        ...row,
+        min_papers: Number(row.min_papers),
+        cohort_min: Number(row.cohort_min),
+        preview: previews[row.id],
+      })),
+      accessRequests,
+      accessHistory,
+      papers: papers.map((p) => ({ ...p, max_marks: Number(p.max_marks) })),
+      students,
+      marks: marks.map((m) => ({
+        ...m,
+        score: m.score !== null && m.score !== undefined ? Number(m.score) : null,
+        max_marks: Number(m.max_marks),
+      })),
+      markHistory: markHistory.map((h) => ({
+        ...h,
+        old_score: h.old_score !== null && h.old_score !== undefined ? Number(h.old_score) : null,
+        new_score: h.new_score !== null && h.new_score !== undefined ? Number(h.new_score) : null,
+      })),
+    };
+  }
+
+  if (action === "paper-batch") {
+    const examYear = Number(b.exam_year);
+    requireValue(Number.isInteger(examYear) && examYear >= 2020 && examYear <= 2040);
+    const className = text(b.class_name, 120);
+    const title = b.title ? text(b.title, 160) : `${examYear} ${className}`;
+    const bundledMonth = b.bundled_month ? posId(b.bundled_month) : null;
+    const activeWindow = b.active_window ? text(b.active_window, 80) : "Term 1";
+    const minPapers = b.min_papers ? Number(b.min_papers) : 2;
+    const cohortMin = b.cohort_min ? Number(b.cohort_min) : 5;
+    requireValue(Number.isInteger(minPapers) && minPapers >= 1 && minPapers <= 50);
+    requireValue(Number.isInteger(cohortMin) && cohortMin >= 2 && cohortMin <= 200);
+    const [created] = await sql`
+      insert into paper_batch(exam_year, class_name, title, bundled_month, active_window, min_papers, cohort_min)
+      values(${examYear}, ${className}, ${title}, ${bundledMonth}, ${activeWindow}, ${minPapers}, ${cohortMin})
+      returning id, title
+    `;
+    return { ok: true, id: created.id, title: created.title };
+  }
+
+  if (action === "paper-batch-settings") {
+    const batchId = posId(b.id);
+    const enabled = Boolean(b.leaderboard_enabled);
+    const minPapers = Number(b.min_papers);
+    const cohortMin = Number(b.cohort_min);
+    const activeWindow = text(b.active_window, 80);
+    const bundledMonth = b.bundled_month ? posId(b.bundled_month) : null;
+    requireValue(Number.isInteger(minPapers) && minPapers >= 1 && minPapers <= 50);
+    requireValue(Number.isInteger(cohortMin) && cohortMin >= 2 && cohortMin <= 200);
+    const rows = await sql`
+      update paper_batch
+      set
+        leaderboard_enabled = ${enabled},
+        min_papers = ${minPapers},
+        cohort_min = ${cohortMin},
+        active_window = ${activeWindow},
+        bundled_month = ${bundledMonth}
+      where id = ${batchId}
+      returning id
+    `;
+    requireValue(rows.length === 1, 404, "missing");
+    return { ok: true };
+  }
+
+  if (action === "paper-access-review") {
+    const status = String(b.status || "");
+    requireValue(["approved", "rejected", "revoked"].includes(status));
+    if (status !== "approved") {
+      requireValue(
+        typeof b.note === "string" && b.note.trim().length > 0 && b.note.trim().length <= 500,
+        400,
+        "reason",
+      );
+    }
+    const note = status === "approved" ? "" : b.note.trim();
+    return sql.begin(async (tx) => {
+      const [reqRow] = await tx`
+        select * from paper_batch_access where id = ${posId(b.id)} for update
+      `;
+      requireValue(reqRow, 404, "missing");
+      if (reqRow.status === "approved" && status === "approved") return { ok: true };
+      requireValue(
+        status === "revoked" ? reqRow.status === "approved" : reqRow.status === "pending",
+        409,
+        "conflict",
+      );
+      await tx`
+        update paper_batch_access
+        set status = ${status}, note = ${note}, reviewed = now(), reviewer = ${user.id}
+        where id = ${reqRow.id}
+      `;
+      await tx`
+        insert into paper_batch_history(access_id, actor, action, note)
+        values(${reqRow.id}, ${user.id}, ${status}, ${note})
+      `;
+      return { ok: true };
+    });
+  }
+
+  if (action === "paper-create") {
+    const batchId = posId(b.paper_batch);
+    const title = text(b.title, 160);
+    const assessmentWindow = b.assessment_window ? text(b.assessment_window, 80) : "Term 1";
+    const maxMarks = b.max_marks ? Number(b.max_marks) : 100;
+    requireValue(Number.isInteger(maxMarks) && maxMarks > 0 && maxMarks <= 1000);
+    const paperPdf = pdfBytes(b.paper_pdf);
+    const paperFilename = safePdfName(b.paper_filename, "paper.pdf");
+    const paperReleaseAt = colomboTimestamp(b.paper_release_at);
+
+    let schemePdf = null;
+    let schemeFilename = "";
+    let schemeReleaseAt = null;
+    if (b.scheme_pdf) {
+      schemePdf = pdfBytes(b.scheme_pdf);
+      schemeFilename = safePdfName(b.scheme_filename, "marking-scheme.pdf");
+      schemeReleaseAt = colomboTimestamp(b.scheme_release_at);
+    }
+
+    const [created] = await sql`
+      insert into paper(
+        paper_batch, title, assessment_window, max_marks,
+        paper_pdf, paper_filename, paper_release_at,
+        scheme_pdf, scheme_filename, scheme_release_at
+      )
+      values(
+        ${batchId}, ${title}, ${assessmentWindow}, ${maxMarks},
+        ${paperPdf}, ${paperFilename}, ${paperReleaseAt},
+        ${schemePdf}, ${schemeFilename}, ${schemeReleaseAt}
+      )
+      returning id
+    `;
+    return { ok: true, id: created.id };
+  }
+
+  if (action === "paper-scheme") {
+    const paperId = posId(b.id);
+    const [existing] = await sql`select id, scheme_pdf from paper where id = ${paperId}`;
+    requireValue(existing, 404, "missing");
+    const schemeReleaseAt = b.scheme_release_at ? colomboTimestamp(b.scheme_release_at) : null;
+    const paperReleaseAt = b.paper_release_at ? colomboTimestamp(b.paper_release_at) : null;
+
+    if (b.scheme_pdf) {
+      const schemePdf = pdfBytes(b.scheme_pdf);
+      const schemeFilename = safePdfName(b.scheme_filename, "marking-scheme.pdf");
+      requireValue(schemeReleaseAt, 400, "invalid");
+      await sql`
+        update paper
+        set
+          scheme_pdf = ${schemePdf},
+          scheme_filename = ${schemeFilename},
+          scheme_release_at = ${schemeReleaseAt},
+          paper_release_at = coalesce(${paperReleaseAt}, paper_release_at)
+        where id = ${paperId}
+      `;
+    } else {
+      requireValue(schemeReleaseAt || paperReleaseAt, 400, "invalid");
+      if (schemeReleaseAt) requireValue(existing.scheme_pdf, 400, "pdf");
+      await sql`
+        update paper
+        set
+          scheme_release_at = coalesce(${schemeReleaseAt}, scheme_release_at),
+          paper_release_at = coalesce(${paperReleaseAt}, paper_release_at)
+        where id = ${paperId}
+      `;
+    }
+    return { ok: true };
+  }
+
+  if (action === "mark-save") {
+    const paperId = posId(b.paper);
+    const [paperRow] = await sql`select id, max_marks from paper where id = ${paperId}`;
+    requireValue(paperRow, 404, "missing");
+
+    const login = text(b.student_login, 80).toUpperCase();
+    const [student] = await sql`
+      select id from account where login = ${login} and role = 'student' and verified
+    `;
+    requireValue(student, 404, "missing");
+
+    const { status, score } = parseMarkValue(b.status, b.score, paperRow.max_marks);
+    const note = typeof b.note === "string" ? b.note.trim().slice(0, 300) : "";
+    const reason = typeof b.reason === "string" ? b.reason.trim().slice(0, 300) : "";
+
+    return sql.begin(async (tx) => {
+      const [prev] = await tx`
+        select id from paper_mark where paper = ${paperId} and student = ${student.id}
+      `;
+      if (prev) requireValue(reason.length > 0, 400, "reason");
+      await saveMarkRow(tx, {
+        paperId,
+        studentId: student.id,
+        status,
+        score,
+        note,
+        actorId: user.id,
+        reason: prev ? reason : reason || "Initial entry",
+      });
+      return { ok: true };
+    });
+  }
+
+  if (action === "marks-csv-preview") {
+    return evaluateCsv(sql, posId(b.paper), b.csv);
+  }
+
+  if (action === "marks-csv-commit") {
+    const paperId = posId(b.paper);
+    const reason = typeof b.reason === "string" ? b.reason.trim().slice(0, 300) : "";
+    const preview = await evaluateCsv(sql, paperId, b.csv);
+    requireValue(preview.total > 0 && preview.invalid_count === 0 && preview.duplicate_count === 0, 400, "csv");
+    const hasCorrections = preview.rows.some((r) => r.change === "correction");
+    if (hasCorrections) requireValue(reason.length > 0, 400, "reason");
+    await sql.begin(async (tx) => {
+      for (const r of preview.rows) {
+        await saveMarkRow(tx, {
+          paperId,
+          studentId: r.student_id,
+          status: r.status,
+          score: r.score,
+          note: r.note,
+          actorId: user.id,
+          reason: r.change === "correction" ? reason : "CSV import",
+        });
+      }
+    });
+    return { ok: true, saved: preview.rows.length };
+  }
+
+  throw new Problem(404, "missing");
+}
