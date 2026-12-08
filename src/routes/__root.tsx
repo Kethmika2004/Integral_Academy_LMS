@@ -99,12 +99,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..700&family=JetBrains+Mono:wght@400;600&family=Manrope:wght@400..800&family=Noto+Sans+Sinhala:wght@400..700&display=swap",
-      },
     ],
   }),
   shellComponent: RootShell,
@@ -117,6 +111,12 @@ function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{var t=localStorage.getItem('ia-theme'),l=localStorage.getItem('ia-lang'),d=document.documentElement;if(t==='light'||t==='dark')d.classList.toggle('dark',t==='dark');if(l==='en'||l==='si')d.lang=l;}catch(e){}",
+          }}
+        />
         <HeadContent />
       </head>
       <body>

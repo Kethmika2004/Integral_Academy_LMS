@@ -8,6 +8,11 @@
 @import "tailwindcss" source(none);
 @source "../src";
 @import "tw-animate-css";
+@import "@fontsource-variable/fraunces/standard.css";
+@import "@fontsource-variable/fraunces/standard-italic.css";
+@import "@fontsource-variable/manrope";
+@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource-variable/noto-sans-sinhala";
 @import "katex/dist/katex.min.css";
 
 @custom-variant dark (&:is(.dark *));
@@ -31,9 +36,9 @@
  */
 
 @theme inline {
-  --font-sans: "Manrope", "Noto Sans Sinhala", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Fraunces", "Noto Sans Sinhala", Georgia, serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: "Manrope Variable", "Noto Sans Sinhala Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces Variable", "Noto Sans Sinhala Variable", Georgia, serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
   --color-warm: var(--warm);
   --color-warm-foreground: var(--warm-foreground);
   --color-electric: var(--electric);

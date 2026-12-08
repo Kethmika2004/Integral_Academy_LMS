@@ -1,5 +1,8 @@
 # Integral Island Academy
 
+**Current local implementation:** [Phase 2 setup and review guide](docs/phase2.md). [Desktop and phone comparison](docs/review/index.html).
+
+
 Design a premium, one-of-a-kind web app UI called "Integral Academy" (tagline: "Learn Maths with Passion") for Advanced Level Combined Mathematics students in Sri Lanka, run by a single tutor. Build front-end only with realistic mock data. No backend needed.
 
 Screens:
@@ -46,7 +49,7 @@ npm run dev
 ```
 
 
-## Local Phase 1 review
+## Archived Phase 1 review (branch phase1/local-demo)
 
 The original export at ee7742c contains the homepage. The numbered screens above describe the broader design brief. This branch adds /login (demo entry), /student (velocity challenge), and /admin (sample enrollment review and academy settings). Choose a role at demo entry without supplying credentials. Homepage tutor, contacts, class details, results and testimonials are prototype examples. The default academy name and motto are owner supplied. Changes and decisions are saved in this browser for this origin.
 

@@ -1,3 +1,4 @@
+import { protect } from "@/lib/access";
 import { createFileRoute } from "@tanstack/react-router";
 import { DemoLayout } from "@/components/ia/DemoLayout";
 import { useState } from "react";
@@ -6,7 +7,7 @@ import { Lightbulb, ArrowRight } from "lucide-react";
 import { isFirstReturn } from "@/lib/motion";
 import { useAcademy } from "@/lib/demo";
 import { Graph } from "@/components/ia/VelocityGraph";
-export const Route = createFileRoute("/student")({ component: Student });
+export const Route = createFileRoute("/student")({ component: Student, beforeLoad: protect("student") });
 function Student() {
   const { t } = useAcademy(),
     [positive, setPositive] = useState(false),
@@ -14,10 +15,10 @@ function Student() {
     [answer, setAnswer] = useState(""),
     [result, setResult] = useState<"right" | "wrong" | "turn" | null>(null);
   return (
-    <DemoLayout>
+    <DemoLayout area="student">
       <div className="eyebrow">
         <i />
-        {t("sample")}
+        {Route.useRouteContext().account.name}
       </div>
       <h1>{t("feed")}</h1>
       <div className="workspaceGrid">

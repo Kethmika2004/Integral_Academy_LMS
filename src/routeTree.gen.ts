@@ -11,8 +11,16 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
+import { Route as ClassesRouteImport } from './routes/classes'
+import { Route as EnrollmentsRouteImport } from './routes/enrollments'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as MfaRouteImport } from './routes/mfa'
+import { Route as RecoverRouteImport } from './routes/recover'
+import { Route as ResetRouteImport } from './routes/reset'
+import { Route as SignupRouteImport } from './routes/signup'
 import { Route as StudentRouteImport } from './routes/student'
+import { Route as VerifyRouteImport } from './routes/verify'
+import { Route as ApiSplatRouteImport } from './routes/api.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -24,9 +32,39 @@ const AdminRoute = AdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ClassesRoute = ClassesRouteImport.update({
+  id: '/classes',
+  path: '/classes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EnrollmentsRoute = EnrollmentsRouteImport.update({
+  id: '/enrollments',
+  path: '/enrollments',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MfaRoute = MfaRouteImport.update({
+  id: '/mfa',
+  path: '/mfa',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RecoverRoute = RecoverRouteImport.update({
+  id: '/recover',
+  path: '/recover',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetRoute = ResetRouteImport.update({
+  id: '/reset',
+  path: '/reset',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignupRoute = SignupRouteImport.update({
+  id: '/signup',
+  path: '/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StudentRoute = StudentRouteImport.update({
@@ -34,39 +72,118 @@ const StudentRoute = StudentRouteImport.update({
   path: '/student',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VerifyRoute = VerifyRouteImport.update({
+  id: '/verify',
+  path: '/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSplatRoute = ApiSplatRouteImport.update({
+  id: '/api/$',
+  path: '/api/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/classes': typeof ClassesRoute
+  '/enrollments': typeof EnrollmentsRoute
   '/login': typeof LoginRoute
+  '/mfa': typeof MfaRoute
+  '/recover': typeof RecoverRoute
+  '/reset': typeof ResetRoute
+  '/signup': typeof SignupRoute
   '/student': typeof StudentRoute
+  '/verify': typeof VerifyRoute
+  '/api/$': typeof ApiSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/classes': typeof ClassesRoute
+  '/enrollments': typeof EnrollmentsRoute
   '/login': typeof LoginRoute
+  '/mfa': typeof MfaRoute
+  '/recover': typeof RecoverRoute
+  '/reset': typeof ResetRoute
+  '/signup': typeof SignupRoute
   '/student': typeof StudentRoute
+  '/verify': typeof VerifyRoute
+  '/api/$': typeof ApiSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/classes': typeof ClassesRoute
+  '/enrollments': typeof EnrollmentsRoute
   '/login': typeof LoginRoute
+  '/mfa': typeof MfaRoute
+  '/recover': typeof RecoverRoute
+  '/reset': typeof ResetRoute
+  '/signup': typeof SignupRoute
   '/student': typeof StudentRoute
+  '/verify': typeof VerifyRoute
+  '/api/$': typeof ApiSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/admin' | '/login' | '/student'
+  fullPaths:
+    | '/'
+    | '/admin'
+    | '/classes'
+    | '/enrollments'
+    | '/login'
+    | '/mfa'
+    | '/recover'
+    | '/reset'
+    | '/signup'
+    | '/student'
+    | '/verify'
+    | '/api/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/admin' | '/login' | '/student'
-  id: '__root__' | '/' | '/admin' | '/login' | '/student'
+  to:
+    | '/'
+    | '/admin'
+    | '/classes'
+    | '/enrollments'
+    | '/login'
+    | '/mfa'
+    | '/recover'
+    | '/reset'
+    | '/signup'
+    | '/student'
+    | '/verify'
+    | '/api/$'
+  id:
+    | '__root__'
+    | '/'
+    | '/admin'
+    | '/classes'
+    | '/enrollments'
+    | '/login'
+    | '/mfa'
+    | '/recover'
+    | '/reset'
+    | '/signup'
+    | '/student'
+    | '/verify'
+    | '/api/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
+  ClassesRoute: typeof ClassesRoute
+  EnrollmentsRoute: typeof EnrollmentsRoute
   LoginRoute: typeof LoginRoute
+  MfaRoute: typeof MfaRoute
+  RecoverRoute: typeof RecoverRoute
+  ResetRoute: typeof ResetRoute
+  SignupRoute: typeof SignupRoute
   StudentRoute: typeof StudentRoute
+  VerifyRoute: typeof VerifyRoute
+  ApiSplatRoute: typeof ApiSplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -85,11 +202,53 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/classes': {
+      id: '/classes'
+      path: '/classes'
+      fullPath: '/classes'
+      preLoaderRoute: typeof ClassesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/enrollments': {
+      id: '/enrollments'
+      path: '/enrollments'
+      fullPath: '/enrollments'
+      preLoaderRoute: typeof EnrollmentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/login': {
       id: '/login'
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mfa': {
+      id: '/mfa'
+      path: '/mfa'
+      fullPath: '/mfa'
+      preLoaderRoute: typeof MfaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/recover': {
+      id: '/recover'
+      path: '/recover'
+      fullPath: '/recover'
+      preLoaderRoute: typeof RecoverRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset': {
+      id: '/reset'
+      path: '/reset'
+      fullPath: '/reset'
+      preLoaderRoute: typeof ResetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/signup': {
+      id: '/signup'
+      path: '/signup'
+      fullPath: '/signup'
+      preLoaderRoute: typeof SignupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/student': {
@@ -99,14 +258,36 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StudentRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/verify': {
+      id: '/verify'
+      path: '/verify'
+      fullPath: '/verify'
+      preLoaderRoute: typeof VerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/$': {
+      id: '/api/$'
+      path: '/api/$'
+      fullPath: '/api/$'
+      preLoaderRoute: typeof ApiSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
+  ClassesRoute: ClassesRoute,
+  EnrollmentsRoute: EnrollmentsRoute,
   LoginRoute: LoginRoute,
+  MfaRoute: MfaRoute,
+  RecoverRoute: RecoverRoute,
+  ResetRoute: ResetRoute,
+  SignupRoute: SignupRoute,
   StudentRoute: StudentRoute,
+  VerifyRoute: VerifyRoute,
+  ApiSplatRoute: ApiSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -52,7 +52,15 @@ export default {
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      const result = await normalizeCatastrophicSsrResponse(response);
+      const pathname = new URL(request.url).pathname;
+      if (/^\/(admin|student|classes|enrollments|login|verify|reset|mfa|recover)(?:\/|$)/.test(pathname)) {
+        const headers = new Headers(result.headers);
+        headers.set("cache-control","private, no-store");
+        headers.set("referrer-policy","no-referrer");
+        return new Response(result.body,{status:result.status,headers});
+      }
+      return result;
     } catch (error) {
       console.error(error);
       return new Response(renderErrorPage(), {

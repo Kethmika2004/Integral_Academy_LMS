@@ -1,47 +1,23 @@
+import { call } from "./client";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { defaults, translate, type Key } from "./demo-content";
 import { usePrefs } from "./prefs";
 
 type Brand = typeof defaults;
-export function readDemo(key: string): unknown {
-  try {
-    return JSON.parse(localStorage.getItem("ia-demo." + key) ?? "null");
-  } catch {
-    return null;
-  }
-}
-type Academy = {
-  brand: Brand;
-  saveBrand: (brand: Brand) => void;
-  persist: (key: string, value: unknown) => void;
-};
+type Academy = { brand: Brand; saveBrand: (brand: Brand) => Promise<void> };
 const Demo = createContext<Academy | null>(null);
 export function DemoProvider({ children }: { children: ReactNode }) {
   const [brand, setBrand] = useState(defaults);
-  const [unavailable, setUnavailable] = useState(false);
-  const { lang } = usePrefs();
   useEffect(() => {
-    const saved = readDemo("brand") as Partial<Brand> | null;
-    if (typeof saved?.name === "string" && typeof saved.tagline === "string")
-      setBrand({ name: saved.name, tagline: saved.tagline });
+    call<Brand>("brand")
+      .then(setBrand)
+      .catch(() => {});
   }, []);
-  function persist(key: string, value: unknown) {
-    try {
-      localStorage.setItem("ia-demo." + key, JSON.stringify(value));
-    } catch {
-      setUnavailable(true);
-    }
-  }
-  function saveBrand(value: Brand) {
+  async function saveBrand(value: Brand) {
+    await call("brand-save", value);
     setBrand(value);
-    persist("brand", value);
   }
-  return (
-    <Demo.Provider value={{ brand, saveBrand, persist }}>
-      {unavailable && <p role="status">{translate(lang, "memory")}</p>}
-      {children}
-    </Demo.Provider>
-  );
+  return <Demo.Provider value={{ brand, saveBrand }}>{children}</Demo.Provider>;
 }
 export function useAcademy() {
   const ctx = useContext(Demo);

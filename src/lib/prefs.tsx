@@ -19,7 +19,7 @@ const dict = {
     "A/L Combined Mathematics with one tutor, one method and a classroom that refuses to be boring.",
     "එක් ගුරුවරයෙක්, එක් ක්‍රමයක් · උසස් පෙළ සංයුක්ත ගණිතය අලුත් විදියට.",
   ],
-  login: ["Student login", "ශිෂ්‍ය පිවිසුම"],
+  login: ["Log in", "පිවිසෙන්න"],
   joinGroup: ["Join WhatsApp group", "WhatsApp සමූහයට එක්වන්න"],
   channel: ["Follow channel", "නාලිකාව අනුගමනය කරන්න"],
   upcoming: ["Upcoming classes", "ඉදිරි පන්ති"],
@@ -44,19 +44,23 @@ const Ctx = createContext<Prefs | null>(null);
 export function PrefsProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>("en");
   const [theme, setTheme] = useState<Theme>("dark");
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     const l = localStorage.getItem("ia-lang");
     const th = localStorage.getItem("ia-theme");
     if (l === "en" || l === "si") setLangState(l);
     if (th === "dark" || th === "light") setTheme(th);
+    setLoaded(true);
   }, []);
   useEffect(() => {
+    if (!loaded) return;
     document.documentElement.classList.toggle("dark", theme === "dark");
-  }, [theme]);
+  }, [theme, loaded]);
   useEffect(() => {
+    if (!loaded) return;
     document.documentElement.lang = lang;
-  }, [lang]);
+  }, [lang, loaded]);
 
   const setLang = useCallback((l: Lang) => {
     setLangState(l);

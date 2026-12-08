@@ -1,15 +1,24 @@
-import { Link } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { Logo, LangSwitch, ThemeToggle } from "./bits";
-import { useAcademy } from "@/lib/demo";
+import { MathBackdrop } from "./MathBackdrop";
+import { useWords } from "./Forms";
+import { call } from "@/lib/client";
 import "./demo.css";
-
-export function DemoLayout({ children }: { children: ReactNode }) {
-  const { t } = useAcademy();
+export function DemoLayout({
+  children,
+  area,
+}: {
+  children: ReactNode;
+  area?: "admin" | "student";
+}) {
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
+  const w = useWords();
   return (
-    <div inert={!ready} aria-busy={!ready}>
+    <div inert={!ready} className="relative isolate min-h-screen overflow-x-clip">
+      <div className="fixed inset-0 -z-10 opacity-70">
+        <MathBackdrop />
+      </div>
       <header className="glass sticky top-0 z-40 border-x-0 border-t-0">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-3">
           <Logo />
@@ -18,14 +27,30 @@ export function DemoLayout({ children }: { children: ReactNode }) {
             <ThemeToggle />
           </div>
         </div>
+        {area && (
+          <nav className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 pb-3 text-sm font-semibold text-primary">
+            {area === "student" ? (
+              <>
+                <a href="/student">{w("Home", "මුල් පිටුව")}</a>
+                <a href="/classes">{w("My classes", "මගේ පන්ති")}</a>
+                <a href="/enrollments">{w("Enrollments", "ලියාපදිංචි")}</a>
+              </>
+            ) : (
+              <a href="/admin">{w("Admin dashboard", "පරිපාලන පුවරුව")}</a>
+            )}
+            <button
+              className="ml-auto"
+              onClick={async () => {
+                await call("logout", {});
+                location.assign("/login");
+              }}
+            >
+              {w("Log out", "ඉවත් වන්න")}
+            </button>
+          </nav>
+        )}
       </header>
-      <main className="demo mx-auto max-w-6xl px-4 py-10 md:py-16">
-        {children}
-        <nav className="mt-10 flex flex-wrap gap-6 border-t border-border pt-5 text-sm font-semibold text-primary">
-          <Link to="/">{t("home")}</Link>
-          <Link to="/login">{t("entry")}</Link>
-        </nav>
-      </main>
+      <main className="demo relative mx-auto max-w-6xl px-4 py-10 md:py-16">{children}</main>
     </div>
   );
 }
