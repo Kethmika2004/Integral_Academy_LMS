@@ -1,0 +1,51 @@
+{
+  "expo": {
+    "name": "Integral Academy",
+    "slug": "integral-academy-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "integralacademy",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#091224",
+    "splash": {
+      "backgroundColor": "#091224"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "lk.integralacademy.mobile",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "android": {
+      "package": "lk.integralacademy.mobile",
+      "usesCleartextTraffic": true,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": false,
+          "data": [
+            {
+              "scheme": "integralacademy",
+              "host": "papers"
+            },
+            {
+              "scheme": "integralacademy",
+              "host": "p"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "extra": {
+      "paymentsEnabled": false,
+      "paidAiEnabled": false
+    }
+  }
+}

@@ -1,0 +1,111 @@
+import Constants from "expo-constants";
+import { Platform } from "react-native";
+
+const DEFAULT_PORT = 5180;
+
+/**
+ * Resolves the private LAN development server URL automatically:
+ * 1. EXPO_PUBLIC_API_URL if explicitly provided
+ * 2. Expo Go hostUri LAN IP (e.g. 192.168.1.42:5180) so a physical phone reaches the local server over Wi-Fi
+ * 3. Android Emulator loopback alias 10.0.2.2:5180
+ * 4. Localhost 127.0.0.1:5180 (iOS simulator / web)
+ */
+export function defaultApiBaseUrl(): string {
+  const envUrl = process.env.EXPO_PUBLIC_API_URL;
+  if (envUrl && envUrl.trim()) return envUrl.trim().replace(/\/+$/, "");
+
+  const hostUri = Constants.expoConfig?.hostUri || "";
+  const host = hostUri.split(":")[0];
+  if (host && /^\d{1,3}(\.\d{1,3}){3}$/.test(host) && host !== "127.0.0.1") {
+    return `http://${host}:${DEFAULT_PORT}`;
+  }
+  if (Platform.OS === "android") {
+    return `http://10.0.2.2:${DEFAULT_PORT}`;
+  }
+  return `http://127.0.0.1:${DEFAULT_PORT}`;
+}
+
+export function isPrivateDevUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const h = u.hostname;
+    if (["127.0.0.1", "localhost"].includes(h)) return true;
+    const p = h.split(".").map(Number);
+    if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+    return p[0] === 10 || (p[0] === 192 && p[1] === 168) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31);
+  } catch {
+    return false;
+  }
+}
+
+export async function apiCall<T = Record<string, unknown>>(
+  baseUrl: string,
+  action: string,
+  token: string | null,
+  body?: unknown,
+): Promise<T> {
+  const headers: Record<string, string> = {
+    "x-ia-client": "mobile",
+    "cache-control": "no-store",
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/${action}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers,
+      cache: "no-store",
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new Error("network");
+  }
+
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) throw new Error(data.error || "unavailable");
+  return data;
+}
+
+/**
+ * Downloads a private paper or marking scheme PDF directly into memory (no FileSystem cache or Downloads!).
+ * Enforces server-side authorization and strict no-store cache headers.
+ */
+export async function fetchPrivatePaperBase64(
+  baseUrl: string,
+  paperId: number,
+  kind: "paper" | "scheme",
+  token: string,
+): Promise<{ base64: string; byteLength: number }> {
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/paper-file/${paperId}/${kind}`, {
+      method: "GET",
+      headers: {
+        "x-ia-client": "mobile",
+        authorization: `Bearer ${token}`,
+        "cache-control": "no-store",
+      },
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error("network");
+  }
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || (res.status === 403 ? "denied" : "unavailable"));
+  }
+
+  const buf = await res.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  const base64 = globalThis.btoa(binary);
+  return { base64, byteLength: bytes.byteLength };
+}

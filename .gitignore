@@ -14,6 +14,8 @@ dist-ssr
 .vinxi
 .tanstack/**
 .nitro
+.expo
+apps/mobile/.expo
 *.local
 
 # Wrangler / Cloudflare

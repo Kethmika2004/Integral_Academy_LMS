@@ -1,0 +1,253 @@
+export type Account = {
+  id?: string;
+  login: string;
+  name: string;
+  role: string;
+};
+
+export type Brand = {
+  name: string;
+  tagline: string;
+};
+
+export type MonthItem = {
+  id: number;
+  name: string;
+  course_name: string;
+  batch_name: string;
+  price: number;
+  instructions: string;
+  starts: string;
+  ends: string;
+};
+
+export type EnrollmentItem = {
+  id: number;
+  month: number;
+  month_name: string;
+  status: string;
+  note: string;
+};
+
+export type LessonSummary = {
+  id: number;
+  title: string;
+  month_name: string;
+  has_video: boolean;
+};
+
+export type LessonDetail = {
+  title: string;
+  body: string;
+  video_url: string;
+  video_id: string;
+};
+
+export type StudentData = {
+  catalog: MonthItem[];
+  requests: EnrollmentItem[];
+  lessons: LessonSummary[];
+};
+
+export type StudentPaperBatch = {
+  id: number;
+  exam_year: number;
+  class_name: string;
+  title: string;
+  active_window: string;
+  status: "none" | "pending" | "approved" | "rejected" | "revoked" | "bundled";
+  note: string;
+};
+
+export type StudentPaperItem = {
+  id: number;
+  paper_batch: number;
+  batch_title: string;
+  title: string;
+  assessment_window: string;
+  max_marks: number;
+  paper_release_at: string;
+  paper_status: "awaiting_approval" | "upcoming" | "available";
+  scheme_uploaded: boolean;
+  scheme_release_at: string | null;
+  scheme_status: "none" | "awaiting_approval" | "upcoming" | "available";
+};
+
+export type PapersData = {
+  batches: StudentPaperBatch[];
+  papers: StudentPaperItem[];
+};
+
+export type LeaderboardEntry = {
+  rank: number;
+  label: string;
+  avg_pct: number;
+  papers_counted: number;
+  is_me: boolean;
+};
+
+export type LeaderboardBoard = {
+  batch_id: number;
+  batch_title: string;
+  active_window: string;
+  leaderboard_enabled: boolean;
+  entries: LeaderboardEntry[];
+};
+
+export type LeaderboardData = {
+  opt_in: boolean;
+  alias: string;
+  boards: LeaderboardBoard[];
+};
+
+export type CommunityPost = {
+  id: number;
+  kind: string;
+  audience: "public" | "academy" | "batch";
+  batch_title: string | null;
+  topic: string;
+  title: string;
+  body: string;
+  hint: string;
+  solution: string;
+  author_name: string;
+  source_verified: boolean;
+  trending_in_batch?: boolean;
+  why_recommended?: string;
+  created: string;
+  bookmarked: boolean;
+  reactions: {
+    like: { count: number; mine: boolean };
+    insightful: { count: number; mine: boolean };
+    helpful: { count: number; mine: boolean };
+  };
+};
+
+export type FeedData = {
+  sort: "latest" | "recommended";
+  posts: CommunityPost[];
+};
+
+export type GroupItem = {
+  id: number;
+  paper_batch: number;
+  name: string;
+  mode: "announcement" | "discussion";
+  batch_title: string;
+  muted: boolean;
+  unread_count: number;
+  last_message: string | null;
+};
+
+export type GroupMessagesData = {
+  group: {
+    id: number;
+    name: string;
+    mode: "announcement" | "discussion";
+    batch_title: string;
+    can_post: boolean;
+  };
+  pinned: { id: number; body: string; created: string; author_name: string }[];
+  messages: {
+    id: number;
+    body: string;
+    pinned: boolean;
+    created: string;
+    author_name: string;
+    author_role: string;
+    is_mine: boolean;
+  }[];
+};
+
+export type NotificationItem = {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  link: string;
+  group_id: number | null;
+  read: boolean;
+  created: string;
+};
+
+export type NotificationsData = {
+  unread: number;
+  items: NotificationItem[];
+};
+
+export type ProfileMark = {
+  id: number;
+  paper_id: number;
+  paper_title: string;
+  batch_title: string;
+  max_marks: number;
+  status: "scored" | "absent" | "exempt" | "ungraded";
+  score: number | null;
+  percentage: number | null;
+  batch_avg_pct: number | null;
+};
+
+export type ProfileData = {
+  profile: {
+    name: string;
+    login: string;
+    leaderboard_opt_in: boolean;
+    leaderboard_alias: string;
+  };
+  marks: ProfileMark[];
+};
+
+export type TutorDiagramData =
+  | {
+      kind: "velocity-time";
+      title: string;
+      xLabel: string;
+      yLabel: string;
+      highlight: "positive" | "negative" | "both" | "none";
+      textEquivalent: string;
+    }
+  | {
+      kind: "inclined-plane";
+      title: string;
+      angleLabel: string;
+      assumptions?: string;
+      forces: { symbol: string; label: string }[];
+      textEquivalent: string;
+    };
+
+export type TutorCitation = {
+  source_id: number;
+  title: string;
+  topic: string;
+  page_or_section: string;
+  synthetic_example: boolean;
+};
+
+export type TutorTurn = {
+  id: number;
+  role: "student" | "tutor";
+  action: string;
+  language: "en" | "si" | "both";
+  content: string;
+  diagram: TutorDiagramData | null;
+  verification: {
+    auto_verified?: boolean;
+    teacher_judgment_note?: string;
+    [k: string]: unknown;
+  } | null;
+  citations: TutorCitation[];
+  provider_mode: string;
+  hint_only_applied: boolean;
+  created: string;
+};
+
+export type TutorSourceDetail = {
+  id: number;
+  title: string;
+  subject_area: string;
+  topic: string;
+  syllabus_version: string;
+  page_or_section: string;
+  synthetic_example: boolean;
+  content: string;
+};
