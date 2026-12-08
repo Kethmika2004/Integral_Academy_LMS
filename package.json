@@ -1,0 +1,12 @@
+{
+  "name": "integral-academy",
+  "private": true,
+  "packageManager": "pnpm@10.32.1",
+  "scripts": {
+    "dev": "corepack pnpm --filter @academy/web dev",
+    "build": "corepack pnpm --filter @academy/web build",
+    "start": "corepack pnpm --filter @academy/web start",
+    "check": "corepack pnpm --filter @academy/web check"
+  }
+}
+
