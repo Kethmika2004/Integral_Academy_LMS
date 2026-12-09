@@ -17,10 +17,21 @@ export async function closeDb() {
 }
 export const principal = (req, active = true) => viewer(db(), req, active);
 const cache = {
-  "cache-control": "private, no-store",
+  "cache-control": "private, no-store, max-age=0",
+  pragma: "no-cache",
+  expires: "0",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
 };
+function isPrivateLanHost(hostname) {
+  if (["127.0.0.1", "localhost", "::1"].includes(hostname)) return true;
+  const parts = hostname.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  if (parts[0] === 10) return true; // 10.0.0.0/8 (includes Android emulator 10.0.2.2)
+  if (parts[0] === 192 && parts[1] === 168) return true; // 192.168.0.0/16 (home/school Wi-Fi LAN)
+  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true; // 172.16.0.0/12
+  return false;
+}
 const json = (body, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { ...cache, ...headers } });
 const paperGetActions = ["papers-data", "profile-data", "leaderboard", "admin-papers-data"];
@@ -109,7 +120,7 @@ export async function api(req) {
     const sql = db(),
       url = new URL(req.url),
       action = url.pathname.slice(5);
-    requireValue(["127.0.0.1", "localhost"].includes(url.hostname), 403, "denied");
+    requireValue(isPrivateLanHost(url.hostname), 403, "denied");
     if (req.method === "GET") {
       if (action === "brand") {
         const [b] = await sql`select name,tagline from brand`;
@@ -157,7 +168,14 @@ export async function api(req) {
       throw new Problem(404, "missing");
     }
     requireValue(req.method === "POST", 405);
-    requireValue(req.headers.get("origin") === url.origin, 403, "denied");
+    const originHeader = req.headers.get("origin");
+    const isNativeMobile =
+      !originHeader &&
+      !req.headers.get("cookie") &&
+      req.headers.get("x-ia-client") === "mobile" &&
+      (Boolean(req.headers.get("authorization")?.startsWith("Bearer ")) ||
+        ["login", "signup", "forgot-password", "forgot-id", "resend"].includes(action));
+    requireValue(originHeader === url.origin || isNativeMobile, 403, "denied");
     const limit = ["paper-create", "paper-scheme"].includes(action)
       ? 24000000
       : action === "post-create"

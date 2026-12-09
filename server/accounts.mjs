@@ -22,6 +22,9 @@ const passwordValue = (v) => {
   return v;
 };
 export function cookieHash(req) {
+  const auth = req.headers.get("authorization") || "";
+  const bearer = auth.match(/^Bearer\s+([a-f0-9]{64})$/i)?.[1];
+  if (bearer) return digest(bearer);
   return digest(
     (req.headers.get("cookie") || "").match(/(?:^|;\s*)ia_session=([a-f0-9]{64})(?:;|$)/)?.[1] ||
       "",
@@ -32,11 +35,14 @@ export async function viewer(sql, req, active = true) {
     await sql`select a.id,a.login,a.role,a.name from account a join session s on s.account=a.id where s.hash=${cookieHash(req)} and s.active=${active} and s.expires>now() and a.verified`;
   return a;
 }
-async function session(tx, a, active) {
+async function session(tx, a, active, includeToken = false) {
   const raw = random();
   await tx`insert into session values(${digest(raw)},${a.id},${active},now()+${active ? "8 hours" : "5 minutes"}::interval)`;
   return {
-    body: { next: active ? (a.role === "student" ? "/student" : "/admin") : "/mfa" },
+    body: {
+      next: active ? (a.role === "student" ? "/student" : "/admin") : "/mfa",
+      ...(includeToken ? { token: raw, account: { id: a.id, login: a.login, role: a.role, name: a.name } } : {}),
+    },
     cookie: raw,
     seconds: active ? 28800 : 300,
   };
@@ -106,17 +112,19 @@ export async function accountAction(sql, action, b, req) {
   }
   if (action === "login") {
     const login = text(b.login, 80).toUpperCase();
+    const isMobile = req.headers.get("x-ia-client") === "mobile";
     requireValue(typeof b.password === "string" && b.password.length <= 128);
     return sql.begin(async (tx) => {
       const [a] = await tx`select * from account where login=${login} for update`;
       const ok = await matches(b.password, a?.password || dummy);
       requireValue(ok && a?.verified, 401, "credentials");
       await tx`delete from session where hash=${cookieHash(req)}`;
-      return session(tx, a, a.role === "student");
+      return session(tx, a, a.role === "student", isMobile);
     });
   }
   if (action === "mfa")
     return sql.begin(async (tx) => {
+      const isMobile = req.headers.get("x-ia-client") === "mobile";
       const pending = await viewer(tx, req, false);
       requireValue(pending, 401, "credentials");
       const [a] = await tx`select * from account where id=${pending.id} for update`;
@@ -128,7 +136,7 @@ export async function accountAction(sql, action, b, req) {
         await tx`delete from session where hash=${cookieHash(req)} and not active and expires>now() returning account`;
       requireValue(used.length === 1, 401, "credentials");
       await tx`update account set last_step=${step} where id=${a.id}`;
-      return session(tx, a, true);
+      return session(tx, a, true, isMobile);
     });
   if (action === "logout") {
     await sql`delete from session where hash=${cookieHash(req)}`;
