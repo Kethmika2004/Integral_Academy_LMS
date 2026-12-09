@@ -183,7 +183,9 @@ export async function api(req) {
       !originHeader &&
       isMobileClient &&
       (Boolean(req.headers.get("authorization")?.startsWith("Bearer ")) ||
-        ["login", "signup", "forgot-password", "forgot-id", "resend"].includes(action));
+        ["login", "signup", "verify", "reset", "forgot-password", "forgot-id", "resend"].includes(
+          action,
+        ));
     requireValue(originHeader === url.origin || isNativeMobile, 403, "denied");
     const limit = ["paper-create", "paper-scheme"].includes(action)
       ? 24000000

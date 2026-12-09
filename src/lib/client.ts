@@ -36,10 +36,22 @@ export type Review = {
   instructions: string;
 };
 export type LessonDetail = {
+  id?: number;
+  month?: number;
+  month_name?: string;
   title: string;
   body: string;
   video_url: string;
   video_id: string;
+  embed_url?: string;
+};
+export type AdminLesson = {
+  id: number;
+  month: number;
+  month_name: string;
+  title: string;
+  body: string;
+  video_url: string;
 };
 export type StudentData = {
   catalog: Month[];
@@ -50,6 +62,7 @@ export type AdminData = {
   batches: { id: number; name: string }[];
   courses: { id: number; name: string }[];
   months: Month[];
+  lessons: AdminLesson[];
   requests: Review[];
   history: { enrollment: number; action: string; note: string; created: string; actor: string }[];
 };

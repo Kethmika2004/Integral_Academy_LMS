@@ -1,12 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { ClipboardList } from "lucide-react";
+import { ClipboardList, PlayCircle } from "lucide-react";
 import { protect } from "@/lib/access";
 import { DemoLayout } from "@/components/ia/DemoLayout";
 import { AdminPapersDesk } from "@/components/ia/AdminPapersDesk";
 import { useData, useWords, Field, Submit, Wait, statusName } from "@/components/ia/Forms";
+import { YouTubeLessonPlayer } from "@/components/ia/YouTubeLessonPlayer";
 import { call, type AdminData } from "@/lib/client";
 import { useAcademy } from "@/lib/demo";
+import { extractYouTubeId } from "@/lib/youtube";
 export const Route = createFileRoute("/admin")({ beforeLoad: protect("admin"), component: Admin });
 function Admin() {
   const w = useWords(),
@@ -14,7 +16,16 @@ function Admin() {
     { brand, saveBrand } = useAcademy();
   const { data, error, refresh } = useData<AdminData>("admin-data"),
     [message, setMessage] = useState(""),
-    [staff, setStaff] = useState<{ login: string; password: string; secret: string }>();
+    [staff, setStaff] = useState<{ login: string; password: string; secret: string }>(),
+    [newVideoUrl, setNewVideoUrl] = useState(""),
+    [showNewPreview, setShowNewPreview] = useState(false),
+    [editLessonId, setEditLessonId] = useState(""),
+    [editTitle, setEditTitle] = useState(""),
+    [editBody, setEditBody] = useState(""),
+    [editVideoUrl, setEditVideoUrl] = useState(""),
+    [showEditPreview, setShowEditPreview] = useState(false);
+  const newVideoId = extractYouTubeId(newVideoUrl);
+  const editVideoId = extractYouTubeId(editVideoUrl);
   const saved = w("Saved", "සුරකින ලදී");
   async function send(action: string, d: FormData) {
     await call(action, Object.fromEntries(d));
@@ -82,21 +93,181 @@ function Admin() {
                 <Field name="ends" type="date" label={w("Access ends", "ප්‍රවේශය අවසන්")} />
                 <Field name="instructions" label={w("Payment instructions", "ගෙවීම් උපදෙස්")} />
               </Submit>
-              <Submit label={w("Create lesson", "පාඩම සාදන්න")} run={(d) => send("new-lesson", d)}>
+              <Submit
+                label={w("Create lesson", "පාඩම සාදන්න")}
+                run={async (d) => {
+                  await send("new-lesson", d);
+                  setNewVideoUrl("");
+                  setShowNewPreview(false);
+                }}
+              >
                 {options("month", mn, data.months)}
                 <Field name="title" label={ln} />
                 <Field
                   name="video_url"
                   type="url"
                   required={false}
-                  placeholder="https://youtu.be/..."
-                  label={w("YouTube recording link (optional)", "YouTube පටිගත කිරීමේ සබැඳිය (විකල්ප)")}
+                  value={newVideoUrl}
+                  onChange={(e) => {
+                    setNewVideoUrl(e.target.value);
+                    if (!extractYouTubeId(e.target.value)) setShowNewPreview(false);
+                  }}
+                  placeholder="https://youtu.be/... or https://www.youtube.com/live/..."
+                  label={w(
+                    "YouTube recording link (watch, youtu.be, or live)",
+                    "YouTube පටිගත කිරීමේ සබැඳිය (watch, youtu.be, හෝ live)",
+                  )}
                 />
+                {newVideoUrl.trim() && (
+                  <div className="my-2 space-y-2 text-xs">
+                    {newVideoId ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-primary/15 px-2.5 py-1 font-semibold text-primary">
+                          {w("Valid YouTube ID", "වලංගු YouTube අංකය")}: {newVideoId}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn ghost !px-3 !py-1 !text-xs"
+                          onClick={() => setShowNewPreview((v) => !v)}
+                        >
+                          <PlayCircle className="inline size-3.5" />{" "}
+                          {showNewPreview
+                            ? w("Hide preview", "පෙරදසුන සඟවන්න")
+                            : w("Preview recording", "පටිගත කිරීම පෙරදසුන් කරන්න")}
+                        </button>
+                      </div>
+                    ) : (
+                      <p role="alert" className="text-destructive">
+                        {w(
+                          "Enter a valid YouTube watch, youtu.be, embed, or live recording URL.",
+                          "වලංගු YouTube watch, youtu.be, embed, හෝ live සබැඳියක් ඇතුළත් කරන්න.",
+                        )}
+                      </p>
+                    )}
+                    {showNewPreview && newVideoId && (
+                      <YouTubeLessonPlayer
+                        videoId={newVideoId}
+                        title={w("Lesson recording preview", "පාඩම් පටිගත කිරීමේ පෙරදසුන")}
+                        role="admin"
+                        onClose={() => setShowNewPreview(false)}
+                      />
+                    )}
+                  </div>
+                )}
                 <label>
                   {w("Lesson content", "පාඩම් අන්තර්ගතය")}
                   <textarea name="body" required maxLength={8000} />
                 </label>
               </Submit>
+              {data.lessons?.length > 0 && (
+                <div className="mt-4 border-t border-border pt-4">
+                  <label>
+                    {w("Edit existing lesson & recording", "පවතින පාඩම සහ පටිගත කිරීම සංස්කරණය")}
+                    <select
+                      aria-label={w("Select existing lesson", "පවතින පාඩම තෝරන්න")}
+                      value={editLessonId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setEditLessonId(nextId);
+                        setShowEditPreview(false);
+                        const found = data.lessons.find((l) => String(l.id) === nextId);
+                        if (found) {
+                          setEditTitle(found.title);
+                          setEditBody(found.body);
+                          setEditVideoUrl(found.video_url || "");
+                        }
+                      }}
+                    >
+                      <option value="">{w("Choose lesson to edit", "සංස්කරණයට පාඩම තෝරන්න")}</option>
+                      {data.lessons.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          #{l.id} · {l.month_name} — {l.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {editLessonId && (
+                    <Submit
+                      label={w("Save lesson changes", "පාඩම් වෙනස්කම් සුරකින්න")}
+                      run={async () => {
+                        await call("lesson-save", {
+                          id: Number(editLessonId),
+                          title: editTitle,
+                          body: editBody,
+                          video_url: editVideoUrl,
+                        });
+                        setMessage(saved);
+                        refresh();
+                      }}
+                    >
+                      <Field
+                        name="edit_title"
+                        label={ln}
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                      />
+                      <Field
+                        name="edit_video_url"
+                        type="url"
+                        required={false}
+                        value={editVideoUrl}
+                        onChange={(e) => {
+                          setEditVideoUrl(e.target.value);
+                          if (!extractYouTubeId(e.target.value)) setShowEditPreview(false);
+                        }}
+                        placeholder="https://www.youtube.com/watch?v=..."
+                        label={w("YouTube recording link", "YouTube පටිගත කිරීමේ සබැඳිය")}
+                      />
+                      {editVideoUrl.trim() && (
+                        <div className="my-2 space-y-2 text-xs">
+                          {editVideoId ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-primary/15 px-2.5 py-1 font-semibold text-primary">
+                                {w("Valid YouTube ID", "වලංගු YouTube අංකය")}: {editVideoId}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn ghost !px-3 !py-1 !text-xs"
+                                onClick={() => setShowEditPreview((v) => !v)}
+                              >
+                                <PlayCircle className="inline size-3.5" />{" "}
+                                {showEditPreview
+                                  ? w("Hide preview", "පෙරදසුන සඟවන්න")
+                                  : w("Preview recording", "පටිගත කිරීම පෙරදසුන් කරන්න")}
+                              </button>
+                            </div>
+                          ) : (
+                            <p role="alert" className="text-destructive">
+                              {w(
+                                "Enter a valid YouTube watch, youtu.be, embed, or live recording URL.",
+                                "වලංගු YouTube watch, youtu.be, embed, හෝ live සබැඳියක් ඇතුළත් කරන්න.",
+                              )}
+                            </p>
+                          )}
+                          {showEditPreview && editVideoId && (
+                            <YouTubeLessonPlayer
+                              videoId={editVideoId}
+                              title={editTitle || w("Lesson recording preview", "පාඩම් පෙරදසුන")}
+                              role="admin"
+                              onClose={() => setShowEditPreview(false)}
+                            />
+                          )}
+                        </div>
+                      )}
+                      <label>
+                        {w("Lesson content", "පාඩම් අන්තර්ගතය")}
+                        <textarea
+                          name="edit_body"
+                          required
+                          maxLength={8000}
+                          value={editBody}
+                          onChange={(e) => setEditBody(e.target.value)}
+                        />
+                      </label>
+                    </Submit>
+                  )}
+                </div>
+              )}
             </details>
             <details>
               <summary>{w("Academy settings", "ඇකඩමි සැකසුම්")}</summary>

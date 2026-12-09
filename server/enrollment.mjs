@@ -21,6 +21,9 @@ const id = (v) => {
   requireValue(Number.isSafeInteger(n) && n > 0);
   return n;
 };
+export function youtubeEmbedUrl(videoId) {
+  return videoId ? `https://www.youtube.com/embed/${videoId}?rel=0&playsinline=1&enablejsapi=1` : "";
+}
 export function parseYouTubeId(raw) {
   if (raw === undefined || raw === null) return "";
   requireValue(typeof raw === "string", 400, "video");
@@ -39,10 +42,11 @@ export function parseYouTubeId(raw) {
   if (host === "youtu.be") {
     videoId = url.pathname.split("/").filter(Boolean)[0] || "";
   } else if (host === "youtube.com" || host === "youtube-nocookie.com") {
-    if (url.pathname === "/watch") {
+    const cleanPath = url.pathname.replace(/\/+$/, "");
+    if (cleanPath === "/watch") {
       videoId = url.searchParams.get("v") || "";
     } else {
-      const parts = url.pathname.split("/").filter(Boolean);
+      const parts = cleanPath.split("/").filter(Boolean);
       if (["embed", "live", "shorts", "v"].includes(parts[0])) videoId = parts[1] || "";
     }
   }
@@ -66,10 +70,19 @@ export async function school(sql, action, b, user) {
   }
   if (action === "lesson") {
     const [l] =
-      await sql`select l.title,l.body,l.video_url from lesson l join month m on m.id=l.month join access_grant g on g.month=l.month where g.student=${user.id} and not g.revoked and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends and l.id=${id(b.id)}`;
+      await sql`select l.id,l.month,l.title,l.body,l.video_url,m.name month_name from lesson l join month m on m.id=l.month join access_grant g on g.month=l.month where g.student=${user.id} and not g.revoked and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends and l.id=${id(b.id)}`;
     requireValue(l, 403, "denied");
     const videoId = l.video_url ? parseYouTubeId(l.video_url) : "";
-    return { title: l.title, body: l.body, video_url: l.video_url, video_id: videoId };
+    return {
+      id: l.id,
+      month: l.month,
+      month_name: l.month_name,
+      title: l.title,
+      body: l.body,
+      video_url: l.video_url,
+      video_id: videoId,
+      embed_url: youtubeEmbedUrl(videoId),
+    };
   }
   if (action === "enroll" || action === "replace") {
     requireValue(!admin, 403, "denied");
@@ -93,6 +106,8 @@ export async function school(sql, action, b, user) {
       batches: await sql`select * from batch order by id`,
       courses: await sql`select * from course order by id`,
       months: await catalog(sql),
+      lessons:
+        await sql`select l.id,l.month,l.title,l.body,l.video_url,m.name month_name from lesson l join month m on m.id=l.month order by l.id desc`,
       requests:
         await sql`select e.id,e.amount,e.instructions,e.status,e.note,e.reviewed,a.login,a.name,m.name month_name,r.login reviewer_name from enrollment e join account a on a.id=e.student join month m on m.id=e.month left join account r on r.id=e.reviewer order by (e.status='pending') desc,e.id desc`,
       history:
@@ -108,6 +123,12 @@ export async function school(sql, action, b, user) {
     const videoId = parseYouTubeId(b.video_url);
     const videoUrl = videoId ? "https://www.youtube.com/watch?v=" + videoId : "";
     await sql`insert into lesson(month,title,body,video_url) values(${id(b.month)},${text(b.title)},${text(b.body, 8000)},${videoUrl})`;
+  } else if (action === "lesson-save") {
+    const videoId = parseYouTubeId(b.video_url);
+    const videoUrl = videoId ? "https://www.youtube.com/watch?v=" + videoId : "";
+    const rows =
+      await sql`update lesson set title=${text(b.title)},body=${text(b.body, 8000)},video_url=${videoUrl} where id=${id(b.id)} returning id`;
+    requireValue(rows.length === 1, 404, "missing");
   } else if (action === "brand-save")
     await sql`update brand set name=${text(b.name, 64)},tagline=${text(b.tagline, 100)} where id`;
   else if (action === "review") {

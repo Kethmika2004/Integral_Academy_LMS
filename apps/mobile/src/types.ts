@@ -24,9 +24,13 @@ export type MonthItem = {
 export type EnrollmentItem = {
   id: number;
   month: number;
-  month_name: string;
+  name?: string;
+  month_name?: string;
   status: string;
   note: string;
+  amount?: number;
+  instructions?: string;
+  reviewed?: string | null;
 };
 
 export type LessonSummary = {
@@ -37,10 +41,14 @@ export type LessonSummary = {
 };
 
 export type LessonDetail = {
+  id?: number;
+  month?: number;
+  month_name?: string;
   title: string;
   body: string;
   video_url: string;
   video_id: string;
+  embed_url?: string;
 };
 
 export type StudentData = {

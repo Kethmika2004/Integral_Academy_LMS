@@ -24,12 +24,28 @@ import type { Account, Brand, NotificationsData } from "./src/types";
 
 type TabId = "feed" | "classes" | "papers" | "messages" | "profile";
 
-function parseDeepLink(url: string | null): { paperId?: number; groupId?: number } {
+function parseDeepLink(url: string | null): {
+  paperId?: number;
+  groupId?: number;
+  authIntent?: { mode: "verify" | "reset"; token: string };
+} {
   if (!url) return {};
   const paperMatch = url.match(/papers\/(\d+)/i);
   if (paperMatch) return { paperId: Number(paperMatch[1]) };
   const groupMatch = url.match(/messages\/(\d+)/i);
   if (groupMatch) return { groupId: Number(groupMatch[1]) };
+  const authMatch = url.match(/\/(verify|reset)(?:[#?].*?(?:token=)?([^&\s]+))?/i);
+  if (authMatch) {
+    const mode = authMatch[1].toLowerCase() as "verify" | "reset";
+    const hashIdx = url.indexOf("#");
+    const token =
+      hashIdx >= 0 && hashIdx < url.length - 1
+        ? url.slice(hashIdx + 1).trim()
+        : authMatch[2]
+          ? decodeURIComponent(authMatch[2])
+          : "";
+    return { authIntent: { mode, token } };
+  }
   return {};
 }
 
@@ -48,6 +64,7 @@ export default function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [deepLinkPaperId, setDeepLinkPaperId] = useState<number | null>(null);
   const [initialGroupId, setInitialGroupId] = useState<number | null>(null);
+  const [authIntent, setAuthIntent] = useState<{ mode: "verify" | "reset"; token: string } | null>(null);
   const [tutorOpen, setTutorOpen] = useState(false);
   const [tutorCtx, setTutorCtx] = useState<{ contextKey: string; postId: number | null; title: string }>({
     contextKey: "velocity-challenge",
@@ -107,6 +124,8 @@ export default function App() {
       } else if (parsed.groupId) {
         setInitialGroupId(parsed.groupId);
         setTab("messages");
+      } else if (parsed.authIntent) {
+        setAuthIntent(parsed.authIntent);
       } else {
         setDeepLinkPaperId(null);
         setInitialGroupId(null);
@@ -197,6 +216,8 @@ export default function App() {
             onToggleTheme={() => setThemeMode((t) => (t === "dark" ? "light" : "dark"))}
             palette={palette}
             onAuthenticated={handleAuthenticated}
+            authIntent={authIntent}
+            onClearAuthIntent={() => setAuthIntent(null)}
           />
         </SafeAreaView>
       </SafeAreaProvider>

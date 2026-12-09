@@ -8,7 +8,35 @@ const ERRORS: Record<string, [string, string]> = {
   invalid: ["Check the details and try again.", "විස්තර පරීක්ෂා කර නැවත උත්සාහ කරන්න."],
   credentials: [
     "Check your account ID and password. Verify your email before logging in.",
-    "ගිණුම් අංකය සහ මුරපදය පරීක්ෂා කරන්න.",
+    "ගිණුම් අංකය සහ මුරපදය පරීක්ෂා කරන්න. පළමුව ඊමේල් තහවුරු කරන්න.",
+  ],
+  password: [
+    "Use a password of 12 to 128 characters.",
+    "අක්ෂර 12 සිට 128 දක්වා මුරපදයක් භාවිත කරන්න.",
+  ],
+  verifyPassword: [
+    "Enter the password you chose when creating your account.",
+    "ගිණුම සෑදීමේදී තෝරාගත් මුරපදය ඇතුළත් කරන්න.",
+  ],
+  expired: [
+    "This link or access period has expired. Request a new link if needed.",
+    "මෙම සබැඳිය හෝ ප්‍රවේශ කාලය අවසන් වී ඇත. අවශ්‍ය නම් නව සබැඳියක් ඉල්ලන්න.",
+  ],
+  conflict: [
+    "This enrollment request already exists or has changed. Pull to refresh.",
+    "මෙම ලියාපදිංචි ඉල්ලීම දැනටමත් පවතී හෝ වෙනස් වී ඇත. නැවත පූරණය කරන්න.",
+  ],
+  image: [
+    "Choose a clear bank slip image under 2 MB.",
+    "මෙගාබයිට් 2 ට අඩු පැහැදිලි බැංකු රිසිට්පත් රූපයක් තෝරන්න.",
+  ],
+  video: [
+    "Enter a valid YouTube recording link.",
+    "වලංගු YouTube පටිගත කිරීමේ සබැඳියක් ඇතුළත් කරන්න.",
+  ],
+  reason: [
+    "Enter a reason for this decision.",
+    "මෙම තීරණය සඳහා හේතුවක් ඇතුළත් කරන්න.",
   ],
   mfa: ["Enter a fresh 6 digit authenticator code.", "නව ඉලක්කම් 6 කේතය ඇතුළත් කරන්න."],
   denied: [

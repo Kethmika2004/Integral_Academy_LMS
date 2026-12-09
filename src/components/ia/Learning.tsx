@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { BookOpen, PlayCircle, ReceiptText } from "lucide-react";
+import { ArrowLeft, BookOpen, PlayCircle, ReceiptText } from "lucide-react";
 import { DemoLayout } from "./DemoLayout";
 import { useData, useWords, Submit, Field, Wait, statusName } from "./Forms";
+import { YouTubeLessonPlayer } from "./YouTubeLessonPlayer";
 import { call, type LessonDetail, type StudentData } from "@/lib/client";
 async function encoded(file: FormDataEntryValue | null) {
   if (!(file instanceof File) || file.size > 2000000 || file.size === 0) throw Error("image");
@@ -15,7 +16,8 @@ async function encoded(file: FormDataEntryValue | null) {
 export function Learning({ classes = false }: { classes?: boolean }) {
   const w = useWords(),
     { data, error, refresh } = useData<StudentData>("student-data"),
-    [opened, setOpened] = useState<LessonDetail | null>(null);
+    [opened, setOpened] = useState<LessonDetail | null>(null),
+    [playerOpen, setPlayerOpen] = useState(false);
   return (
     <DemoLayout area="student">
       <div className="eyebrow">{w("Student workspace", "ශිෂ්‍ය අවකාශය")}</div>
@@ -37,7 +39,8 @@ export function Learning({ classes = false }: { classes?: boolean }) {
           {data.lessons.map((l) => (
             <div key={l.id} className="mb-4 border-b border-border pb-4 last:border-b-0">
               <p className="flex flex-wrap items-center gap-2">
-                <span>{l.month_name}</span>
+                <strong className="text-foreground">{l.title}</strong>
+                <span className="text-sm text-muted-foreground">· {l.month_name}</span>
                 {l.has_video && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2.5 py-0.5 text-xs font-semibold text-primary">
                     <PlayCircle className="size-3.5" />
@@ -45,31 +48,76 @@ export function Learning({ classes = false }: { classes?: boolean }) {
                   </span>
                 )}
               </p>
-              <Submit
-                label={l.title}
-                run={async () => {
-                  setOpened(null);
-                  setOpened(await call<LessonDetail>("lesson?id=" + l.id));
-                }}
-              />
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Submit
+                  label={
+                    l.has_video
+                      ? w("Watch recording", "පටිගත කිරීම නරඹන්න")
+                      : w("Open lesson", "පාඩම විවෘත කරන්න")
+                  }
+                  run={async () => {
+                    setOpened(null);
+                    const detail = await call<LessonDetail>("lesson?id=" + l.id);
+                    setOpened(detail);
+                    setPlayerOpen(Boolean(detail.video_id));
+                  }}
+                />
+              </div>
             </div>
           ))}
           {opened && (
             <article className="notice animate-rise space-y-4">
-              <h3>{opened.title}</h3>
-              {opened.video_id && (
-                <div className="aspect-video w-full overflow-hidden rounded-2xl border border-border bg-background shadow-glow">
-                  <iframe
-                    src={`https://www.youtube-nocookie.com/embed/${opened.video_id}?rel=0&modestbranding=1`}
-                    title={opened.title}
-                    className="size-full border-0"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    allowFullScreen
-                    referrerPolicy="strict-origin-when-cross-origin"
-                  />
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  {opened.month_name && <p className="eyebrow">{opened.month_name}</p>}
+                  <h3>{opened.title}</h3>
                 </div>
+                <div className="flex flex-wrap gap-2">
+                  {opened.video_id && (
+                    <button
+                      type="button"
+                      className="btn ghost !px-3 !py-1.5 !text-xs"
+                      onClick={() => setPlayerOpen((v) => !v)}
+                    >
+                      <PlayCircle className="inline size-3.5" />{" "}
+                      {playerOpen
+                        ? w("Hide recording", "වාදකය සඟවන්න")
+                        : w("Watch recording", "පටිගත කිරීම නරඹන්න")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn ghost !px-3 !py-1.5 !text-xs"
+                    onClick={() => {
+                      setPlayerOpen(false);
+                      setOpened(null);
+                    }}
+                  >
+                    <ArrowLeft className="inline size-3.5" />{" "}
+                    {w("Back to lessons", "පාඩම් ලැයිස්තුවට")}
+                  </button>
+                </div>
+              </div>
+              {opened.video_id && playerOpen && (
+                <YouTubeLessonPlayer
+                  videoId={opened.video_id}
+                  title={opened.title}
+                  role="student"
+                  onClose={() => setPlayerOpen(false)}
+                />
               )}
-              <p className="whitespace-pre-wrap">{opened.body}</p>
+              {opened.video_url && !opened.video_id && (
+                <p role="alert" className="notice text-sm text-destructive">
+                  {w(
+                    "This lesson recording link is unavailable. Please contact your teacher.",
+                    "මෙම පාඩම් පටිගත කිරීමේ සබැඳිය ලබාගත නොහැක. කරුණාකර ගුරුවරයා අමතන්න.",
+                  )}
+                </p>
+              )}
+              <div className="rounded-xl border border-border bg-background/60 p-4">
+                <p className="eyebrow mb-2">{w("Lesson notes", "පාඩම් සටහන්")}</p>
+                <p className="whitespace-pre-wrap">{opened.body}</p>
+              </div>
             </article>
           )}
         </section>
