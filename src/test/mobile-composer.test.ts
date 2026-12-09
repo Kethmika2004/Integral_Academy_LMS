@@ -1,0 +1,195 @@
+// @vitest-environment node
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PNG } from "pngjs";
+import { migrate } from "../../server/migrate.mjs";
+import { database } from "../../server/local.mjs";
+import { authenticator, newSecret, passwordHash } from "../../server/security.mjs";
+import {
+  describeAudienceVisibility,
+  formatMathPreview,
+  hasMathMarkup,
+} from "../../apps/mobile/src/mathPreview";
+
+process.env["IA_PG_DATABASE"] = "integral_test_mob_composer";
+
+const WEB_ORIGIN = "http://127.0.0.1:5180";
+const LAN_ORIGIN = "http://192.168.32.31:5180";
+
+let api: (req: Request) => Promise<Response>;
+let closeDb: () => Promise<void>;
+let sql: ReturnType<typeof database>;
+
+function cookieFrom(res: Response) {
+  const raw = res.headers.get("set-cookie") || "";
+  const match = raw.match(/ia_session=([^;]+)/);
+  return match ? `ia_session=${match[1]}` : "";
+}
+
+async function webPost(action: string, body: unknown, cookie = "") {
+  const headers: Record<string, string> = { "content-type": "application/json", origin: WEB_ORIGIN };
+  if (cookie) headers["cookie"] = cookie;
+  const res = await api(
+    new Request(`${WEB_ORIGIN}/api/${action}`, { method: "POST", headers, body: JSON.stringify(body) }),
+  );
+  return { status: res.status, json: await res.json(), cookie: cookieFrom(res) };
+}
+
+async function mobilePost(action: string, body: unknown, token = "") {
+  const headers: Record<string, string> = { "content-type": "application/json", "x-ia-client": "mobile" };
+  if (token) headers["authorization"] = `Bearer ${token}`;
+  const res = await api(
+    new Request(`${LAN_ORIGIN}/api/${action}`, { method: "POST", headers, body: JSON.stringify(body) }),
+  );
+  return { status: res.status, json: await res.json(), res };
+}
+
+async function mobileGet(action: string, token = "") {
+  const headers: Record<string, string> = { "x-ia-client": "mobile" };
+  if (token) headers["authorization"] = `Bearer ${token}`;
+  const res = await api(new Request(`${LAN_ORIGIN}/api/${action}`, { method: "GET", headers }));
+  const ct = res.headers.get("content-type") || "";
+  const json = ct.includes("application/json") ? await res.json() : null;
+  return { status: res.status, json, res };
+}
+
+function makeHandwrittenPngBase64(fill = 215) {
+  const png = new PNG({ width: 16, height: 16 });
+  png.data.fill(fill);
+  return PNG.sync.write(png).toString("base64");
+}
+
+describe("Mobile community composer — photographed batch question, preview, and access control", () => {
+  let ownerCookie = "";
+  let tokenA = "";
+  let tokenB = "";
+  let tokenC = "";
+  let batchId = 0;
+
+  beforeAll(async () => {
+    await migrate("integral_test_mob_composer");
+    sql = database("integral_test_mob_composer");
+    const mod = await import("../../server/api.mjs");
+    api = mod.api;
+    closeDb = mod.closeDb;
+    await sql`truncate table email_job, moderation_audit, community_report, community_bookmark, community_reaction, community_reply, community_post, paper_batch_history, paper_batch_access, paper_batch, review_history, access_grant, enrollment, lesson, month, course, batch, session, ticket, inbox, attempt, account restart identity cascade`;
+
+    const ownerSecret = newSecret();
+    const ownerPass = "ComposerOwnerPass!2026";
+    const stuPass = "ComposerStudentPass!2026";
+    await sql`
+      insert into account(login, email, name, role, password, verified, secret)
+      values
+        ('OWNER', 'owner.comp@example.test', 'Academy Teacher', 'owner', ${await passwordHash(ownerPass)}, true, ${ownerSecret}),
+        ('IA-COMP-A', 'compa@example.test', 'Student A', 'student', ${await passwordHash(stuPass)}, true, ''),
+        ('IA-COMP-B', 'compb@example.test', 'Student B', 'student', ${await passwordHash(stuPass)}, true, ''),
+        ('IA-COMP-C', 'compc@example.test', 'Student C Outside', 'student', ${await passwordHash(stuPass)}, true, '')
+    `;
+    const pend = await webPost("login", { login: "OWNER", password: ownerPass });
+    ownerCookie = (
+      await webPost("mfa", { code: authenticator(ownerSecret, "OWNER").generate() }, pend.cookie)
+    ).cookie;
+
+    tokenA = (await mobilePost("login", { login: "IA-COMP-A", password: stuPass })).json.token;
+    tokenB = (await mobilePost("login", { login: "IA-COMP-B", password: stuPass })).json.token;
+    tokenC = (await mobilePost("login", { login: "IA-COMP-C", password: stuPass })).json.token;
+
+    // Create batch and approve Student A + Student B ONLY (Student C is outside the batch!)
+    const pb = await webPost(
+      "paper-batch",
+      { exam_year: 2026, class_name: "2026 Pure & Applied Batch", active_window: "Term 1" },
+      ownerCookie,
+    );
+    batchId = Number(pb.json.id);
+
+    for (const tok of [tokenA, tokenB]) {
+      expect((await mobilePost("paper-access-request", { paper_batch: batchId }, tok)).status).toBe(200);
+    }
+    const reqs = await sql<{ id: number }[]>`select id from paper_batch_access where paper_batch = ${batchId}`;
+    for (const r of reqs) {
+      expect(
+        (await webPost("paper-access-review", { id: r.id, status: "approved" }, ownerCookie)).status,
+      ).toBe(200);
+    }
+  });
+
+  afterAll(async () => {
+    await closeDb?.();
+    await sql?.end();
+  });
+
+  it("1. Formats LaTeX equations cleanly and explains exact batch vs academy audience visibility", () => {
+    const raw = "Find $\\int_0^\\pi \\frac{\\sin^2\\theta}{2}\\,d\\theta$ where $\\theta \\ge 0$";
+    expect(hasMathMarkup(raw)).toBe(true);
+    const formatted = formatMathPreview(raw);
+    expect(formatted).toContain("∫₀^π");
+    expect(formatted).toContain("(sin²θ)/(2)");
+    expect(formatted).toContain("θ ≥ 0");
+
+    const batchCopy = describeAudienceVisibility("batch", "2026 Pure & Applied Batch", "en");
+    expect(batchCopy).toContain("Only approved members of \"2026 Pure & Applied Batch\"");
+    expect(batchCopy).toContain("cannot access it");
+    expect(describeAudienceVisibility("academy", null, "si")).toContain("Integral Academy");
+  });
+
+  it("2. Publishes Student A's photographed batch question, serves post & image to same-batch Student B, and denies out-of-batch Student C", async () => {
+    // Feed returns eligible_batches so Student A can select their batch
+    const feedA0 = await mobileGet("feed?sort=latest", tokenA);
+    expect(feedA0.status).toBe(200);
+    expect(feedA0.json.eligible_batches.some((b: { id: number }) => b.id === batchId)).toBe(true);
+
+    // Student C (outside batch) cannot publish to that batch (403)
+    const deniedCreateC = await mobilePost(
+      "post-create",
+      {
+        kind: "question",
+        audience: "batch",
+        paper_batch: batchId,
+        topic: "Integration",
+        language: "both",
+        title: "Unauthorized batch post",
+        body: "Should be blocked",
+      },
+      tokenC,
+    );
+    expect(deniedCreateC.status).toBe(403);
+
+    // Student A photographs handwritten question and publishes to their batch
+    const created = await mobilePost(
+      "post-create",
+      {
+        kind: "question",
+        audience: "batch",
+        paper_batch: batchId,
+        topic: "Integration",
+        language: "both",
+        title: "Handwritten question: $\\int_0^2 (2-t)\\,dt$",
+        body: "මෙම ගැටලුවේ සෘණ ප්‍රදේශය පැහැදිලි කරන්න. Attached photo of working.",
+        media: makeHandwrittenPngBase64(215),
+        media_mime: "image/png",
+      },
+      tokenA,
+    );
+    expect(created.status).toBe(200);
+    const postId = Number(created.json.id);
+
+    // Same-batch Student B sees post AND fetches the attached photo (200 image/png, no-store)
+    const feedB = await mobileGet("feed?sort=latest", tokenB);
+    expect(feedB.status).toBe(200);
+    const seenByB = feedB.json.posts.find((p: { id: number }) => p.id === postId);
+    expect(seenByB).toBeTruthy();
+    expect(seenByB.has_media).toBe(true);
+    expect(seenByB.media_mime).toBe("image/png");
+
+    const mediaB = await mobileGet(`post-media/${postId}/media`, tokenB);
+    expect(mediaB.status).toBe(200);
+    expect(mediaB.res.headers.get("content-type")).toBe("image/png");
+    expect(mediaB.res.headers.get("cache-control")).toContain("no-store");
+
+    // Out-of-batch Student C CANNOT see the post in feed, CANNOT view via public-post, and gets 403 on media!
+    const feedC = await mobileGet("feed?sort=latest", tokenC);
+    expect(feedC.status).toBe(200);
+    expect(feedC.json.posts.some((p: { id: number }) => p.id === postId)).toBe(false);
+    expect((await mobileGet(`public-post?id=${postId}`, tokenC)).status).toBe(403);
+    expect((await mobileGet(`post-media/${postId}/media`, tokenC)).status).toBe(403);
+  });
+});

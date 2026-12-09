@@ -34,6 +34,14 @@ const ERRORS: Record<string, [string, string]> = {
     "Enter a valid YouTube recording link.",
     "වලංගු YouTube පටිගත කිරීමේ සබැඳියක් ඇතුළත් කරන්න.",
   ],
+  videoFile: [
+    "Choose an MP4 or WebM video under 6 MB.",
+    "මෙගාබයිට් 6 ට අඩු MP4 හෝ WebM වීඩියෝවක් තෝරන්න.",
+  ],
+  videoDuration: [
+    "Short maths videos must be between 1 and 120 seconds.",
+    "කෙටි ගණිත වීඩියෝ තත්පර 1 සිට 120 දක්වා විය යුතුය.",
+  ],
   reason: [
     "Enter a reason for this decision.",
     "මෙම තීරණය සඳහා හේතුවක් ඇතුළත් කරන්න.",

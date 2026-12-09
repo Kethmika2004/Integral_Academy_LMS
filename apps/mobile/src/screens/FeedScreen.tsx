@@ -11,8 +11,11 @@ import {
   View,
 } from "react-native";
 import { apiCall } from "../api";
+import { CommunityComposerModal } from "../components/CommunityComposerModal";
 import { VelocitySvg } from "../components/MathSvg";
+import { PostMediaView } from "../components/PostMediaView";
 import { explainError, makeWords, type Lang } from "../i18n";
+import { formatMathPreview } from "../mathPreview";
 import type { Palette } from "../theme";
 import type { CommunityPost, FeedData, LeaderboardData } from "../types";
 
@@ -37,6 +40,7 @@ export function FeedScreen({
   const [error, setError] = useState("");
   const [answer, setAnswer] = useState("");
   const [result, setResult] = useState<"right" | "turn" | "wrong" | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
 
   const load = useCallback(async () => {
     setError("");
@@ -91,9 +95,19 @@ export function FeedScreen({
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={palette.primary} />}
     >
-      <Text style={[styles.eyebrow, { color: palette.primary }]}>
-        {w("STUDENT FEED", "සිසු පුවරු")}
-      </Text>
+      <View style={styles.headerRow}>
+        <Text style={[styles.eyebrow, { color: palette.primary }]}>
+          {w("STUDENT FEED", "සිසු පුවරු")}
+        </Text>
+        <Pressable
+          onPress={() => setComposerOpen(true)}
+          style={[styles.composeBtn, { backgroundColor: palette.primary }]}
+        >
+          <Text style={{ color: palette.primaryText, fontSize: 12, fontWeight: "800" }}>
+            + {w("Ask / Post", "ගැටලුවක් අසන්න")}
+          </Text>
+        </Pressable>
+      </View>
 
       {/* Compact Top 3 Strip */}
       {activeBoard && (
@@ -242,11 +256,22 @@ export function FeedScreen({
           {post.why_recommended ? (
             <Text style={{ color: palette.primary, fontSize: 11, marginTop: 4 }}>{post.why_recommended}</Text>
           ) : null}
-          <Text style={[styles.cardTitle, { color: palette.text, marginTop: 6 }]}>{post.title}</Text>
+          <Text style={[styles.cardTitle, { color: palette.text, marginTop: 6 }]}>
+            {formatMathPreview(post.title)}
+          </Text>
           <Text style={{ color: palette.muted, fontSize: 11.5 }}>{post.author_name}</Text>
           <Text style={{ color: palette.text, fontSize: 13.5, lineHeight: 20, marginTop: 8 }}>
-            {post.body}
+            {formatMathPreview(post.body)}
           </Text>
+          {post.has_media && (
+            <PostMediaView
+              post={post}
+              apiUrl={apiUrl}
+              token={token}
+              lang={lang}
+              palette={palette}
+            />
+          )}
 
           <View style={styles.actionsRow}>
             <Pressable
@@ -284,12 +309,24 @@ export function FeedScreen({
           </View>
         </View>
       ))}
+      <CommunityComposerModal
+        visible={composerOpen}
+        onClose={() => setComposerOpen(false)}
+        onPublished={load}
+        apiUrl={apiUrl}
+        token={token}
+        eligibleBatches={feed?.eligible_batches || []}
+        lang={lang}
+        palette={palette}
+      />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 100, gap: 12 },
+  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  composeBtn: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
   eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 0.8 },
   heading: { fontSize: 19, fontWeight: "800" },
   sectionLabel: { fontSize: 11, fontWeight: "800", letterSpacing: 0.5, marginBottom: 8 },

@@ -108,31 +108,66 @@ export type LeaderboardData = {
   boards: LeaderboardBoard[];
 };
 
+export type CommunityReply = {
+  id: number;
+  post: number;
+  author_name: string;
+  author_role: string;
+  is_mine: boolean;
+  body: string;
+  language: "en" | "si" | "both";
+  is_worked_solution: boolean;
+  endorsed: boolean;
+  endorsed_by_login: string | null;
+  endorsed_at: string | null;
+  needs_re_review: boolean;
+  status: string;
+  staff_edited: boolean;
+  edited_at: string | null;
+  created: string;
+  updated: string;
+};
+
 export type CommunityPost = {
   id: number;
   kind: string;
   audience: "public" | "academy" | "batch";
+  paper_batch?: number | null;
   batch_title: string | null;
   topic: string;
+  language?: "en" | "si" | "both";
   title: string;
   body: string;
   hint: string;
   solution: string;
+  has_media?: boolean;
+  media_mime?: string;
+  media_size?: number;
+  video_duration_sec?: number | null;
+  has_poster?: boolean;
+  media_status?: "ready" | "processing";
   author_name: string;
+  author_role?: string;
+  is_mine?: boolean;
+  staff_edited?: boolean;
   source_verified: boolean;
   trending_in_batch?: boolean;
   why_recommended?: string;
   created: string;
+  updated?: string;
   bookmarked: boolean;
   reactions: {
     like: { count: number; mine: boolean };
     insightful: { count: number; mine: boolean };
     helpful: { count: number; mine: boolean };
   };
+  replies?: CommunityReply[];
 };
 
 export type FeedData = {
   sort: "latest" | "recommended";
+  eligible_batches?: { id: number; title: string }[];
+  trending_supported?: boolean;
   posts: CommunityPost[];
 };
 
