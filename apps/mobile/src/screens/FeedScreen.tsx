@@ -22,12 +22,14 @@ import type { CommunityPost, FeedData, LeaderboardData } from "../types";
 export function FeedScreen({
   apiUrl,
   token,
+  accountLogin,
   lang,
   palette,
   onAskTutor,
 }: {
   apiUrl: string;
   token: string;
+  accountLogin: string;
   lang: Lang;
   palette: Palette;
   onAskTutor: (ctx: { contextKey: string; postId?: number | null; title: string }) => void;
@@ -315,6 +317,7 @@ export function FeedScreen({
         onPublished={load}
         apiUrl={apiUrl}
         token={token}
+        accountLogin={accountLogin}
         eligibleBatches={feed?.eligible_batches || []}
         lang={lang}
         palette={palette}

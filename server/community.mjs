@@ -616,30 +616,53 @@ export async function communityAction(sql, action, b, user) {
       sourceVerified = false;
     }
 
+    let clientRequestId = null;
+    if (typeof b.client_request_id === "string" && b.client_request_id.trim()) {
+      const cleanReqId = b.client_request_id.trim();
+      requireValue(/^[A-Za-z0-9._-]{8,80}$/.test(cleanReqId), 400, "invalid");
+      clientRequestId = cleanReqId;
+      const [existingPost] = await sql`
+        select id from community_post where author = ${user.id} and client_request_id = ${clientRequestId}
+      `;
+      if (existingPost) {
+        return { ok: true, id: existingPost.id, deduplicated: true };
+      }
+    }
+
     const [created] = await sql`
       insert into community_post(
         author, kind, audience, paper_batch, topic, language,
         title, body, hint, solution,
         media_bytes, media_mime, media_size, video_duration_sec,
         poster_bytes, poster_mime, media_status,
-        external_url, external_creator, source_verified, source_available
+        external_url, external_creator, source_verified, source_available,
+        client_request_id
       )
       values(
         ${user.id}, ${kind}, ${audience}, ${paperBatch}, ${topic}, ${language},
         ${title}, ${body}, ${hint}, ${solution},
         ${mediaBytes}, ${mediaMime}, ${mediaSize}, ${videoDurationSec},
         ${posterBytes}, ${posterMime}, ${mediaStatus},
-        ${externalUrl}, ${externalCreator}, ${sourceVerified}, ${sourceAvailable}
+        ${externalUrl}, ${externalCreator}, ${sourceVerified}, ${sourceAvailable},
+        ${clientRequestId}
       )
+      on conflict (author, client_request_id) where client_request_id is not null do nothing
       returning id
     `;
+
+    if (!created && clientRequestId) {
+      const [existingPost] = await sql`
+        select id from community_post where author = ${user.id} and client_request_id = ${clientRequestId}
+      `;
+      if (existingPost) return { ok: true, id: existingPost.id, deduplicated: true };
+    }
 
     // Complete private local video validation/processing transition
     if (kind === "video") {
       await sql`update community_post set media_status = 'ready' where id = ${created.id}`;
     }
 
-    return { ok: true, id: created.id };
+    return { ok: true, id: created.id, deduplicated: false };
   }
 
   if (action === "post-edit") {

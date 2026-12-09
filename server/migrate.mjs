@@ -356,6 +356,15 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(6)`;
       }
+      if (!(await tx`select version from academy_migration where version=7`).length) {
+        await tx.unsafe(`
+          ALTER TABLE community_post ADD COLUMN IF NOT EXISTS client_request_id text;
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_community_post_author_req
+            ON community_post(author, client_request_id)
+            WHERE client_request_id IS NOT NULL;
+        `);
+        await tx`insert into academy_migration(version) values(7)`;
+      }
     });
   } finally {
     await sql.end();

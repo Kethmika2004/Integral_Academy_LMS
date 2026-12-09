@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -15,8 +15,15 @@ import {
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import { apiPostWithProgress } from "../api";
+import {
+  clearComposerDraft,
+  loadComposerDraft,
+  newClientRequestId,
+  saveComposerDraft,
+} from "../drafts";
 import { explainError, makeWords, type Lang } from "../i18n";
 import { describeAudienceVisibility, formatMathPreview, hasMathMarkup } from "../mathPreview";
+import { nativeDraftStorage } from "../storage";
 import type { Palette } from "../theme";
 
 export type ComposerKind = "question" | "solution" | "tip" | "video";
@@ -29,6 +36,7 @@ export function CommunityComposerModal({
   onPublished,
   apiUrl,
   token,
+  accountLogin,
   eligibleBatches,
   lang,
   palette,
@@ -38,6 +46,7 @@ export function CommunityComposerModal({
   onPublished: () => Promise<void> | void;
   apiUrl: string;
   token: string;
+  accountLogin: string;
   eligibleBatches: { id: number; title: string }[];
   lang: Lang;
   palette: Palette;
@@ -54,6 +63,9 @@ export function CommunityComposerModal({
   );
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [clientRequestId, setClientRequestId] = useState<string>(() => newClientRequestId());
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftLoadedFor, setDraftLoadedFor] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(true);
   const [imageAttachment, setImageAttachment] = useState<{
     uri: string;
@@ -65,6 +77,83 @@ export function CommunityComposerModal({
   const [uploadPct, setUploadPct] = useState(0);
   const [error, setError] = useState("");
   const inFlightRef = useRef(false);
+
+  // Strictly scope draft loading & reset whenever the signed-in student changes
+  useEffect(() => {
+    let active = true;
+    setTitle("");
+    setBody("");
+    setTopic("");
+    setImageAttachment(null);
+    setError("");
+    setDraftRestored(false);
+    setClientRequestId(newClientRequestId());
+    setDraftLoadedFor(null);
+    void loadComposerDraft(accountLogin, nativeDraftStorage).then((saved) => {
+      if (!active) return;
+      if (saved && (saved.title.trim() || saved.body.trim() || saved.topic.trim())) {
+        setKind(saved.kind);
+        setTopic(saved.topic);
+        setPostLang(saved.postLang);
+        setAudience(saved.audience);
+        setSelectedBatchId(saved.selectedBatchId);
+        setTitle(saved.title);
+        setBody(saved.body);
+        setClientRequestId(saved.clientRequestId);
+        setDraftRestored(true);
+      }
+      setDraftLoadedFor(accountLogin);
+    });
+    return () => {
+      active = false;
+    };
+  }, [accountLogin]);
+
+  // Auto-save compact draft scoped strictly to accountLogin
+  useEffect(() => {
+    if (draftLoadedFor !== accountLogin) return;
+    if (!title.trim() && !body.trim() && !topic.trim()) return;
+    const t = setTimeout(() => {
+      void saveComposerDraft(
+        accountLogin,
+        {
+          kind,
+          topic,
+          postLang,
+          audience,
+          selectedBatchId,
+          title,
+          body,
+          clientRequestId,
+          updatedAt: new Date().toISOString(),
+        },
+        nativeDraftStorage,
+      );
+    }, 300);
+    return () => clearTimeout(t);
+  }, [
+    accountLogin,
+    draftLoadedFor,
+    kind,
+    topic,
+    postLang,
+    audience,
+    selectedBatchId,
+    title,
+    body,
+    clientRequestId,
+  ]);
+
+  async function discardDraft() {
+    setTitle("");
+    setBody("");
+    setTopic("");
+    setImageAttachment(null);
+    setError("");
+    setDraftRestored(false);
+    setClientRequestId(newClientRequestId());
+    await clearComposerDraft(accountLogin, nativeDraftStorage);
+  }
 
   const activeBatch = useMemo(
     () => eligibleBatches.find((b) => b.id === selectedBatchId) ?? eligibleBatches[0] ?? null,
@@ -173,17 +262,21 @@ export function CommunityComposerModal({
         language: postLang,
         title: title.trim(),
         body: body.trim(),
+        client_request_id: clientRequestId,
       };
       if (imageAttachment) {
         payload.media = imageAttachment.base64;
         payload.media_mime = imageAttachment.mime;
       }
       await apiPostWithProgress(apiUrl, "post-create", token, payload, (pct) => setUploadPct(pct));
-      // Clear only AFTER confirmed publish; failures preserve all typed text & attachment!
+      // Clear only AFTER confirmed publish; failures preserve all typed text, draft & attachment!
+      await clearComposerDraft(accountLogin, nativeDraftStorage);
       setTitle("");
       setBody("");
       setTopic("");
       setImageAttachment(null);
+      setDraftRestored(false);
+      setClientRequestId(newClientRequestId());
       setUploadPct(0);
       await onPublished();
       onClose();
@@ -223,6 +316,20 @@ export function CommunityComposerModal({
         </View>
 
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          {draftRestored && (
+            <View style={[styles.visibilityBox, { backgroundColor: palette.bgSoft, borderColor: palette.warm, marginTop: 0 }]}>
+              <View style={styles.rowBetween}>
+                <Text style={{ color: palette.warm, fontSize: 12, fontWeight: "700", flex: 1 }}>
+                  {w(`Draft restored for ${accountLogin}`, `${accountLogin} සඳහා කෙටුම්පත ප්‍රතිසාධනය විය`)}
+                </Text>
+                <Pressable onPress={discardDraft} style={[styles.smallChip, { borderColor: palette.border }]}>
+                  <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "700" }}>
+                    {w("Discard", "ඉවත් කරන්න")}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
           {/* Post Kind */}
           <Text style={[styles.label, { color: palette.text }]}>{w("Post type", "වර්ගය")}</Text>
           <View style={styles.chipRow}>

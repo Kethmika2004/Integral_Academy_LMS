@@ -146,9 +146,13 @@ CREATE TABLE IF NOT EXISTS community_post (
  moderation_note text NOT NULL DEFAULT '',
  edited_by bigint REFERENCES account,
  edited_at timestamptz,
+ client_request_id text,
  created timestamptz NOT NULL DEFAULT now(),
  updated timestamptz NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_community_post_author_req
+ ON community_post(author, client_request_id)
+ WHERE client_request_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS community_reply (
  id serial PRIMARY KEY,
  post int NOT NULL REFERENCES community_post,

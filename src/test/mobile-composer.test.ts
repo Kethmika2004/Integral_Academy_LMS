@@ -5,6 +5,13 @@ import { migrate } from "../../server/migrate.mjs";
 import { database } from "../../server/local.mjs";
 import { authenticator, newSecret, passwordHash } from "../../server/security.mjs";
 import {
+  clearComposerDraft,
+  loadComposerDraft,
+  memoryDraftStorage,
+  newClientRequestId,
+  saveComposerDraft,
+} from "../../apps/mobile/src/drafts";
+import {
   describeAudienceVisibility,
   formatMathPreview,
   hasMathMarkup,
@@ -191,5 +198,82 @@ describe("Mobile community composer — photographed batch question, preview, an
     expect(feedC.json.posts.some((p: { id: number }) => p.id === postId)).toBe(false);
     expect((await mobileGet(`public-post?id=${postId}`, tokenC)).status).toBe(403);
     expect((await mobileGet(`post-media/${postId}/media`, tokenC)).status).toBe(403);
+  });
+
+  it("3. Isolates drafts per signed-in student across account switches and prevents duplicate posts on double-tap/retry", async () => {
+    // Student A saves a draft on the phone
+    const reqIdA = newClientRequestId();
+    await saveComposerDraft(
+      "IA-COMP-A",
+      {
+        kind: "question",
+        topic: "Vectors",
+        postLang: "si",
+        audience: "batch",
+        selectedBatchId: batchId,
+        title: "Student A private draft",
+        body: "Draft steps for $\\vec{a} \\cdot \\vec{b}$",
+        clientRequestId: reqIdA,
+        updatedAt: new Date().toISOString(),
+      },
+      memoryDraftStorage,
+    );
+
+    // Switch to Student B on the same phone -> MUST NOT see Student A's draft!
+    expect(await loadComposerDraft("IA-COMP-B", memoryDraftStorage)).toBeNull();
+
+    // Student B saves their own draft -> Student A's draft remains isolated & intact
+    await saveComposerDraft(
+      "IA-COMP-B",
+      {
+        kind: "tip",
+        topic: "Kinematics",
+        postLang: "en",
+        audience: "academy",
+        selectedBatchId: null,
+        title: "Student B own tip",
+        body: "Always check sign of area.",
+        clientRequestId: newClientRequestId(),
+        updatedAt: new Date().toISOString(),
+      },
+      memoryDraftStorage,
+    );
+    const loadedA = await loadComposerDraft("IA-COMP-A", memoryDraftStorage);
+    const loadedB = await loadComposerDraft("IA-COMP-B", memoryDraftStorage);
+    expect(loadedA?.title).toBe("Student A private draft");
+    expect(loadedB?.title).toBe("Student B own tip");
+
+    // Duplicate-post prevention: concurrent & retried publishes with the same client_request_id create exactly ONE post
+    const payload = {
+      kind: "question",
+      audience: "batch",
+      paper_batch: batchId,
+      topic: "Vectors",
+      language: "both",
+      title: "Idempotent batch question",
+      body: "Double tap / retry test body",
+      client_request_id: reqIdA,
+    };
+    const [r1, r2] = await Promise.all([
+      mobilePost("post-create", payload, tokenA),
+      mobilePost("post-create", payload, tokenA),
+    ]);
+    const r3 = await mobilePost("post-create", payload, tokenA);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(r3.status).toBe(200);
+    expect(r2.json.id).toBe(r1.json.id);
+    expect(r3.json.id).toBe(r1.json.id);
+    expect(r3.json.deduplicated).toBe(true);
+
+    const [countRow] = await sql<{ n: number }[]>`
+      select count(*)::int as n from community_post where client_request_id = ${reqIdA}
+    `;
+    expect(countRow?.n).toBe(1);
+
+    // Clearing Student A's draft after publish leaves Student B's draft untouched
+    await clearComposerDraft("IA-COMP-A", memoryDraftStorage);
+    expect(await loadComposerDraft("IA-COMP-A", memoryDraftStorage)).toBeNull();
+    expect((await loadComposerDraft("IA-COMP-B", memoryDraftStorage))?.title).toBe("Student B own tip");
   });
 });

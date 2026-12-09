@@ -267,6 +267,7 @@ export default function App() {
           <FeedScreen
             apiUrl={apiUrl}
             token={token}
+            accountLogin={account.login}
             lang={lang}
             palette={palette}
             onAskTutor={(ctx) => {

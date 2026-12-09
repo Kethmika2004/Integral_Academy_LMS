@@ -42,3 +42,38 @@ export async function loadApiBaseUrl(): Promise<string | null> {
   if (Platform.OS === "web") return webMemoryApiUrl;
   return await SecureStore.getItemAsync(API_URL_KEY);
 }
+
+const webDraftMemory = new Map<string, string>();
+
+export const nativeDraftStorage = {
+  async getItem(key: string): Promise<string | null> {
+    if (Platform.OS === "web") return webDraftMemory.get(key) ?? null;
+    try {
+      return await SecureStore.getItemAsync(key);
+    } catch {
+      return null;
+    }
+  },
+  async setItem(key: string, value: string): Promise<void> {
+    if (Platform.OS === "web") {
+      webDraftMemory.set(key, value);
+      return;
+    }
+    try {
+      await SecureStore.setItemAsync(key, value, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+    } catch {
+      // Ignore oversized SecureStore write errors gracefully; in-memory state remains intact
+    }
+  },
+  async deleteItem(key: string): Promise<void> {
+    webDraftMemory.delete(key);
+    if (Platform.OS === "web") return;
+    try {
+      await SecureStore.deleteItemAsync(key);
+    } catch {
+      // Ignore
+    }
+  },
+};
