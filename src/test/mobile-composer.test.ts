@@ -16,6 +16,10 @@ import {
   formatMathPreview,
   hasMathMarkup,
 } from "../../apps/mobile/src/mathPreview";
+import {
+  MAX_SHORT_VIDEO_BYTES,
+  validateShortVideoSelection,
+} from "../../apps/mobile/src/videoValidation";
 
 process.env["IA_PG_DATABASE"] = "integral_test_mob_composer";
 
@@ -373,5 +377,172 @@ describe("Mobile community composer — photographed batch question, preview, an
     const feedAfterMod = await mobileGet("feed?sort=latest", tokenA);
     expect(feedAfterMod.json.posts.some((p: { id: number }) => p.id === postId)).toBe(false);
     expect((await mobileGet(`post-media/${postId}/media`, tokenA)).status).toBe(403);
+  });
+
+  it("5. Validates short-video selection, streams batch MP4 with HTTP Range, enforces out-of-batch denial, and preserves draft on failed upload retry", async () => {
+    // Client-side validation reuses server rules (MP4/WebM, 1..120s, <= 6 MB)
+    expect(
+      validateShortVideoSelection({
+        mimeRaw: "video/mp4",
+        fileName: "integration-tip.mp4",
+        bytes: 1_500_000,
+        durationSec: 45,
+      }),
+    ).toEqual({ ok: true, mime: "video/mp4", bytes: 1_500_000, durationSec: 45 });
+
+    expect(
+      validateShortVideoSelection({
+        mimeRaw: "video/quicktime",
+        fileName: "clip.mov",
+        bytes: 800_000,
+        durationSec: 20,
+      }),
+    ).toEqual({ ok: false, code: "videoFile" });
+
+    expect(
+      validateShortVideoSelection({
+        mimeRaw: "video/mp4",
+        fileName: "too-big.mp4",
+        bytes: MAX_SHORT_VIDEO_BYTES + 1,
+        durationSec: 30,
+      }),
+    ).toEqual({ ok: false, code: "videoFile" });
+
+    expect(
+      validateShortVideoSelection({
+        mimeRaw: "video/webm",
+        fileName: "too-long.webm",
+        bytes: 500_000,
+        durationSec: 121,
+      }),
+    ).toEqual({ ok: false, code: "videoDuration" });
+
+    // Synthetic MP4 clip (valid ISO BMFF ftyp header)
+    const mp4 = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18]),
+      Buffer.from("ftypisom", "ascii"),
+      Buffer.from([0x00, 0x00, 0x02, 0x00]),
+      Buffer.from("isomiso2mp41", "ascii"),
+      Buffer.alloc(128, 0x2a),
+    ]).toString("base64");
+
+    // Simulate failed first upload (e.g., invalid duration or transient error) -> draft & clientRequestId stay preserved
+    const storage = memoryDraftStorage;
+    const retryReqId = newClientRequestId();
+    await saveComposerDraft(
+      "IA-MOB-A",
+      {
+        kind: "video",
+        topic: "Kinematics",
+        postLang: "both",
+        audience: "batch",
+        selectedBatchId: batchId,
+        title: "60-second graph shortcut",
+        body: "Watch how the area under $v(t)$ gives displacement.",
+        clientRequestId: retryReqId,
+        updatedAt: new Date().toISOString(),
+      },
+      storage,
+    );
+
+    const badDuration = await mobilePost(
+      "post-create",
+      {
+        kind: "video",
+        audience: "batch",
+        paper_batch: batchId,
+        topic: "Kinematics",
+        language: "both",
+        title: "60-second graph shortcut",
+        body: "Watch how the area under $v(t)$ gives displacement.",
+        media: mp4,
+        media_mime: "video/mp4",
+        video_duration_sec: 145,
+        client_request_id: retryReqId,
+      },
+      tokenA,
+    );
+    expect(badDuration.status).toBe(400);
+    expect(badDuration.json.error).toBe("videoDuration");
+
+    // Server also rejects non-MP4/WebM bytes cleanly
+    const badBytes = await mobilePost(
+      "post-create",
+      {
+        kind: "video",
+        audience: "batch",
+        paper_batch: batchId,
+        topic: "Kinematics",
+        language: "en",
+        title: "Corrupt clip",
+        body: "Not a valid video container.",
+        media: Buffer.from("not-a-valid-video-container-bytes").toString("base64"),
+        media_mime: "video/mp4",
+        video_duration_sec: 12,
+      },
+      tokenA,
+    );
+    expect(badBytes.status).toBe(400);
+    expect(badBytes.json.error).toBe("videoFile");
+
+    // Draft is still intact after the failed upload; retry with valid duration succeeds cleanly
+    const preserved = await loadComposerDraft("IA-MOB-A", storage);
+    expect(preserved?.title).toBe("60-second graph shortcut");
+    expect(preserved?.clientRequestId).toBe(retryReqId);
+
+    const okVideo = await mobilePost(
+      "post-create",
+      {
+        kind: "video",
+        audience: "batch",
+        paper_batch: batchId,
+        topic: "Kinematics",
+        language: "both",
+        title: preserved!.title,
+        body: preserved!.body,
+        media: mp4,
+        media_mime: "video/mp4",
+        video_duration_sec: 45,
+        client_request_id: preserved!.clientRequestId,
+      },
+      tokenA,
+    );
+    expect(okVideo.status).toBe(200);
+    const videoPostId = Number(okVideo.json.id);
+
+    // Same-batch Student B sees video metadata (ready for data-saver tap) and can stream via HTTP Range
+    const feedB = await mobileGet("feed?sort=latest", tokenB);
+    const videoCard = feedB.json.posts.find((p: { id: number }) => p.id === videoPostId);
+    expect(videoCard).toBeTruthy();
+    expect(videoCard.has_media).toBe(true);
+    expect(videoCard.media_mime).toBe("video/mp4");
+    expect(videoCard.video_duration_sec).toBe(45);
+    expect(videoCard.media_status).toBe("ready");
+
+    const rangeRes = await api(
+      new Request(`${LAN_ORIGIN}/api/post-media/${videoPostId}/media`, {
+        method: "GET",
+        headers: {
+          authorization: `Bearer ${tokenB}`,
+          range: "bytes=0-15",
+        },
+      }),
+    );
+    expect(rangeRes.status).toBe(206);
+    expect(rangeRes.headers.get("content-type")).toBe("video/mp4");
+    expect(rangeRes.headers.get("cache-control")).toContain("no-store");
+    expect(rangeRes.headers.get("content-range")).toMatch(/^bytes 0-15\//);
+    const chunk = Buffer.from(await rangeRes.arrayBuffer());
+    expect(chunk.length).toBe(16);
+    expect(chunk.subarray(4, 8).toString("ascii")).toBe("ftyp");
+
+    // Out-of-batch Student C cannot see the video post or stream its media
+    const feedC = await mobileGet("feed?sort=latest", tokenC);
+    expect(feedC.json.posts.some((p: { id: number }) => p.id === videoPostId)).toBe(false);
+    expect((await mobileGet(`post-media/${videoPostId}/media`, tokenC)).status).toBe(403);
+
+    // Clear draft only after confirmed publish
+    await clearComposerDraft("IA-MOB-A", storage);
+    expect(await loadComposerDraft("IA-MOB-A", storage)).toBeNull();
   });
 });

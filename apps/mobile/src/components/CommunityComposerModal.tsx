@@ -14,6 +14,8 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
+import * as FileSystem from "expo-file-system";
+import { WebView } from "react-native-webview";
 import { apiPostWithProgress } from "../api";
 import {
   clearComposerDraft,
@@ -25,6 +27,11 @@ import { explainError, makeWords, type Lang } from "../i18n";
 import { describeAudienceVisibility, formatMathPreview, hasMathMarkup } from "../mathPreview";
 import { nativeDraftStorage } from "../storage";
 import type { Palette } from "../theme";
+import {
+  MAX_SHORT_VIDEO_SEC,
+  validateShortVideoSelection,
+  type AllowedVideoMime,
+} from "../videoValidation";
 
 export type ComposerKind = "question" | "solution" | "tip" | "video";
 
@@ -73,9 +80,18 @@ export function CommunityComposerModal({
     mime: "image/png";
     bytes: number;
   } | null>(null);
+  const [videoAttachment, setVideoAttachment] = useState<{
+    uri: string;
+    fileName: string;
+    base64: string;
+    mime: AllowedVideoMime;
+    bytes: number;
+    durationSec: number;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [error, setError] = useState("");
+  const [lastUploadFailed, setLastUploadFailed] = useState(false);
   const inFlightRef = useRef(false);
 
   // Strictly scope draft loading & reset whenever the signed-in student changes
@@ -85,7 +101,9 @@ export function CommunityComposerModal({
     setBody("");
     setTopic("");
     setImageAttachment(null);
+    setVideoAttachment(null);
     setError("");
+    setLastUploadFailed(false);
     setDraftRestored(false);
     setClientRequestId(newClientRequestId());
     setDraftLoadedFor(null);
@@ -149,10 +167,23 @@ export function CommunityComposerModal({
     setBody("");
     setTopic("");
     setImageAttachment(null);
+    setVideoAttachment(null);
     setError("");
+    setLastUploadFailed(false);
     setDraftRestored(false);
     setClientRequestId(newClientRequestId());
     await clearComposerDraft(accountLogin, nativeDraftStorage);
+  }
+
+  function selectKind(next: ComposerKind) {
+    setKind(next);
+    setError("");
+    setLastUploadFailed(false);
+    if (next === "video") {
+      setImageAttachment(null);
+    } else {
+      setVideoAttachment(null);
+    }
   }
 
   const activeBatch = useMemo(
@@ -233,6 +264,77 @@ export function CommunityComposerModal({
         mime: "image/png",
         bytes: approxBytes,
       });
+      setLastUploadFailed(false);
+    } catch (e) {
+      setError(explainError(e, lang));
+    }
+  }
+
+  async function pickShortVideo(source: "camera" | "gallery") {
+    setError("");
+    setLastUploadFailed(false);
+    try {
+      const perm =
+        source === "camera"
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setError(
+          source === "camera"
+            ? w(
+                "Camera permission was denied. Enable Camera access in Settings to record a short video, or pick an MP4/WebM clip from your gallery.",
+                "කැමරා අවසරය ප්‍රතික්ෂේප විය. කෙටි වීඩියෝවක් පටිගත කිරීමට Settings හි කැමරා අවසරය සක්‍රිය කරන්න.",
+              )
+            : w(
+                "Media library permission was denied. Enable Photos/Videos access in Settings to select a short video.",
+                "ගොනු ප්‍රවේශය ප්‍රතික්ෂේප විය. කෙටි වීඩියෝවක් තේරීමට Settings හි අවසර ලබා දෙන්න.",
+              ),
+        );
+        return;
+      }
+      const res =
+        source === "camera"
+          ? await ImagePicker.launchCameraAsync({
+              mediaTypes: ["videos"],
+              videoMaxDuration: MAX_SHORT_VIDEO_SEC,
+            })
+          : await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ["videos"],
+              videoMaxDuration: MAX_SHORT_VIDEO_SEC,
+            });
+      if (res.canceled || !res.assets?.length) return;
+      const asset = res.assets[0];
+      const info = await FileSystem.getInfoAsync(asset.uri);
+      const bytes =
+        info.exists && typeof info.size === "number"
+          ? info.size
+          : typeof asset.fileSize === "number"
+            ? asset.fileSize
+            : 0;
+      const rawDuration = typeof asset.duration === "number" ? asset.duration : 0;
+      const durationSec = rawDuration > 0 ? Math.round(rawDuration / 1000) : 0;
+      const fileName = asset.fileName || asset.uri.split("/").pop() || "short-video.mp4";
+      const check = validateShortVideoSelection({
+        mimeRaw: asset.mimeType,
+        fileName,
+        bytes,
+        durationSec,
+      });
+      if (!check.ok) {
+        setError(explainError(new Error(check.code), lang));
+        return;
+      }
+      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      setVideoAttachment({
+        uri: asset.uri,
+        fileName,
+        base64,
+        mime: check.mime,
+        bytes: check.bytes,
+        durationSec: check.durationSec,
+      });
     } catch (e) {
       setError(explainError(e, lang));
     }
@@ -249,10 +351,20 @@ export function CommunityComposerModal({
       );
       return;
     }
+    if (kind === "video" && !videoAttachment) {
+      setError(
+        w(
+          "Select or record a short MP4/WebM video (1–120 s, max 6 MB) before publishing.",
+          "පළ කිරීමට පෙර කෙටි MP4/WebM වීඩියෝවක් (තත්පර 1–120, උපරිම 6 MB) තෝරන්න.",
+        ),
+      );
+      return;
+    }
     inFlightRef.current = true;
     setBusy(true);
     setUploadPct(5);
     setError("");
+    setLastUploadFailed(false);
     try {
       const payload: Record<string, unknown> = {
         kind,
@@ -264,7 +376,11 @@ export function CommunityComposerModal({
         body: body.trim(),
         client_request_id: clientRequestId,
       };
-      if (imageAttachment) {
+      if (kind === "video" && videoAttachment) {
+        payload.media = videoAttachment.base64;
+        payload.media_mime = videoAttachment.mime;
+        payload.video_duration_sec = videoAttachment.durationSec;
+      } else if (imageAttachment) {
         payload.media = imageAttachment.base64;
         payload.media_mime = imageAttachment.mime;
       }
@@ -275,14 +391,17 @@ export function CommunityComposerModal({
       setBody("");
       setTopic("");
       setImageAttachment(null);
+      setVideoAttachment(null);
       setDraftRestored(false);
+      setLastUploadFailed(false);
       setClientRequestId(newClientRequestId());
       setUploadPct(0);
       await onPublished();
       onClose();
     } catch (e) {
+      setLastUploadFailed(true);
       setError(
-        `${explainError(e, lang)} ${w("Your text and attachment are preserved — tap Publish to retry.", "ඔබේ ලිවීම සහ අමුණා ඇති ගොනුව සුරැකී ඇත — නැවත උත්සාහ කරන්න.")}`,
+        `${explainError(e, lang)} ${w("Your text and attachment are preserved — tap Retry upload.", "ඔබේ ලිවීම සහ අමුණා ඇති ගොනුව සුරැකී ඇත — නැවත උඩුගත කරන්න.")}`,
       );
     } finally {
       inFlightRef.current = false;
@@ -338,11 +457,12 @@ export function CommunityComposerModal({
                 ["question", w("Question", "ගැටලුව")],
                 ["solution", w("Worked solution", "විසඳුම")],
                 ["tip", w("Study tip", "උපදෙස")],
+                ["video", w("Short video", "කෙටි වීඩියෝව")],
               ] as const
             ).map(([id, label]) => (
               <Pressable
                 key={id}
-                onPress={() => setKind(id)}
+                onPress={() => selectKind(id)}
                 style={[
                   styles.chip,
                   {
@@ -567,49 +687,122 @@ export function CommunityComposerModal({
             </View>
           )}
 
-          {/* Camera & Gallery Photo Attachment */}
-          <Text style={[styles.label, { color: palette.text }]}>
-            {w("Attach handwritten question photo (optional)", "අතින් ලියූ ගැටලු ඡායාරූපය (විකල්ප)")}
-          </Text>
-          <View style={styles.chipRow}>
-            <Pressable
-              disabled={busy}
-              onPress={() => pickPhoto("camera")}
-              style={[styles.chip, { borderColor: palette.primary, backgroundColor: palette.pillBg }]}
-            >
-              <Text style={{ color: palette.primary, fontSize: 12, fontWeight: "800" }}>
-                📷 {w("Take photo", "ඡායාරූප ගන්න")}
+          {/* Camera & Gallery Attachment (Photo for question/solution/tip, or Short Video for video posts) */}
+          {kind === "video" ? (
+            <>
+              <Text style={[styles.label, { color: palette.text }]}>
+                {w("Short video clip (MP4 or WebM · 1–120s · max 6 MB)", "කෙටි වීඩියෝව (MP4 හෝ WebM · තත්පර 1–120 · උපරිම 6 MB)")}
               </Text>
-            </Pressable>
-            <Pressable
-              disabled={busy}
-              onPress={() => pickPhoto("gallery")}
-              style={[styles.chip, { borderColor: palette.border, backgroundColor: palette.card }]}
-            >
-              <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
-                🖼 {w("Choose from gallery", "Gallery වෙතින් තෝරන්න")}
-              </Text>
-            </Pressable>
-          </View>
-
-          {imageAttachment && (
-            <View style={[styles.attachCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-              <Image source={{ uri: imageAttachment.uri }} style={styles.attachImg} resizeMode="contain" />
-              <View style={styles.rowBetween}>
-                <Text style={{ color: palette.muted, fontSize: 11.5 }}>
-                  PNG · {(imageAttachment.bytes / 1024).toFixed(0)} KB
-                </Text>
+              <View style={styles.chipRow}>
                 <Pressable
                   disabled={busy}
-                  onPress={() => setImageAttachment(null)}
-                  style={[styles.smallChip, { borderColor: palette.danger }]}
+                  onPress={() => pickShortVideo("camera")}
+                  style={[styles.chip, { borderColor: palette.primary, backgroundColor: palette.pillBg }]}
                 >
-                  <Text style={{ color: palette.danger, fontSize: 11.5, fontWeight: "700" }}>
-                    {w("Remove photo", "ඉවත් කරන්න")}
+                  <Text style={{ color: palette.primary, fontSize: 12, fontWeight: "800" }}>
+                    🎥 {w("Record clip", "පටිගත කරන්න")}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => pickShortVideo("gallery")}
+                  style={[styles.chip, { borderColor: palette.border, backgroundColor: palette.card }]}
+                >
+                  <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+                    🎞 {w("Choose video", "වීඩියෝවක් තෝරන්න")}
                   </Text>
                 </Pressable>
               </View>
-            </View>
+
+              {videoAttachment && (
+                <View style={[styles.attachCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                  {Platform.OS !== "web" ? (
+                    <View style={[styles.videoPreviewWrap, { borderColor: palette.border }]}>
+                      <WebView
+                        source={{
+                          html: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"/>
+                            <style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;display:flex;align-items:center;justify-content:center}
+                            video{width:100%;height:100%;object-fit:contain;background:#000}</style></head>
+                            <body><video controls playsinline preload="metadata" src=${JSON.stringify(`data:${videoAttachment.mime};base64,${videoAttachment.base64}`)}></video></body></html>`,
+                        }}
+                        originWhitelist={["*"]}
+                        allowsInlineMediaPlayback
+                        allowsFullscreenVideo
+                        cacheEnabled={false}
+                        incognito
+                        style={{ flex: 1, backgroundColor: "#000" }}
+                      />
+                    </View>
+                  ) : null}
+                  <View style={styles.rowBetween}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }} numberOfLines={1}>
+                        {videoAttachment.fileName}
+                      </Text>
+                      <Text style={{ color: palette.muted, fontSize: 11.5 }}>
+                        {videoAttachment.mime === "video/webm" ? "WebM" : "MP4"} · {videoAttachment.durationSec}s ·{" "}
+                        {Math.max(0.01, videoAttachment.bytes / (1024 * 1024)).toFixed(2)} MB
+                      </Text>
+                    </View>
+                    <Pressable
+                      disabled={busy}
+                      onPress={() => setVideoAttachment(null)}
+                      style={[styles.smallChip, { borderColor: palette.danger }]}
+                    >
+                      <Text style={{ color: palette.danger, fontSize: 11.5, fontWeight: "700" }}>
+                        {w("Remove video", "ඉවත් කරන්න")}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+            </>
+          ) : (
+            <>
+              <Text style={[styles.label, { color: palette.text }]}>
+                {w("Attach handwritten question photo (optional)", "අතින් ලියූ ගැටලු ඡායාරූපය (විකල්ප)")}
+              </Text>
+              <View style={styles.chipRow}>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => pickPhoto("camera")}
+                  style={[styles.chip, { borderColor: palette.primary, backgroundColor: palette.pillBg }]}
+                >
+                  <Text style={{ color: palette.primary, fontSize: 12, fontWeight: "800" }}>
+                    📷 {w("Take photo", "ඡායාරූප ගන්න")}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => pickPhoto("gallery")}
+                  style={[styles.chip, { borderColor: palette.border, backgroundColor: palette.card }]}
+                >
+                  <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+                    🖼 {w("Choose from gallery", "Gallery වෙතින් තෝරන්න")}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {imageAttachment && (
+                <View style={[styles.attachCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                  <Image source={{ uri: imageAttachment.uri }} style={styles.attachImg} resizeMode="contain" />
+                  <View style={styles.rowBetween}>
+                    <Text style={{ color: palette.muted, fontSize: 11.5 }}>
+                      PNG · {(imageAttachment.bytes / 1024).toFixed(0)} KB
+                    </Text>
+                    <Pressable
+                      disabled={busy}
+                      onPress={() => setImageAttachment(null)}
+                      style={[styles.smallChip, { borderColor: palette.danger }]}
+                    >
+                      <Text style={{ color: palette.danger, fontSize: 11.5, fontWeight: "700" }}>
+                        {w("Remove photo", "ඉවත් කරන්න")}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+            </>
           )}
 
           {/* Explicit Visibility Summary Before Publishing */}
@@ -638,17 +831,27 @@ export function CommunityComposerModal({
           {error ? (
             <View style={[styles.alert, { borderColor: palette.danger, backgroundColor: palette.card }]}>
               <Text style={{ color: palette.danger, fontSize: 12.5 }}>{error}</Text>
+              {lastUploadFailed && !busy && (
+                <Pressable
+                  onPress={publish}
+                  style={[styles.retryBtn, { backgroundColor: palette.primary }]}
+                >
+                  <Text style={{ color: palette.primaryText, fontSize: 12.5, fontWeight: "800" }}>
+                    ↻ {w("Retry upload", "නැවත උඩුගත කරන්න")}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           ) : null}
 
           <Pressable
-            disabled={busy || !title.trim() || !body.trim()}
+            disabled={busy || !title.trim() || !body.trim() || (kind === "video" && !videoAttachment)}
             onPress={publish}
             style={[
               styles.publishBtn,
               {
                 backgroundColor: palette.primary,
-                opacity: busy || !title.trim() || !body.trim() ? 0.6 : 1,
+                opacity: busy || !title.trim() || !body.trim() || (kind === "video" && !videoAttachment) ? 0.6 : 1,
               },
             ]}
           >
@@ -656,7 +859,9 @@ export function CommunityComposerModal({
               <ActivityIndicator color={palette.primaryText} />
             ) : (
               <Text style={{ color: palette.primaryText, fontSize: 15, fontWeight: "800" }}>
-                {w("Publish post", "පළ කරන්න")}
+                {lastUploadFailed
+                  ? w("Retry publish", "නැවත පළ කරන්න")
+                  : w("Publish post", "පළ කරන්න")}
               </Text>
             )}
           </Pressable>
@@ -703,10 +908,24 @@ const styles = StyleSheet.create({
   previewBox: { borderWidth: 1, borderRadius: 14, padding: 12 },
   attachCard: { borderWidth: 1, borderRadius: 14, padding: 10, gap: 8, marginTop: 6 },
   attachImg: { width: "100%", height: 190, borderRadius: 10, backgroundColor: "#000" },
+  videoPreviewWrap: {
+    width: "100%",
+    aspectRatio: 16 / 9,
+    borderRadius: 10,
+    overflow: "hidden",
+    borderWidth: 1,
+    backgroundColor: "#000",
+  },
   visibilityBox: { borderWidth: 1, borderRadius: 14, padding: 12, marginTop: 8 },
   progressTrack: { height: 7, borderRadius: 999, overflow: "hidden" },
   progressFill: { height: "100%", borderRadius: 999 },
-  alert: { borderWidth: 1, borderRadius: 14, padding: 12, marginTop: 6 },
+  alert: { borderWidth: 1, borderRadius: 14, padding: 12, marginTop: 6, gap: 8 },
+  retryBtn: {
+    alignSelf: "flex-start",
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
   publishBtn: {
     marginTop: 12,
     borderRadius: 999,

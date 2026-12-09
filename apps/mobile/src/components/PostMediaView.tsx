@@ -24,6 +24,7 @@ export function PostMediaView({
   const w = makeWords(lang);
   const isVideo = Boolean(post.media_mime?.startsWith("video/") || post.kind === "video");
   const [armed, setArmed] = useState(!isVideo || !dataSaver);
+  const [reloadTick, setReloadTick] = useState(0);
   const [dataUri, setDataUri] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -52,7 +53,7 @@ export function PostMediaView({
     return () => {
       active = false;
     };
-  }, [apiUrl, post.id, post.has_media, token, armed, lang]);
+  }, [apiUrl, post.id, post.has_media, token, armed, lang, reloadTick]);
 
   if (!post.has_media) return null;
 
@@ -104,6 +105,14 @@ export function PostMediaView({
     return (
       <View style={[styles.box, { backgroundColor: palette.bgSoft, borderColor: palette.danger }]}>
         <Text style={{ color: palette.danger, fontSize: 12 }}>{error}</Text>
+        <Pressable
+          onPress={() => setReloadTick((t) => t + 1)}
+          style={[styles.loadBtn, { backgroundColor: palette.primary }]}
+        >
+          <Text style={{ color: palette.primaryText, fontSize: 12, fontWeight: "800" }}>
+            ↻ {w("Retry", "නැවත උත්සාහ කරන්න")}
+          </Text>
+        </Pressable>
       </View>
     );
   }
