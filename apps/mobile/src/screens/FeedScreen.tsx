@@ -14,6 +14,7 @@ import { apiCall } from "../api";
 import { CommunityComposerModal } from "../components/CommunityComposerModal";
 import { VelocitySvg } from "../components/MathSvg";
 import { PostMediaView } from "../components/PostMediaView";
+import { PostThreadModal } from "../components/PostThreadModal";
 import { explainError, makeWords, type Lang } from "../i18n";
 import { formatMathPreview } from "../mathPreview";
 import type { Palette } from "../theme";
@@ -43,6 +44,8 @@ export function FeedScreen({
   const [answer, setAnswer] = useState("");
   const [result, setResult] = useState<"right" | "turn" | "wrong" | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [activeThreadPostId, setActiveThreadPostId] = useState<number | null>(null);
+  const [dataSaver, setDataSaver] = useState(true);
 
   const load = useCallback(async () => {
     setError("");
@@ -213,7 +216,7 @@ export function FeedScreen({
         </Pressable>
       </View>
 
-      {/* Feed sort */}
+      {/* Feed sort & Data Saver */}
       <View style={styles.sortRow}>
         {(["latest", "recommended"] as const).map((s) => (
           <Pressable
@@ -238,6 +241,26 @@ export function FeedScreen({
             </Text>
           </Pressable>
         ))}
+        <Pressable
+          onPress={() => setDataSaver((v) => !v)}
+          style={[
+            styles.sortPill,
+            {
+              backgroundColor: dataSaver ? palette.pillBg : palette.card,
+              borderColor: dataSaver ? palette.primary : palette.border,
+            },
+          ]}
+        >
+          <Text
+            style={{
+              color: dataSaver ? palette.primary : palette.muted,
+              fontWeight: "700",
+              fontSize: 12,
+            }}
+          >
+            {dataSaver ? w("Data saver: ON", "දත්ත ඉතිරිය: ON") : w("Data saver: OFF", "දත්ත ඉතිරිය: OFF")}
+          </Text>
+        </Pressable>
       </View>
 
       {error ? <Text style={{ color: palette.danger, fontSize: 13 }}>{error}</Text> : null}
@@ -272,10 +295,24 @@ export function FeedScreen({
               token={token}
               lang={lang}
               palette={palette}
+              dataSaver={dataSaver}
             />
+          )}
+          {(post.replies || []).some((r) => r.endorsed) && (
+            <Text style={{ color: palette.success, fontSize: 11.5, fontWeight: "700", marginTop: 6 }}>
+              ✓ {w("Has teacher-endorsed worked solution", "ගුරුවරයා අනුමත කළ විසඳුමක් ඇත")}
+            </Text>
           )}
 
           <View style={styles.actionsRow}>
+            <Pressable
+              onPress={() => setActiveThreadPostId(post.id)}
+              style={[styles.chip, { borderColor: palette.primary, backgroundColor: palette.pillBg }]}
+            >
+              <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700" }}>
+                💬 {w("Replies", "පිළිතුරු")} ({post.replies?.length || 0})
+              </Text>
+            </Pressable>
             <Pressable
               onPress={() => toggleReaction(post, "like")}
               style={[styles.chip, { borderColor: post.reactions.like.mine ? palette.primary : palette.border }]}
@@ -321,6 +358,17 @@ export function FeedScreen({
         eligibleBatches={feed?.eligible_batches || []}
         lang={lang}
         palette={palette}
+      />
+      <PostThreadModal
+        post={(feed?.posts || []).find((p) => p.id === activeThreadPostId) || null}
+        visible={activeThreadPostId !== null}
+        onClose={() => setActiveThreadPostId(null)}
+        onChanged={load}
+        apiUrl={apiUrl}
+        token={token}
+        lang={lang}
+        palette={palette}
+        dataSaver={dataSaver}
       />
     </ScrollView>
   );

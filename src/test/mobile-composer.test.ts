@@ -276,4 +276,102 @@ describe("Mobile community composer — photographed batch question, preview, an
     expect(await loadComposerDraft("IA-COMP-A", memoryDraftStorage)).toBeNull();
     expect((await loadComposerDraft("IA-COMP-B", memoryDraftStorage))?.title).toBe("Student B own tip");
   });
+
+  it("4. Completes worked Sinhala/English reply, teacher endorsement, endorsement clearing on author edit, and moderation removal", async () => {
+    // Student A publishes a photographed batch question
+    const postRes = await mobilePost(
+      "post-create",
+      {
+        kind: "question",
+        audience: "batch",
+        paper_batch: batchId,
+        topic: "Integration",
+        language: "both",
+        title: "Integrate $\\int_0^4 (2 - t)\\,dt$",
+        body: "Please show signed area steps.",
+        media: makeHandwrittenPngBase64(180),
+        media_mime: "image/png",
+      },
+      tokenA,
+    );
+    expect(postRes.status).toBe(200);
+    const postId = Number(postRes.json.id);
+
+    // Out-of-batch Student C cannot reply to this batch post (403)
+    expect(
+      (
+        await mobilePost(
+          "reply-create",
+          { post: postId, body: "Unauthorized reply", language: "en", is_worked_solution: true },
+          tokenC,
+        )
+      ).status,
+    ).toBe(403);
+
+    // Same-batch Student B posts a worked reply in Sinhala + English
+    const replyRes = await mobilePost(
+      "reply-create",
+      {
+        post: postId,
+        body: "පියවර 1: $v(t) = 0$ වන්නේ $t = 2\\,\\text{s}$ දීය. $A_+ = +2$, $A_- = -2$, එබැවින් $A_+ + A_- = 0$.",
+        language: "si",
+        is_worked_solution: true,
+      },
+      tokenB,
+    );
+    expect(replyRes.status).toBe(200);
+    const replyId = Number(replyRes.json.id);
+
+    // Teacher endorses Student B's worked reply using the existing admin endpoint
+    expect(
+      (await webPost("reply-endorse", { id: replyId, endorse: true }, ownerCookie)).status,
+    ).toBe(200);
+
+    // Thread reflects endorsement for Student A & Student B
+    const feedAfterEndorse = await mobileGet("feed?sort=latest", tokenA);
+    const thread1 = feedAfterEndorse.json.posts.find((p: { id: number }) => p.id === postId);
+    expect(thread1.replies[0].endorsed).toBe(true);
+    expect(thread1.replies[0].endorsed_by_login).toBe("OWNER");
+    expect(thread1.replies[0].is_worked_solution).toBe(true);
+
+    // Author post edit: Student A can edit own post; Student B cannot (403)
+    expect(
+      (await mobilePost("post-edit", { id: postId, title: "Updated title", body: "Updated question body." }, tokenB)).status,
+    ).toBe(403);
+    expect(
+      (await mobilePost("post-edit", { id: postId, title: "Integrate $\\int_0^4 (2 - t)\\,dt$ (clarified)", body: "Please show signed area steps clearly." }, tokenA)).status,
+    ).toBe(200);
+
+    // Author reply edit clears teacher endorsement and marks needs_re_review = true
+    const editReplyRes = await mobilePost(
+      "reply-edit",
+      {
+        id: replyId,
+        body: "පියවර 1: $t = 2$ දී දිශාව මාරු වේ. $|A_+| = |A_-| = 2$ නමුත් ප්‍රතිවිරුද්ධ ලකුණු නිසා ශුද්ධ විස්ථාපනය 0 වේ.",
+      },
+      tokenB,
+    );
+    expect(editReplyRes.status).toBe(200);
+    expect(editReplyRes.json.endorsement_cleared).toBe(true);
+
+    const feedAfterEdit = await mobileGet("feed?sort=latest", tokenB);
+    const thread2 = feedAfterEdit.json.posts.find((p: { id: number }) => p.id === postId);
+    expect(thread2.replies[0].endorsed).toBe(false);
+    expect(thread2.replies[0].needs_re_review).toBe(true);
+
+    // Teacher moderation removes post -> disappears from feed AND media returns 403
+    expect(
+      (
+        await webPost(
+          "moderate",
+          { target_type: "post", target_id: postId, action: "remove", reason: "Duplicate exam sheet photo" },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(200);
+
+    const feedAfterMod = await mobileGet("feed?sort=latest", tokenA);
+    expect(feedAfterMod.json.posts.some((p: { id: number }) => p.id === postId)).toBe(false);
+    expect((await mobileGet(`post-media/${postId}/media`, tokenA)).status).toBe(403);
+  });
 });
