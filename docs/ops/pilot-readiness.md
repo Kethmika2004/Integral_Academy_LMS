@@ -11,7 +11,7 @@ Legend: **Tested on hardware** (observed on physical Android device) · **Simula
 | Capability Area | Website (Student) | Admin Dashboard | Android (`apps/mobile`) | iOS (`apps/mobile`) |
 | --- | --- | --- | --- | --- |
 | **Public landing & placeholders** | **Simulated** — sample figures, results, timetable, testimonials & contact clearly labeled as sample previews; generic WhatsApp links removed | Brand name & motto editable (**Simulated**) | N/A (starts at common Log in) | N/A (starts at common Log in) |
-| **Accounts, onboarding, recovery & MFA** | **Simulated** — signup, verify, Student ID issuance, forgot ID, reset password, common login, staff TOTP MFA (`inbox` table simulated locally) | **Simulated** — Owner TOTP MFA, staff provisioning | **Tested on hardware** (login, logout, account switch, SecureStore) + **Implemented / Simulated** (signup, verify, resend, forgot ID, reset via API) | **Implemented** (Hermes export passed; not hardware-tested on iPhone) |
+| **Accounts, onboarding, recovery & MFA** | **Simulated (Local Inbox + Local SMTP Capture)** — signup, verify, Student ID issuance, forgot ID, reset password, common login, staff TOTP MFA, `email_job` outbox & bounded SMTP retries (**real external mailbox delivery pending sender config**) | **Simulated** — Owner TOTP MFA, staff provisioning, **Email delivery** status & retry panel | **Tested on hardware** (login, logout, account switch, SecureStore) + **Simulated** (signup, verify, resend, forgot ID, reset & SMTP email link flow via API) | **Implemented** (Hermes export passed; not hardware-tested on iPhone) |
 | **Enrollments & private bank slips** | **Simulated** — month selection, private PNG slip upload/replace, live review status/history | **Simulated** — slip viewer (`200`/`403`), approve/request/reject/revoke with mandatory reason & audit trail | **Implemented / Simulated** (API verified; **physical gallery picker pending release check**) | **Implemented** (Hermes export passed; **hardware check pending**) |
 | **Lessons & in-app YouTube playback** | **Simulated (real Chrome playback observed)** — in-lesson `YT.Player` (`playing` → `2.93s` → `paused`), unavailable/embed-disabled alerts, no external YouTube default | **Simulated (real Chrome)** — paste URL, live ID validation, inline preview, error guidance, create & edit existing lessons | **Implemented** (in-app WebView `YT.Player`, fullscreen/inline enabled; **physical Android playback/fullscreen pending release check**) | **Implemented** (Hermes export passed; **hardware check pending**) |
 | **Protected papers, marking schemes & marks** | **Simulated** — staggered Colombo release gating, private `no-store` PDFs, marks table, trend chart vs batch average, Top 3 strip | **Simulated** — paper batches, batch access review, paper/scheme staggered release, CSV & single mark entry, audited mark corrections | **Tested on hardware** (`IA-TEST-A` Paper #9 2-page PDF + `IA-TEST-B` deep link `403` denial + back-navigation & account switch) | **Implemented** (native WKWebView PDF path & Hermes export passed; **hardware check pending**) |
@@ -35,8 +35,9 @@ Legend: **Tested on hardware** (observed on physical Android device) · **Simula
 - **Check H3 — Physical iPhone Expo Go smoke check:** Repeat H1/H2 and Paper #9 viewer check on iOS.
 
 ### Larger Functional & Pilot Gaps (with Concrete Acceptance Tests)
-1. **Real outbound email delivery (SMTP / provider) replacing local `inbox` table:**
-   - *Acceptance test:* Configure SMTP env vars without storing secrets in Git; run signup, verify, forgot-ID, and password reset for a real test mailbox; confirm delivery within 60 s and zero tokens logged to stdout.
+1. **Real external mailbox SMTP delivery (configuration & approved live test pending):**
+   - *Implemented & verified locally:* Server-side SMTP transport (`server/mailer.mjs`), `email_job` outbox with bounded retries, admin failed-job visibility/retry, and `.env.example` documentation are implemented and verified end-to-end against local loopback SMTP capture (`scripts/smtp-capture.mjs`).
+   - *Acceptance test for live mailbox sign-off:* Configure owner-supplied `IA_SMTP_*` and `IA_PUBLIC_BASE_URL` in host environment (never committed), send verification/forgot-ID/reset to one owner-approved external test recipient, confirm inbox delivery within 60 s, verify link opens cleanly on the same phone, and confirm zero secrets/tokens appear in logs.
 2. **Background native push notifications (FCM / APNs) & Web Push VAPID delivery:**
    - *Acceptance test:* Build an Expo EAS dev client with FCM/APNs credentials; lock the phone; admin sends a pinned batch notice; device receives lock-screen notification; tapping it opens the group and still returns `403 Access revoked` if membership was revoked before tap.
 3. **Mobile community post, reply & short-video reel composer:**
@@ -113,9 +114,33 @@ npm.cmd run rehearse:pilot
 
 ---
 
-## 5. Shortest Remaining Path to a One-Batch Pilot
+## 5. Email Delivery Setup, Retry Behavior & Verification (`feature/email-delivery`)
 
-1. **Complete physical phone release checks (H1 & H2):** Confirm in-lesson YouTube playback/fullscreen and bank-slip gallery upload in Expo Go on your physical Android phone (and optionally iPhone).
-2. **Wire real transactional email (SMTP):** Replace local `inbox` table delivery with real email sending for signup verification, forgot-ID, and password reset (keep secrets in host environment only).
-3. **Host on HTTPS & set real owner details:** Deploy the Nitro server + managed PostgreSQL behind HTTPS (update host check for the pilot domain), replace landing-page sample details/WhatsApp invite links with real academy info, and schedule daily `npm.cmd run backup` off-host.
-4. **Pilot launch with one batch (keeping AI Tutor in `local-demo` `$0.00` cap and manual bank-slip verification):** Rehearse once on the staging host with `npm.cmd run rehearse:pilot` + `npm.cmd run drill:restore` before inviting the first student cohort.
+### Configuration (`.env.example`)
+All email settings are server-side environment variables documented with placeholders in [`.env.example`](../../.env.example):
+- `IA_MAIL_MODE`: `local` (default — writes to PostgreSQL `inbox` table for local dev & tests) or `smtp` (delivers via SMTP).
+- `IA_PUBLIC_BASE_URL`: Public academy URL used in verification and reset links (e.g. `https://academy.example.lk`, or `http://192.168.32.31:5180` for LAN phone tests).
+- `IA_SMTP_HOST`, `IA_SMTP_PORT`, `IA_SMTP_TLS` (`starttls` for port 587, `smtps` for port 465, or `none` strictly restricted to loopback `127.0.0.1`/`localhost`/`::1`), `IA_SMTP_USER`, `IA_SMTP_PASS`, `IA_SMTP_FROM`.
+- `IA_SMTP_MAX_RETRIES` (default `3`, max `5`), `IA_SMTP_RETRY_BASE_MS` (default `250`), `IA_SMTP_TIMEOUT_MS` (default `5000`).
+
+### Outbox Reliability & Security Guarantees
+- **Atomic recording:** Every `signup`, `resend`, `verify` (Student ID notice), `forgot-id`, `forgot-password`, and `staff` invite writes an `email_job` row (migration v6; included in `backup.mjs` / `restore.mjs`) inside the same PostgreSQL transaction as the account/ticket update.
+- **Bounded retries:** Temporary SMTP failures (`ECONNREFUSED`, timeouts, `4xx`) retry up to `IA_SMTP_MAX_RETRIES` with exponential backoff. Permanent `5xx` or TLS config errors fail immediately without looping.
+- **Recoverability & generic responses:** If SMTP is down, signup/recovery still returns a generic `{ ok: true }` response; the account remains cleanly recoverable via **Resend verification** or **Account recovery**, and authorized admins see failed jobs (recipient, kind, attempts, sanitized `last_error`) with a **Retry delivery** button in `/admin`.
+- **Zero secret leaks:** Delivered job bodies are cleared (`body = ''`) immediately on `sent`; expired token jobs (>30 min) cannot be retried; `admin-data` never returns `email_job.body`; server error logs redact tokens, full recovery URLs, passwords, and SMTP credentials.
+
+### Separated Verification Evidence
+- **Local SMTP Capture (Automated Vitest + Live Chrome E2E — Passed):**
+  - `src/test/email-delivery.test.ts` (3/3 tests passed within **11/11 files, 35/35 Vitest tests**) against loopback `scripts/smtp-capture.mjs` with `AUTH PLAIN` and `IA_PUBLIC_BASE_URL=https://academy.example.lk`: verified signup email, single-use verification link, Student ID email, forgotten ID, expired & single-use password reset, automatic 2nd-attempt recovery on transient SMTP `421`, full SMTP outage generic response + secret-free logs + admin visibility + resend recovery + admin retry, and mobile same-phone token/link flow.
+  - Live Chrome E2E against production `.output/server/index.mjs` (`IA_MAIL_MODE=smtp` + local SMTP capture): registered synthetic student via `/signup`, followed captured SMTP link to `/verify#<token>`, received `IA000065`, signed in, completed `/recover` → `/reset#<token>` via captured SMTP email, simulated SMTP outage, and confirmed `/admin` displayed `failed (3/3 · smtp)` and **Retry delivery** delivered the email cleanly.
+- **Real External Mailbox Delivery:** **Pending** until owner supplies real SMTP sender credentials and approves a real external test recipient.
+- **Physical-Phone Checks:** **Pending** (Check H1: Android in-lesson YouTube playback & fullscreen; Check H2: Android bank-slip gallery picker; Check H4: opening a real verification/reset email on the same physical phone and signing into the Expo app).
+
+---
+
+## 6. Shortest Remaining Path to a One-Batch Pilot
+
+1. **Complete physical phone release checks (H1, H2 & H4):** Confirm in-lesson YouTube playback/fullscreen, bank-slip gallery upload, and opening an email verification link on the same physical phone.
+2. **Supply real SMTP sender credentials & run 1 approved external mailbox check:** Set `IA_MAIL_MODE=smtp`, `IA_PUBLIC_BASE_URL`, and `IA_SMTP_*` in host environment variables (never in Git) and verify one owner-approved mailbox end to end.
+3. **Host on HTTPS & set real owner details:** Deploy the Nitro server + managed PostgreSQL behind HTTPS, allow the pilot domain in `server/api.mjs`, replace labeled landing-page sample details/WhatsApp links with real academy info, and schedule daily off-host `npm.cmd run backup`.
+4. **Pilot launch with one batch (keeping AI Tutor in `local-demo` `$0.00` cap and manual bank-slip review):** Run `npm.cmd run rehearse:pilot` and `npm.cmd run drill:restore` once against staging before admitting the first cohort.
