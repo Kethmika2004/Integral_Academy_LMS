@@ -26,6 +26,8 @@ export function PapersScreen({
   palette,
   deepLinkPaperId,
   onClearDeepLink,
+  onGoFeed,
+  onGoProfile,
 }: {
   apiUrl: string;
   token: string;
@@ -33,6 +35,8 @@ export function PapersScreen({
   palette: Palette;
   deepLinkPaperId: number | null;
   onClearDeepLink: () => void;
+  onGoFeed?: () => void;
+  onGoProfile?: () => void;
 }) {
   const w = makeWords(lang);
   const [data, setData] = useState<PapersData | null>(null);
@@ -212,6 +216,36 @@ export function PapersScreen({
         {error ? (
           <View style={[styles.alert, { borderColor: palette.danger, backgroundColor: palette.card }]}>
             <Text style={{ color: palette.danger, fontSize: 13, fontWeight: "700" }}>{error}</Text>
+            {(onGoFeed || onGoProfile) && (
+              <View style={styles.btnRow}>
+                {onGoFeed && (
+                  <Pressable
+                    onPress={() => {
+                      setError("");
+                      onGoFeed();
+                    }}
+                    style={[styles.actionBtn, { borderColor: palette.border, marginTop: 0 }]}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+                      {w("Back to Feed", "පුවරු වෙත ආපසු")}
+                    </Text>
+                  </Pressable>
+                )}
+                {onGoProfile && (
+                  <Pressable
+                    onPress={() => {
+                      setError("");
+                      onGoProfile();
+                    }}
+                    style={[styles.actionBtn, { borderColor: palette.primary, marginTop: 0 }]}
+                  >
+                    <Text style={{ color: palette.primary, fontSize: 12, fontWeight: "700" }}>
+                      {w("Account / Log out", "ගිණුම / පිටවන්න")}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
           </View>
         ) : null}
         {notice ? (

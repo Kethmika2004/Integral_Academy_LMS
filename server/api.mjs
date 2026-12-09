@@ -169,10 +169,19 @@ export async function api(req) {
     }
     requireValue(req.method === "POST", 405);
     const originHeader = req.headers.get("origin");
+    const isMobileClient = req.headers.get("x-ia-client") === "mobile";
+    const hasStaleMobileCookie =
+      isMobileClient && /(?:^|;\s*)ia_session=[^;\s]+/.test(req.headers.get("cookie") || "");
+    const clearStaleCookieHeader = hasStaleMobileCookie
+      ? {
+          "set-cookie":
+            "ia_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" +
+            (url.protocol === "https:" ? "; Secure" : ""),
+        }
+      : {};
     const isNativeMobile =
       !originHeader &&
-      !req.headers.get("cookie") &&
-      req.headers.get("x-ia-client") === "mobile" &&
+      isMobileClient &&
       (Boolean(req.headers.get("authorization")?.startsWith("Bearer ")) ||
         ["login", "signup", "forgot-password", "forgot-id", "resend"].includes(action));
     requireValue(originHeader === url.origin || isNativeMobile, 403, "denied");
@@ -209,7 +218,7 @@ export async function api(req) {
         result.body,
         200,
         result.cookie === undefined
-          ? {}
+          ? clearStaleCookieHeader
           : {
               "set-cookie":
                 "ia_session=" +

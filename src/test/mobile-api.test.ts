@@ -277,15 +277,81 @@ describe("Phase 6 mobile companion API contracts, private LAN access, deep-link 
     expect(notifAfter.json.items.some((n: { group_id: number | null }) => n.group_id === groupId)).toBe(false);
   });
 
-  it("3. Rejects public external hosts, rejects cookie CSRF without Origin, and invalidates Bearer session on logout", async () => {
+  it("3. Rejects public external hosts, rejects cookie CSRF without Origin, avoids mobile Set-Cookie, purges stale Android cookies, and invalidates Bearer session on logout", async () => {
     // Public internet host blocked
     const publicAttempt = await mobileGet("brand", "", "https://evil.example.com");
     expect(publicAttempt.status).toBe(403);
 
-    // Logout immediately invalidates Student A's Bearer session
-    const logoutRes = await mobilePost("logout", {}, studentAToken);
-    expect(logoutRes.status).toBe(200);
+    // Browser-style cookie CSRF without Origin (and without mobile client header) is still rejected
+    const csrfAttempt = await api(
+      new Request(`${LAN_ORIGIN}/api/logout`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: ownerCookie,
+        },
+        body: "{}",
+      }),
+    );
+    expect(csrfAttempt.status).toBe(403);
+
+    // Native mobile requests must NOT authenticate from browser cookies alone
+    const cookieOnlyMobileMe = await api(
+      new Request(`${LAN_ORIGIN}/api/me`, {
+        method: "GET",
+        headers: {
+          "x-ia-client": "mobile",
+          cookie: ownerCookie,
+        },
+      }),
+    );
+    expect(cookieOnlyMobileMe.status).toBe(401);
+
+    // Stale Android OkHttp ia_session cookie on mobile logout + next login succeeds and is actively purged (Max-Age=0)
+    const staleLogoutRes = await api(
+      new Request(`${LAN_ORIGIN}/api/logout`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-ia-client": "mobile",
+          authorization: `Bearer ${studentAToken}`,
+          cookie: ownerCookie,
+        },
+        body: "{}",
+      }),
+    );
+    expect(staleLogoutRes.status).toBe(200);
+    expect(staleLogoutRes.headers.get("set-cookie")).toContain("ia_session=;");
+    expect(staleLogoutRes.headers.get("set-cookie")).toContain("Max-Age=0");
     const meAfterLogout = await mobileGet("me", studentAToken);
     expect(meAfterLogout.status).toBe(401);
+
+    // Fresh mobile login with stale cookie succeeds, returns Bearer token, and purges stale cookie (never sets new ia_session cookie)
+    const reloginWithStaleCookie = await api(
+      new Request(`${LAN_ORIGIN}/api/login`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-ia-client": "mobile",
+          cookie: ownerCookie,
+        },
+        body: JSON.stringify({ login: "IA-2026-6001", password: "StudentMobilePass!2026" }),
+      }),
+    );
+    expect(reloginWithStaleCookie.status).toBe(200);
+    expect(reloginWithStaleCookie.headers.get("set-cookie")).toContain("Max-Age=0");
+    const reloginJson = (await reloginWithStaleCookie.json()) as { token: string };
+    expect(reloginJson.token).toMatch(/^[a-f0-9]{64}$/);
+    expect((await mobileGet("feed?sort=latest", reloginJson.token)).status).toBe(200);
+
+    // Clean mobile login without stale cookie sets NO Set-Cookie header at all
+    const cleanMobileLogin = await mobilePost(
+      "login",
+      { login: "IA-2026-6001", password: "StudentMobilePass!2026" },
+      "",
+      LAN_ORIGIN,
+    );
+    expect(cleanMobileLogin.status).toBe(200);
+    expect(cleanMobileLogin.res.headers.get("set-cookie")).toBeNull();
   });
 });

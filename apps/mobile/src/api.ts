@@ -58,6 +58,7 @@ export async function apiCall<T = Record<string, unknown>>(
       method: body === undefined ? "GET" : "POST",
       headers,
       cache: "no-store",
+      credentials: "omit",
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch {
@@ -89,6 +90,7 @@ export async function fetchPrivatePaperBase64(
         "cache-control": "no-store",
       },
       cache: "no-store",
+      credentials: "omit",
     });
   } catch {
     throw new Error("network");

@@ -46,7 +46,7 @@ All four requested issues were corrected in `server/tutor.mjs`, `server/math-ver
 | Command | Actual Result |
 | --- | --- |
 | `node node_modules/typescript/bin/tsc --noEmit` (root web/server) | **Passed** (exit code `0`, 0 errors) |
-| `npm.cmd test` (root Vitest) | **Passed** (8 test files, **29/29 tests passed**, including `src/test/tutor.test.ts` (5) and `src/test/mobile-api.test.ts` (3)) |
+| `npm.cmd test` (root Vitest) | **Passed** (8 test files, **29/29 tests passed**, including `src/test/tutor.test.ts` (5) and `src/test/mobile-api.test.ts` (3, including mobile Bearer-only no-`Set-Cookie`, stale Android cookie purge, and browser CSRF regression checks)) |
 | `node scripts/eval-tutor.mjs` | **Passed** (`v1.1.0`: `math_correctness` 10/10, `reasoning` 10/10, `sinhala_clarity` 6/6, `graph_accuracy` 4/4, `citation_support` 6/6, `access_control` 10/10; `$0.00`) |
 | `npm.cmd run build` (root web/server) | **Passed** (`.output/server/index.mjs` built cleanly) |
 | `node scripts/review-phase5.mjs` | **Passed** (web Phase 5 E2E verified against LAN-enabled backend) |
@@ -61,7 +61,7 @@ All four requested issues were corrected in `server/tutor.mjs`, `server/math-ver
 | Target | Verification Status | Exact Findings |
 | --- | --- | --- |
 | **Android emulator (`Pixel_8` AVD · Expo Go)** | **Verified live end to end** | Booted `Pixel_8` (`emulator-5554`), installed Expo Go (`exp://192.168.32.31:8081`), and verified live: Light/Dark theme toggle, Student A (`IA-TEST-A`) login, Top 3 strip & Feed, My Classes + approved lesson (`Velocity-Time Graphs & Signed Area`), session restoration across Metro reload (`expo-secure-store`), **actual 2-page PDF rendering** (Page 1 & Page 2 via PDF.js inside the incognito no-cache WebView after fixing Android WebView's blank `data:application/pdf` iframe), Android top SafeArea inset fix (`react-native-safe-area-context`), Profile marks chart (`88/100`), clean Logout wiping SecureStore, account switch to Student B (`IA-TEST-B`), and Student B opening Student A's copied deep link (`exp://192.168.32.31:8081/--/papers/9`) resulting in **`Access denied. You do not have permission for this resource.` (`403`)**. |
-| **Android physical device** | **Ready for phone test via Expo Go** | `adb devices` showed no USB phone connected during this build. Backend is reachable over Wi-Fi (`http://192.168.32.31:5180/api/brand` returned `200 OK`), Expo Dev Server is running at `exp://192.168.32.31:8081`, and `IA-TEST-A` / `IA-TEST-B` synthetic accounts are seeded. |
+| **Android physical device (`YK_Pot` Wi-Fi · Expo Go)** | **Verified live over Wi-Fi (`192.168.32.31`)** | Verified live against `http://192.168.32.31:5180` and `exp://192.168.32.31:8081` after fixing a physical-Android OkHttp cookie-jar bug where `POST /api/login` / `POST /api/logout` returned `403 denied` if a stale `ia_session` cookie was present. Mobile Bearer endpoints now never emit `Set-Cookie: ia_session=<token>`, ignore browser cookies for mobile auth, purge stale `ia_session` cookies (`Max-Age=0`), send `credentials: "omit"` on mobile `fetch`, and reset deep-link/tab state on logout and base-URL launch (with **Back to Feed** and **Account / Log out** actions on the Papers denial alert). Physical Android retest passed: Student B (`IA-TEST-B`) remains denied (`403`) on Paper #9 (`exp://192.168.32.31:8081/--/papers/9`), navigating back from that denial allows clean logout and **Student B → Student A (`IA-TEST-A`)** account switching, and Student A logs in normally to the Feed and opens Paper #9. |
 | **iOS simulator** | **Unavailable on Windows (requires macOS + Xcode)** | Cannot run iOS Simulator on Windows 11. iOS Hermes production bundle (`683 modules`, `1.92 MB`) compiled cleanly via `expo export --platform ios` and `NSAllowsLocalNetworking` is enabled in `apps/mobile/app.json`. |
 | **Physical iPhone** | **Ready for phone test via Expo Go** | iOS Hermes bundle compiled cleanly. Test directly on a physical iPhone from Windows without a Mac using **Expo Go** over the same Wi-Fi (`exp://192.168.32.31:8081`). |
 
@@ -69,11 +69,11 @@ All four requested issues were corrected in `server/tutor.mjs`, `server/math-ver
 
 | Check | Verified in Expo Go? | Requires Development / Standalone Build? |
 | --- | --- | --- |
-| Single `"Log in"` + `expo-secure-store` session restore & logout | **Yes (verified live on `Pixel_8`)** | No |
+| Single `"Log in"` + `expo-secure-store` session restore & logout | **Yes (verified live on `Pixel_8` & physical Android, including Student B → Student A switch)** | No |
 | My Classes + approved lesson + YouTube link | **Yes (verified live on `Pixel_8`)** | No |
-| Released 2-page PDF rendering (no-cache incognito viewer) | **Yes (verified live on `Pixel_8`, Page 1 & Page 2 via PDF.js + offline fallback)** | No |
-| Restricted-paper deep link (`exp://<lan-ip>:8081/--/papers/9`) -> `403` for Student B | **Yes (verified live on `Pixel_8`)** | Custom scheme `integralacademy://papers/9` (outside Expo Go) requires a **development/standalone build** |
-| Feed + Top 3 strip + Profile marks chart + Local-demo `$0.00` Tutor | **Yes (verified live on `Pixel_8`)** | No |
+| Released 2-page PDF rendering (no-cache incognito viewer) | **Yes (verified live on `Pixel_8` & physical Android for Paper #9)** | No |
+| Restricted-paper deep link (`exp://<lan-ip>:8081/--/papers/9`) -> `403` for Student B | **Yes (verified live on `Pixel_8` & physical Android, plus back-navigation & account switch)** | Custom scheme `integralacademy://papers/9` (outside Expo Go) requires a **development/standalone build** |
+| Feed + Top 3 strip + Profile marks chart + Local-demo `$0.00` Tutor | **Yes (verified live on `Pixel_8`; Feed verified on physical Android)** | No |
 | Background native push notifications (FCM / APNs) | No (in-app Notification Bell & revocation recheck work in Expo Go) | **Yes — requires EAS development build + FCM/APNs credentials** |
 | 16 KB page-size native library alignment (Android 15/16 Play Store) | Expo Go 52 displays Android 16 compatibility notice | **Yes — resolved when compiling release/dev binary with Expo SDK / RN 16 KB aligned NDK** |
 

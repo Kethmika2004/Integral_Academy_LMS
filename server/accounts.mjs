@@ -22,9 +22,11 @@ const passwordValue = (v) => {
   return v;
 };
 export function cookieHash(req) {
+  const isMobile = req.headers.get("x-ia-client") === "mobile";
   const auth = req.headers.get("authorization") || "";
   const bearer = auth.match(/^Bearer\s+([a-f0-9]{64})$/i)?.[1];
   if (bearer) return digest(bearer);
+  if (isMobile) return digest("");
   return digest(
     (req.headers.get("cookie") || "").match(/(?:^|;\s*)ia_session=([a-f0-9]{64})(?:;|$)/)?.[1] ||
       "",
@@ -43,8 +45,7 @@ async function session(tx, a, active, includeToken = false) {
       next: active ? (a.role === "student" ? "/student" : "/admin") : "/mfa",
       ...(includeToken ? { token: raw, account: { id: a.id, login: a.login, role: a.role, name: a.name } } : {}),
     },
-    cookie: raw,
-    seconds: active ? 28800 : 300,
+    ...(includeToken ? {} : { cookie: raw, seconds: active ? 28800 : 300 }),
   };
 }
 async function mail(tx, email, message) {
@@ -139,8 +140,11 @@ export async function accountAction(sql, action, b, req) {
       return session(tx, a, true, isMobile);
     });
   if (action === "logout") {
+    const isMobile = req.headers.get("x-ia-client") === "mobile";
     await sql`delete from session where hash=${cookieHash(req)}`;
-    return { body: { next: "/login" }, cookie: "", seconds: 0 };
+    return isMobile
+      ? { body: { next: "/login" } }
+      : { body: { next: "/login" }, cookie: "", seconds: 0 };
   }
   if (action === "staff") {
     const user = await viewer(sql, req);

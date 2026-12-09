@@ -99,6 +99,7 @@ export default function App() {
   // 2. Listen for copied deep links (e.g. integralacademy://papers/12)
   useEffect(() => {
     function handleUrl(url: string | null) {
+      if (!url) return;
       const parsed = parseDeepLink(url);
       if (parsed.paperId) {
         setDeepLinkPaperId(parsed.paperId);
@@ -106,6 +107,10 @@ export default function App() {
       } else if (parsed.groupId) {
         setInitialGroupId(parsed.groupId);
         setTab("messages");
+      } else {
+        setDeepLinkPaperId(null);
+        setInitialGroupId(null);
+        setTab("feed");
       }
     }
     void Linking.getInitialURL().then(handleUrl);
@@ -143,7 +148,10 @@ export default function App() {
     await saveSessionToken(newToken);
     setToken(newToken);
     setAccount(acc);
-  }, []);
+    if (!deepLinkPaperId && !initialGroupId) {
+      setTab("feed");
+    }
+  }, [deepLinkPaperId, initialGroupId]);
 
   const handleLogout = useCallback(async () => {
     if (token) {
@@ -158,6 +166,8 @@ export default function App() {
     setAccount(null);
     setUnreadCount(0);
     setDeepLinkPaperId(null);
+    setInitialGroupId(null);
+    setTab("feed");
     setTutorOpen(false);
   }, [apiUrl, token]);
 
@@ -255,6 +265,8 @@ export default function App() {
             palette={palette}
             deepLinkPaperId={deepLinkPaperId}
             onClearDeepLink={() => setDeepLinkPaperId(null)}
+            onGoFeed={() => setTab("feed")}
+            onGoProfile={() => setTab("profile")}
           />
         )}
         {tab === "messages" && (
