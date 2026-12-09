@@ -265,12 +265,14 @@ export function FeedScreen({
                 {post.bookmarked ? w("Saved", "සුරැකුවා") : w("Save", "සුරකින්න")}
               </Text>
             </Pressable>
-            <Pressable
-              onPress={() => shareWhatsApp(post)}
-              style={[styles.chip, { borderColor: palette.success }]}
-            >
-              <Text style={{ color: palette.success, fontSize: 11.5, fontWeight: "700" }}>WhatsApp</Text>
-            </Pressable>
+            {post.audience === "public" && (
+              <Pressable
+                onPress={() => shareWhatsApp(post)}
+                style={[styles.chip, { borderColor: palette.success }]}
+              >
+                <Text style={{ color: palette.success, fontSize: 11.5, fontWeight: "700" }}>WhatsApp</Text>
+              </Pressable>
+            )}
             <Pressable
               onPress={() => onAskTutor({ contextKey: `post-${post.id}`, postId: post.id, title: post.title })}
               style={[styles.chip, { borderColor: palette.primary }]}

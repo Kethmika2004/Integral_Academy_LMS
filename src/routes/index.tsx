@@ -23,8 +23,8 @@ export const Route = createFileRoute("/")({
   component: Landing,
 });
 
-const WA_GROUP = "https://chat.whatsapp.com/";
-const WA_CHANNEL = "https://whatsapp.com/channel/";
+// Real WhatsApp group/channel invite links are configured by the academy owner before public launch.
+const WA_CONFIGURED = false;
 
 function Counter({ to, suffix }: { to: number; suffix: string }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -92,15 +92,20 @@ function Landing() {
             <p className="mt-5 max-w-xl text-xl font-medium md:text-2xl">{t("heroTitle")}</p>
             <p className="mt-3 max-w-xl text-muted-foreground">{t("heroSub")}</p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <a href={WA_GROUP} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full bg-success px-5 py-3 font-semibold text-primary-foreground transition hover:scale-[1.03]">
-                <MessageCircle className="size-4" /> {t("joinGroup")}
-              </a>
-              <a href={WA_CHANNEL} target="_blank" rel="noreferrer" className="glass inline-flex items-center gap-2 rounded-full px-5 py-3 font-semibold transition hover:scale-[1.03]">
-                <Megaphone className="size-4 text-warm" /> {t("channel")}
-              </a>
-              <Link to="/login" className="inline-flex items-center gap-2 rounded-full px-5 py-3 font-semibold text-primary hover:underline">
+              <Link to="/signup" className="inline-flex items-center gap-2 rounded-full bg-brand px-5 py-3 font-semibold text-primary-foreground shadow-glow transition hover:scale-[1.03]">
+                {lang === "en" ? "Create student account" : "ශිෂ්‍ය ගිණුමක් සාදන්න"} <ArrowRight className="size-4" />
+              </Link>
+              <Link to="/login" className="glass inline-flex items-center gap-2 rounded-full px-5 py-3 font-semibold transition hover:scale-[1.03]">
                 {t("login")} <ArrowRight className="size-4" />
               </Link>
+              {!WA_CONFIGURED && (
+                <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card/70 px-4 py-3 text-xs font-medium text-muted-foreground">
+                  <MessageCircle className="size-4 text-success" />
+                  {lang === "en"
+                    ? "Official WhatsApp links added at batch launch"
+                    : "නිල WhatsApp සබැඳි කණ්ඩායම ඇරඹෙන විට එක් කෙරේ"}
+                </span>
+              )}
             </div>
           </div>
 
@@ -116,7 +121,9 @@ function Landing() {
                 </svg>
                 <div className="relative text-center">
                   <div className="mx-auto grid size-36 place-items-center rounded-full border-4 border-background bg-brand font-display text-5xl italic text-primary-foreground shadow-glow">KW</div>
-                  <p className="mt-3 text-xs uppercase tracking-widest text-muted-foreground">Tutor photo</p>
+                  <p className="mt-3 text-xs uppercase tracking-widest text-muted-foreground">
+                    {lang === "en" ? "Sample tutor photo placeholder" : "ආදර්ශ ගුරු ඡායාරූපය"}
+                  </p>
                 </div>
               </div>
               <div className="mt-5">
@@ -133,6 +140,11 @@ function Landing() {
 
         {/* counters */}
         <div className="relative mx-auto max-w-7xl px-4 pb-16">
+          <p className="mb-2 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            {lang === "en"
+              ? "Illustrative sample figures · Replace with verified academy results before public launch"
+              : "ආදර්ශ සංඛ්‍යාලේඛන · ප්‍රසිද්ධ කිරීමට පෙර සත්‍ය ඇකඩමි ප්‍රතිඵල යොදන්න"}
+          </p>
           <div className="glass grid grid-cols-2 gap-px overflow-hidden rounded-3xl md:grid-cols-4">
             {stats.map((s) => (
               <div key={s.label} className="p-6 text-center">
@@ -146,7 +158,10 @@ function Landing() {
 
       {/* RESULTS */}
       <section id="results" className="mx-auto max-w-7xl scroll-mt-20 px-4 py-16">
-        <SectionTitle eyebrow="Hall of fame" title={t("results")} />
+        <SectionTitle
+          eyebrow={lang === "en" ? "Sample preview · Replace before launch" : "ආදර්ශ පෙරදසුන"}
+          title={t("results")}
+        />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {results.map((r, i) => (
             <div key={r.name} className="group relative overflow-hidden rounded-3xl border border-border bg-card p-6 transition hover:-translate-y-1 hover:shadow-glow">
@@ -172,7 +187,10 @@ function Landing() {
       {/* CLASSES + POTD */}
       <section className="mx-auto grid max-w-7xl gap-8 px-4 py-16 lg:grid-cols-[1.2fr_1fr]">
         <div id="classes" className="scroll-mt-20">
-          <SectionTitle eyebrow="Timetable" title={t("upcoming")} />
+          <SectionTitle
+            eyebrow={lang === "en" ? "Sample timetable · Enroll inside student portal" : "ආදර්ශ කාලසටහන"}
+            title={t("upcoming")}
+          />
           <div className="space-y-3">
             {upcoming.map((c) => (
               <div key={c.title} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4 rounded-2xl border border-border bg-card p-4 transition hover:border-primary sm:grid-cols-[auto_minmax(0,1fr)_auto]">
@@ -209,7 +227,10 @@ function Landing() {
 
       {/* TESTIMONIALS */}
       <section className="mx-auto max-w-7xl px-4 py-16">
-        <SectionTitle eyebrow="Voices" title={t("testimonials")} />
+        <SectionTitle
+          eyebrow={lang === "en" ? "Sample voices · Prototype examples" : "ආදර්ශ අදහස්"}
+          title={t("testimonials")}
+        />
         <div className="grid gap-4 md:grid-cols-3">
           {testimonials.map((x, i) => (
             <figure key={x.name} className={`rounded-3xl border border-border bg-card p-6 ${i === 1 ? "md:-translate-y-4" : ""}`}>
@@ -224,14 +245,29 @@ function Landing() {
         </div>
       </section>
 
-      {/* WHATSAPP band */}
+      {/* WHATSAPP / BATCH UPDATES band */}
       <section className="mx-auto max-w-7xl px-4 py-10">
         <div className="relative overflow-hidden rounded-[2rem] bg-brand p-8 text-primary-foreground md:p-12">
           <span aria-hidden className="absolute -right-6 -top-16 font-display text-[16rem] italic leading-none opacity-15">∫</span>
-          <h3 className="max-w-xl font-display text-3xl font-semibold md:text-4xl">Get daily problems, class updates and revision tips on WhatsApp.</h3>
+          <h3 className="max-w-xl font-display text-3xl font-semibold md:text-4xl">
+            {lang === "en"
+              ? "Get daily problems, batch notices and revision lessons inside Integral Academy."
+              : "දිනපතා ගැටලු, කණ්ඩායම් නිවේදන සහ පාඩම් Integral Academy තුළින් ලබාගන්න."}
+          </h3>
+          <p className="mt-2 max-w-xl text-sm opacity-90">
+            {lang === "en"
+              ? "Batch announcement groups are built into the portal. Official WhatsApp invite links will be added by your teacher before public launch."
+              : "කණ්ඩායම් නිවේදන පද්ධතිය තුළම ඇත. නිල WhatsApp සබැඳි ගුරුවරයා විසින් එක් කෙරේ."}
+          </p>
           <div className="mt-6 flex flex-wrap gap-3">
-            <a href={WA_GROUP} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full bg-background px-5 py-3 font-semibold text-foreground"><MessageCircle className="size-4 text-success" />{t("joinGroup")}</a>
-            <a href={WA_CHANNEL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full border border-primary-foreground/40 px-5 py-3 font-semibold"><Megaphone className="size-4" />{t("channel")}</a>
+            <Link to="/signup" className="inline-flex items-center gap-2 rounded-full bg-background px-5 py-3 font-semibold text-foreground">
+              <MessageCircle className="size-4 text-success" />
+              {lang === "en" ? "Create student account" : "ශිෂ්‍ය ගිණුමක් සාදන්න"}
+            </Link>
+            <Link to="/login" className="inline-flex items-center gap-2 rounded-full border border-primary-foreground/40 px-5 py-3 font-semibold">
+              <Megaphone className="size-4" />
+              {t("login")}
+            </Link>
           </div>
         </div>
       </section>
@@ -250,19 +286,22 @@ function Landing() {
           </Accordion>
         </div>
         <div id="contact" className="scroll-mt-20">
-          <SectionTitle eyebrow="Say hello" title={t("contact")} />
+          <SectionTitle
+            eyebrow={lang === "en" ? "Sample contact · Configure before launch" : "ආදර්ශ සම්බන්ධතා විස්තර"}
+            title={t("contact")}
+          />
           <div className="glass space-y-4 rounded-3xl p-6">
             {[
-              { i: Phone, l: "+94 77 123 4567" },
-              { i: Mail, l: "hello@integralacademy.lk" },
-              { i: MapPin, l: "No. 42, Ward Place, Colombo 07" },
-              { i: CalendarDays, l: "Office: Mon to Sat, 9 AM to 6 PM" },
+              { i: Phone, l: lang === "en" ? "Phone: Configured by academy owner before pilot launch" : "දුරකථනය: කණ්ඩායම ඇරඹීමට පෙර එක් කෙරේ" },
+              { i: Mail, l: lang === "en" ? "Email: Configured by academy owner before pilot launch" : "ඊමේල්: කණ්ඩායම ඇරඹීමට පෙර එක් කෙරේ" },
+              { i: MapPin, l: lang === "en" ? "Location: Colombo / Online A/L Combined Maths" : "ස්ථානය: කොළඹ / මාර්ගගත සංයුක්ත ගණිතය" },
+              { i: CalendarDays, l: lang === "en" ? "Office hours: Mon to Sat, 9 AM to 6 PM (Asia/Colombo)" : "කාර්යාල වේලාවන්: සඳුදා–සෙනසුරාදා 9–6" },
             ].map(({ i: I, l }) => (
               <p key={l} className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-secondary"><I className="size-4 text-primary" /></span>{l}</p>
             ))}
-            <a href="https://wa.me/94771234567" target="_blank" rel="noreferrer" className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-full bg-success py-3 font-semibold text-primary-foreground">
-              <MessageCircle className="size-4" /> Chat on WhatsApp
-            </a>
+            <Link to="/login" className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-full bg-brand py-3 font-semibold text-primary-foreground">
+              <MessageCircle className="size-4" /> {lang === "en" ? "Sign in for batch notices & support" : "නිවේදන සහ සහාය සඳහා පිවිසෙන්න"}
+            </Link>
           </div>
         </div>
       </section>

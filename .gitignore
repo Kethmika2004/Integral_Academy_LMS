@@ -18,6 +18,11 @@ dist-ssr
 apps/mobile/.expo
 *.local
 
+# Backups & local operator artifacts (never commit student data, backups, or secrets)
+backups/
+*.ia-backup/
+*.ia-backup.gz
+
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
