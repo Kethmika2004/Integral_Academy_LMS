@@ -13,10 +13,11 @@ import { migrate } from "../server/migrate.mjs";
 import { database, directory } from "../server/local.mjs";
 import { TABLE_ORDER } from "./backup.mjs";
 
-const IDENTITY_ALWAYS_TABLES = new Set(["account", "inbox"]);
+const IDENTITY_ALWAYS_TABLES = new Set(["account", "inbox", "email_job"]);
 const SEQUENCE_TABLES = [
   "account",
   "inbox",
+  "email_job",
   "batch",
   "course",
   "month",

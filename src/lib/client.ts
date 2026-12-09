@@ -58,6 +58,20 @@ export type StudentData = {
   requests: Review[];
   lessons: { id: number; title: string; month_name: string; has_video: boolean }[];
 };
+export type EmailJob = {
+  id: number;
+  recipient: string;
+  kind: string;
+  subject: string;
+  transport: "local" | "smtp";
+  status: "pending" | "sent" | "failed";
+  attempts: number;
+  max_attempts: number;
+  last_error: string;
+  created: string;
+  updated: string;
+  sent_at: string | null;
+};
 export type AdminData = {
   batches: { id: number; name: string }[];
   courses: { id: number; name: string }[];
@@ -65,6 +79,8 @@ export type AdminData = {
   lessons: AdminLesson[];
   requests: Review[];
   history: { enrollment: number; action: string; note: string; created: string; actor: string }[];
+  mailMode?: "local" | "smtp";
+  emailJobs?: EmailJob[];
 };
 export type StudentPaperBatch = {
   id: number;

@@ -69,6 +69,62 @@ function Admin() {
               {w("Pending reviews", "පොරොත්තු ඉල්ලීම්")} ·{" "}
               {data.requests.filter((r) => r.status === "pending").length}
             </p>
+            <details open={(data.emailJobs?.filter((j) => j.status === "failed").length || 0) > 0}>
+              <summary>
+                {w("Email delivery", "ඊමේල් බෙදාහැරීම")} ·{" "}
+                {data.mailMode === "smtp" ? "SMTP" : w("Local inbox", "දේශීය තැපැල් පෙට්ටිය")}
+                {(data.emailJobs?.filter((j) => j.status === "failed").length || 0) > 0
+                  ? ` · ${data.emailJobs?.filter((j) => j.status === "failed").length} ${w("failed", "අසාර්ථකයි")}`
+                  : ""}
+              </summary>
+              <div className="mt-2 space-y-2 text-xs">
+                {!data.emailJobs?.length ? (
+                  <p className="text-muted-foreground">
+                    {w("No email delivery jobs recorded yet.", "තවම ඊමේල් වාර්තා නැත.")}
+                  </p>
+                ) : (
+                  data.emailJobs.slice(0, 12).map((j) => (
+                    <div
+                      key={j.id}
+                      className="rounded-xl border border-border bg-background/60 p-2.5 space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <strong>
+                          #{j.id} · {j.kind}
+                        </strong>
+                        <span
+                          className={
+                            j.status === "failed"
+                              ? "font-semibold text-destructive"
+                              : j.status === "sent"
+                                ? "font-semibold text-success"
+                                : "font-semibold text-warm"
+                          }
+                        >
+                          {j.status} ({j.attempts}/{j.max_attempts} · {j.transport})
+                        </span>
+                      </div>
+                      <p className="truncate text-muted-foreground">{j.recipient}</p>
+                      {j.last_error && (
+                        <p role="alert" className="text-destructive">
+                          {j.last_error}
+                        </p>
+                      )}
+                      {j.status === "failed" && (
+                        <Submit
+                          label={w("Retry delivery", "නැවත උත්සාහ කරන්න")}
+                          run={async () => {
+                            await call("email-retry", { id: j.id });
+                            setMessage(saved);
+                            refresh();
+                          }}
+                        />
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </details>
             <details>
               <summary>{w("Course catalog", "පාඨමාලා නාමාවලිය")}</summary>
               <Submit label={w("Create batch", "කණ්ඩායම සාදන්න")} run={(d) => send("batch", d)}>

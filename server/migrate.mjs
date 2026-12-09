@@ -334,6 +334,28 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(5)`;
       }
+      if (!(await tx`select version from academy_migration where version=6`).length) {
+        await tx.unsafe(`
+          CREATE TABLE IF NOT EXISTS email_job (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            account bigint REFERENCES account,
+            recipient text NOT NULL,
+            kind text NOT NULL CHECK(kind IN ('verify','reset','forgot-id','student-id','staff-verify')),
+            subject text NOT NULL,
+            body text NOT NULL DEFAULT '',
+            transport text NOT NULL DEFAULT 'local' CHECK(transport IN ('local','smtp')),
+            status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sent','failed')),
+            attempts int NOT NULL DEFAULT 0,
+            max_attempts int NOT NULL DEFAULT 3,
+            last_error text NOT NULL DEFAULT '',
+            next_retry_at timestamptz,
+            created timestamptz NOT NULL DEFAULT now(),
+            updated timestamptz NOT NULL DEFAULT now(),
+            sent_at timestamptz
+          );
+        `);
+        await tx`insert into academy_migration(version) values(6)`;
+      }
     });
   } finally {
     await sql.end();

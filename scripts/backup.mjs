@@ -18,6 +18,7 @@ export const TABLE_ORDER = [
   "ticket",
   "session",
   "inbox",
+  "email_job",
   "attempt",
   "batch",
   "course",

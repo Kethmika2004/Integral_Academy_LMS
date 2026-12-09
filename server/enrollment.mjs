@@ -1,5 +1,6 @@
 import { PNG } from "pngjs";
 import { requireValue, text, Problem } from "./accounts.mjs";
+import { mailConfig, retryFailedEmailJob } from "./mailer.mjs";
 export function slipBytes(base64) {
   requireValue(typeof base64 === "string" && base64.length <= 2800000, 400, "image");
   const buf = Buffer.from(base64, "base64");
@@ -112,6 +113,9 @@ export async function school(sql, action, b, user) {
         await sql`select e.id,e.amount,e.instructions,e.status,e.note,e.reviewed,a.login,a.name,m.name month_name,r.login reviewer_name from enrollment e join account a on a.id=e.student join month m on m.id=e.month left join account r on r.id=e.reviewer order by (e.status='pending') desc,e.id desc`,
       history:
         await sql`select h.enrollment,h.action,h.note,h.created,a.login actor from review_history h join account a on a.id=h.actor order by h.id desc`,
+      mailMode: mailConfig().mode,
+      emailJobs:
+        await sql`select id,recipient,kind,subject,transport,status,attempts,max_attempts,last_error,created,updated,sent_at from email_job order by (status='failed') desc,id desc limit 40`,
     };
   if (action === "batch") await sql`insert into batch(name) values(${text(b.name)})`;
   else if (action === "course")
@@ -129,6 +133,11 @@ export async function school(sql, action, b, user) {
     const rows =
       await sql`update lesson set title=${text(b.title)},body=${text(b.body, 8000)},video_url=${videoUrl} where id=${id(b.id)} returning id`;
     requireValue(rows.length === 1, 404, "missing");
+  } else if (action === "email-retry") {
+    const res = await retryFailedEmailJob(sql, id(b.id));
+    if (res.reason === "missing") throw new Problem(404, "missing");
+    if (res.reason === "expired") throw new Problem(400, "expired");
+    return res;
   } else if (action === "brand-save")
     await sql`update brand set name=${text(b.name, 64)},tagline=${text(b.tagline, 100)} where id`;
   else if (action === "review") {

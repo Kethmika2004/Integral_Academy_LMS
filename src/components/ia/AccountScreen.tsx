@@ -34,8 +34,8 @@ export function AccountScreen({ mode }: { mode: Mode }) {
     mode === "login" || mode === "signup" || (mode === "reset" && !!token) || hasToken;
   const title = w(...titles[mode]);
   const sent = w(
-    "If the address is eligible, instructions are in your local test inbox.",
-    "ලිපිනය සුදුසු නම් උපදෙස් ඔබේ දේශීය පරීක්ෂණ තැපැල් පෙට්ටියේ ඇත.",
+    "If the address is eligible, instructions have been sent. Check your email inbox (or the local test inbox in local mode).",
+    "ලිපිනය සුදුසු නම් උපදෙස් යවා ඇත. ඔබේ ඊමේල් පෙට්ටිය (හෝ දේශීය පරීක්ෂණ තැපැල් පෙට්ටිය) පරීක්ෂා කරන්න.",
   );
   return (
     <DemoLayout>
@@ -105,13 +105,16 @@ export function AccountScreen({ mode }: { mode: Mode }) {
                     : w("Your account ID is ", "ඔබේ ගිණුම් අංකය ")) +
                     res.login +
                     w(
-                      ". Log in with this ID and your password.",
-                      " වේ. එම අංකය සහ මුරපදය යොදා පිවිසෙන්න.",
+                      ". Log in on the web or inside the Integral Academy mobile app with this ID and your password.",
+                      " වේ. එම අංකය සහ මුරපදය යොදා වෙබ් අඩවියෙන් හෝ ජංගම යෙදුමෙන් පිවිසෙන්න.",
                     ),
                 );
               else if (mode === "reset")
                 setMessage(
-                  w("Password updated. You can now log in.", "මුරපදය වෙනස් කළා. දැන් පිවිසෙන්න."),
+                  w(
+                    "Password updated. You can now log in on the web or inside the mobile app.",
+                    "මුරපදය වෙනස් කළා. දැන් වෙබ් අඩවියෙන් හෝ ජංගම යෙදුමෙන් පිවිසෙන්න.",
+                  ),
                 );
               else setMessage(sent);
             }}

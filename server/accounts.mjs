@@ -1,4 +1,10 @@
 import { random, digest, passwordHash, matches, newSecret, authenticator } from "./security.mjs";
+import {
+  buildAccountEmail,
+  deliverEmailJob,
+  queueEmailJob,
+  resolvePublicBaseUrl,
+} from "./mailer.mjs";
 export class Problem extends Error {
   constructor(status, code) {
     super(code);
@@ -48,14 +54,20 @@ async function session(tx, a, active, includeToken = false) {
     ...(includeToken ? {} : { cookie: raw, seconds: active ? 28800 : 300 }),
   };
 }
-async function mail(tx, email, message) {
-  await tx`insert into inbox(recipient,message) values(${email},${message})`;
-}
-async function sendTicket(tx, a, purpose, origin) {
+async function sendTicket(tx, a, purpose, baseUrl, staffRole = false) {
   const token = random();
   await tx`delete from ticket where account=${a.id} and purpose=${purpose}`;
   await tx`insert into ticket values(${digest(token)},${a.id},${purpose},now()+interval '30 minutes')`;
-  await mail(tx, a.email, origin + "/" + (purpose === "verify" ? "verify" : "reset") + "#" + token);
+  const kind = purpose === "verify" ? (staffRole ? "staff-verify" : "verify") : "reset";
+  const msg = buildAccountEmail({ kind, baseUrl, token, staffRole });
+  return await queueEmailJob(tx, {
+    accountId: a.id,
+    recipient: a.email,
+    kind,
+    subject: msg.subject,
+    body: msg.body,
+    legacyInbox: msg.legacyInbox,
+  });
 }
 async function consume(tx, token, purpose) {
   const [r] =
@@ -66,50 +78,70 @@ async function consume(tx, token, purpose) {
 const generic = { body: { ok: true } };
 const dummy = "0123456789abcdef0123456789abcdef:" + "0".repeat(128);
 export async function accountAction(sql, action, b, req) {
-  const origin = new URL(req.url).origin;
+  const baseUrl = resolvePublicBaseUrl(req.url);
   if (["signup", "resend", "forgot-id", "forgot-password"].includes(action)) {
     const email = emailValue(b.email);
+    let job = null;
     if (action === "signup") {
       const name = text(b.name),
         hash = await passwordHash(passwordValue(b.password));
-      await sql.begin(async (tx) => {
+      job = await sql.begin(async (tx) => {
         const [a] =
           await tx`insert into account(email,name,password) values(${email},${name},${hash}) on conflict do nothing returning id,email`;
-        if (a) await sendTicket(tx, a, "verify", origin);
+        if (a) return await sendTicket(tx, a, "verify", baseUrl);
+        return null;
       });
     } else
-      await sql.begin(async (tx) => {
+      job = await sql.begin(async (tx) => {
         const [a] = await tx`select * from account where email=${email} for update`;
-        if (!a) return;
-        if (action === "resend" && !a.verified) await sendTicket(tx, a, "verify", origin);
-        if (action === "forgot-password" && a.verified) await sendTicket(tx, a, "reset", origin);
-        if (action === "forgot-id" && a.verified) await mail(tx, email, "Account ID: " + a.login);
+        if (!a) return null;
+        if (action === "resend" && !a.verified) return await sendTicket(tx, a, "verify", baseUrl);
+        if (action === "forgot-password" && a.verified) return await sendTicket(tx, a, "reset", baseUrl);
+        if (action === "forgot-id" && a.verified) {
+          const msg = buildAccountEmail({ kind: "forgot-id", baseUrl, login: a.login });
+          return await queueEmailJob(tx, {
+            accountId: a.id,
+            recipient: email,
+            kind: "forgot-id",
+            subject: msg.subject,
+            body: msg.body,
+            legacyInbox: msg.legacyInbox,
+          });
+        }
+        return null;
       });
+    if (job) await deliverEmailJob(sql, job);
     return generic;
   }
   if (action === "verify" || action === "reset") {
-    return sql.begin(async (tx) => {
+    const outcome = await sql.begin(async (tx) => {
       const id = await consume(tx, b.token, action);
       if (action === "verify") {
         const [a] =
-          await tx`update account set verified=true,login=coalesce(login,'IA'||lpad(id::text,greatest(6,length(id::text)), '0')) where id=${id} and not verified returning login,email,password`;
+          await tx`update account set verified=true,login=coalesce(login,'IA'||lpad(id::text,greatest(6,length(id::text)), '0')) where id=${id} and not verified returning id,login,email,password`;
         requireValue(
           a && (await matches(passwordValue(b.password), a.password)),
           400,
           "verifyPassword",
         );
-        await mail(
-          tx,
-          a.email,
-          (a.login.startsWith("IA") ? "Student ID: " : "Account ID: ") + a.login,
-        );
-        return { body: { login: a.login } };
+        const msg = buildAccountEmail({ kind: "student-id", baseUrl, login: a.login });
+        const job = await queueEmailJob(tx, {
+          accountId: a.id,
+          recipient: a.email,
+          kind: "student-id",
+          subject: msg.subject,
+          body: msg.body,
+          legacyInbox: msg.legacyInbox,
+        });
+        return { response: { body: { login: a.login } }, job };
       }
       const hash = await passwordHash(passwordValue(b.password));
       await tx`update account set password=${hash} where id=${id}`;
       await tx`delete from session where account=${id}`;
-      return generic;
+      return { response: generic, job: null };
     });
+    if (outcome.job) await deliverEmailJob(sql, outcome.job);
+    return outcome.response;
   }
   if (action === "login") {
     const login = text(b.login, 80).toUpperCase();
@@ -155,11 +187,12 @@ export async function accountAction(sql, action, b, req) {
       secret = newSecret(),
       login = "STAFF" + random().slice(0, 10).toUpperCase();
     const hash = await passwordHash(password);
-    await sql.begin(async (tx) => {
+    const staffJob = await sql.begin(async (tx) => {
       const [staff] =
         await tx`insert into account(email,name,role,login,password,verified,secret) values(${email},${name},'admin',${login},${hash},false,${secret}) returning id,email`;
-      await sendTicket(tx, staff, "verify", origin);
+      return await sendTicket(tx, staff, "verify", baseUrl, true);
     });
+    if (staffJob) await deliverEmailJob(sql, staffJob);
     return { body: { login, password, secret } };
   }
   throw new Problem(404, "missing");

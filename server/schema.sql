@@ -16,6 +16,23 @@ CREATE TABLE IF NOT EXISTS session (
 CREATE TABLE IF NOT EXISTS inbox (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, recipient text NOT NULL, message text NOT NULL, created timestamptz DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS email_job (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ account bigint REFERENCES account,
+ recipient text NOT NULL,
+ kind text NOT NULL CHECK(kind IN ('verify','reset','forgot-id','student-id','staff-verify')),
+ subject text NOT NULL,
+ body text NOT NULL DEFAULT '',
+ transport text NOT NULL DEFAULT 'local' CHECK(transport IN ('local','smtp')),
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sent','failed')),
+ attempts int NOT NULL DEFAULT 0,
+ max_attempts int NOT NULL DEFAULT 3,
+ last_error text NOT NULL DEFAULT '',
+ next_retry_at timestamptz,
+ created timestamptz NOT NULL DEFAULT now(),
+ updated timestamptz NOT NULL DEFAULT now(),
+ sent_at timestamptz
+);
 CREATE TABLE IF NOT EXISTS batch (id serial PRIMARY KEY, name text UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS course (id serial PRIMARY KEY, batch int NOT NULL REFERENCES batch, name text NOT NULL, UNIQUE(batch,name));
 CREATE TABLE IF NOT EXISTS month (id serial PRIMARY KEY, course int NOT NULL REFERENCES course, name text NOT NULL, price int NOT NULL CHECK(price>=0), instructions text NOT NULL, starts date NOT NULL, ends date NOT NULL CHECK(ends>=starts), UNIQUE(course,name));
