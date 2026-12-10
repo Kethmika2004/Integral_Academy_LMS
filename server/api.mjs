@@ -5,6 +5,7 @@ import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
 import { communityAction, publicPostView, servePostMedia } from "./community.mjs";
 import { messagingAction } from "./messaging.mjs";
 import { startPushDeliveryWorker, stopPushDeliveryWorker } from "./push-worker.mjs";
+import { discoveryAdminAction } from "./discovery.mjs";
 import { tutorAction } from "./tutor.mjs";
 import { getPublicContent, publicContentAdminAction, servePublicAsset } from "./public-content.mjs";
 import { digest } from "./security.mjs";
@@ -88,6 +89,12 @@ const messagingPostActions = [
   "group-create",
   "group-mode",
   "group-pin",
+];
+const discoveryGetActions = ["admin-discovery-data"];
+const discoveryPostActions = [
+  "discovery-source-save",
+  "discovery-import",
+  "discovery-review",
 ];
 const publicContentGetActions = ["admin-public-content"];
 const publicContentPostActions = [
@@ -200,6 +207,8 @@ export async function api(req) {
         return json(await tutorAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (publicContentGetActions.includes(action))
         return json(await publicContentAdminAction(sql, action, Object.fromEntries(url.searchParams), a));
+      if (discoveryGetActions.includes(action))
+        return json(await discoveryAdminAction(sql, action, Object.fromEntries(url.searchParams), a));
       throw new Problem(404, "missing");
     }
     requireValue(req.method === "POST", 405);
@@ -274,6 +283,8 @@ export async function api(req) {
     if (tutorPostActions.includes(action)) return json(await tutorAction(sql, action, b, a));
     if (publicContentPostActions.includes(action))
       return json(await publicContentAdminAction(sql, action, b, a));
+    if (discoveryPostActions.includes(action))
+      return json(await discoveryAdminAction(sql, action, b, a));
     return json(await school(sql, action, b, a));
   } catch (e) {
     if (e instanceof Problem) return json({ error: e.message }, e.status);

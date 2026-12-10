@@ -249,6 +249,19 @@ async function hydratePosts(sql, rawPosts, user) {
       external_url: p.external_url || "",
       external_youtube_id: youtubeId,
       external_creator: p.external_creator || "",
+      external_source_name: p.external_source_name || "",
+      external_rank_label: p.external_rank_label || "",
+      external_rank_window: p.external_rank_window || "",
+      source_badge:
+        p.kind === "curated" &&
+        p.external_source_name &&
+        Date.now() - new Date(p.created).getTime() <= 14 * 24 * 3600 * 1000
+          ? `New from ${p.external_source_name}`
+          : "",
+      external_popularity_badge:
+        p.external_rank_label && p.external_rank_window
+          ? `${p.external_rank_label} (${p.external_rank_window})`
+          : "",
       source_verified: Boolean(p.source_verified),
       source_available: Boolean(p.source_available),
       status: p.status,
@@ -289,6 +302,8 @@ function rankRecommended(posts, batchTopics, trendingIds) {
 
     const reasons = [];
     if (trendingIds.has(p.id)) reasons.push("Trending in your batch");
+    if (p.source_badge) reasons.push(p.source_badge);
+    if (p.external_popularity_badge) reasons.push(p.external_popularity_badge);
     if (topicMatch > 0) reasons.push("Matches your batch topic");
     if (endorsedBoost > 0) reasons.push("Has teacher endorsed solution");
     if (unansweredBoost > 0) reasons.push("Unanswered question");
@@ -338,7 +353,7 @@ export async function publicPostView(sql, params, user) {
       p.title, p.body, p.hint, p.solution,
       (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
       p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
-      p.external_url, p.external_creator, p.source_verified, p.source_available,
+      p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
       p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
       a.name as author_name, a.role as author_role,
       ed.role as edited_by_role,
@@ -384,6 +399,17 @@ export async function publicPostView(sql, params, user) {
         external_url: post.external_url || "",
         external_youtube_id: youtubeId,
         external_creator: post.external_creator || "",
+        external_source_name: post.external_source_name || "",
+        external_rank_label: post.external_rank_label || "",
+        external_rank_window: post.external_rank_window || "",
+        source_badge:
+          post.kind === "curated" && post.external_source_name
+            ? `New from ${post.external_source_name}`
+            : "",
+        external_popularity_badge:
+          post.external_rank_label && post.external_rank_window
+            ? `${post.external_rank_label} (${post.external_rank_window})`
+            : "",
         source_verified: Boolean(post.source_verified),
         source_available: Boolean(post.source_available),
         author_name: post.author_role === "student" ? "Academy member" : post.author_name,
@@ -441,7 +467,7 @@ export async function communityAction(sql, action, b, user) {
             p.title, p.body, p.hint, p.solution,
             (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
             p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
-            p.external_url, p.external_creator, p.source_verified, p.source_available,
+            p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
             p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
             a.name as author_name, a.role as author_role,
             ed.role as edited_by_role,
@@ -460,7 +486,7 @@ export async function communityAction(sql, action, b, user) {
             p.title, p.body, p.hint, p.solution,
             (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
             p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
-            p.external_url, p.external_creator, p.source_verified, p.source_available,
+            p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
             p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
             a.name as author_name, a.role as author_role,
             ed.role as edited_by_role,
@@ -901,7 +927,7 @@ export async function communityAction(sql, action, b, user) {
         p.title, p.body, p.hint, p.solution,
         (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
         p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
-        p.external_url, p.external_creator, p.source_verified, p.source_available,
+        p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
         p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
         a.name as author_name, a.role as author_role,
         ed.role as edited_by_role,

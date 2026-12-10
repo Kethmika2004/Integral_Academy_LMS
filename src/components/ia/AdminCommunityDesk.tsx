@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Award, ExternalLink, Flag, MessageCircle, Sparkles } from "lucide-react";
 import { Field, Submit, Wait, useData, useWords } from "./Forms";
+import { AdminDiscoveryDesk } from "./AdminDiscoveryDesk";
 import { RichTex } from "./Tex";
 import { call, type AdminCommunityData, type GroupItem } from "@/lib/client";
 
@@ -454,6 +455,8 @@ export function AdminCommunityDesk({
           </div>
         </details>
       </div>
+
+      <AdminDiscoveryDesk paperBatches={paperBatches} onChanged={refresh} />
     </section>
   );
 }

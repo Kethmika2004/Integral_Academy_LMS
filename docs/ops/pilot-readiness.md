@@ -169,6 +169,11 @@ All email settings are server-side environment variables documented with placeho
   - **Android Background Delivery (FCM v1 via EAS dev build):** **Pending** Firebase/FCM v1 credentials, `extra.eas.projectId`, and Expo EAS dev build on a physical Android phone.
   - **iPhone Background Delivery (APNs via EAS dev build):** **Pending** Apple Developer APNs key, `extra.eas.projectId`, and Expo EAS dev build on a physical iPhone.
 
+### External Mathematics Content Discovery (`feature/math-content-discovery`)
+- **Schema & Safe Importer (`v13`):** Added `math_discovery_source` and `math_discovery_item` (included in `scripts/backup.mjs`) plus source attribution and documented external-rank fields on `community_post`. `server/discovery.mjs` supports RSS 2.0, Atom 1.0, and official JSON APIs, blocks private LAN / metadata SSRF destinations, validates every redirect hop against `allowed_host` (preventing protocol downgrade and cross-host redirects), deduplicates repeated imports, marks vanished pending items `removed_upstream`, and isolates broken/timed-out sources so healthy sources and the student feed continue unaffected.
+- **Private Review Queue & Accurate Labels:** Imported items stay private in `AdminDiscoveryDesk` until approved by staff with a Sinhala or English teaching note, topic, and audience/batch; withdrawal removes the published post immediately with audit history. Feed badges strictly distinguish `"New from [source]"` (recent curated items), `"Trending in your batch"` (measured >= 3 distinct students), and external popularity labels (ONLY when both ranking and time window are documented by the source).
+- **Verified with Local Feed Fixtures (`src/test/math-content-discovery.test.ts` — 2/2 passed within 16/16 Vitest files, 51/51 tests):** Verified double-import deduplication, missing-date handling, isolation of malformed XML / HTTP 503 / disallowed cross-host redirect / SSRF URLs, private pre-approval visibility (`403` for students), Batch A approval with Sinhala teaching note + Batch B isolation, upstream removal tracking, withdrawal disappearing immediately from the feed, and strict documented-window external popularity labeling.
+
 ---
 
 ## 7. Shortest Remaining Path to a One-Batch Pilot

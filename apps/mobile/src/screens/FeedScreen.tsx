@@ -278,6 +278,22 @@ export function FeedScreen({
               <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "700" }}>· {post.topic}</Text>
             ) : null}
           </View>
+          {post.source_badge ? (
+            <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "700", marginTop: 4 }}>
+              ↗ {post.source_badge}
+              {post.external_creator ? ` · ${post.external_creator}` : ""}
+            </Text>
+          ) : null}
+          {post.external_popularity_badge ? (
+            <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "700", marginTop: 2 }}>
+              ★ {post.external_popularity_badge}
+            </Text>
+          ) : null}
+          {post.trending_in_batch ? (
+            <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "700", marginTop: 2 }}>
+              🔥 {w("Trending in your batch", "ඔබේ කණ්ඩායමේ ජනප්‍රියයි")}
+            </Text>
+          ) : null}
           {post.why_recommended ? (
             <Text style={{ color: palette.primary, fontSize: 11, marginTop: 4 }}>{post.why_recommended}</Text>
           ) : null}

@@ -150,6 +150,11 @@ export type CommunityPost = {
   author_role?: string;
   is_mine?: boolean;
   staff_edited?: boolean;
+  external_url?: string;
+  external_creator?: string;
+  external_source_name?: string;
+  source_badge?: string;
+  external_popularity_badge?: string;
   source_verified: boolean;
   trending_in_batch?: boolean;
   why_recommended?: string;

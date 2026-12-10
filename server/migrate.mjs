@@ -461,6 +461,55 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(12)`;
       }
+      if (!(await tx`select version from academy_migration where version=13`).length) {
+        await tx.unsafe(`
+          ALTER TABLE community_post ADD COLUMN IF NOT EXISTS external_source_name text NOT NULL DEFAULT '';
+          ALTER TABLE community_post ADD COLUMN IF NOT EXISTS external_rank_label text NOT NULL DEFAULT '';
+          ALTER TABLE community_post ADD COLUMN IF NOT EXISTS external_rank_window text NOT NULL DEFAULT '';
+          ALTER TABLE community_post ADD COLUMN IF NOT EXISTS discovery_item_id int;
+          CREATE TABLE IF NOT EXISTS math_discovery_source (
+            id serial PRIMARY KEY,
+            name text NOT NULL UNIQUE,
+            kind text NOT NULL CHECK(kind IN ('rss','atom','json_api')),
+            feed_url text NOT NULL UNIQUE,
+            allowed_host text NOT NULL,
+            attribution text NOT NULL,
+            default_topic text NOT NULL DEFAULT '',
+            default_language text NOT NULL DEFAULT 'en' CHECK(default_language IN ('en','si','both')),
+            active boolean NOT NULL DEFAULT true,
+            last_fetched_at timestamptz,
+            last_status text NOT NULL DEFAULT '',
+            last_error text NOT NULL DEFAULT '',
+            created_by bigint NOT NULL REFERENCES account,
+            created timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE TABLE IF NOT EXISTS math_discovery_item (
+            id serial PRIMARY KEY,
+            source_id int NOT NULL REFERENCES math_discovery_source ON DELETE CASCADE,
+            source_item_id text NOT NULL,
+            canonical_url text NOT NULL,
+            title text NOT NULL,
+            summary text NOT NULL DEFAULT '',
+            author text NOT NULL DEFAULT '',
+            published_at timestamptz,
+            imported_at timestamptz NOT NULL DEFAULT now(),
+            external_rank_label text NOT NULL DEFAULT '',
+            external_rank_window text NOT NULL DEFAULT '',
+            status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','dismissed','withdrawn','removed_upstream')),
+            teaching_note text NOT NULL DEFAULT '',
+            selected_topic text NOT NULL DEFAULT '',
+            selected_language text NOT NULL DEFAULT 'both' CHECK(selected_language IN ('en','si','both')),
+            selected_audience text NOT NULL DEFAULT 'academy' CHECK(selected_audience IN ('public','academy','batch')),
+            selected_batch int REFERENCES paper_batch,
+            published_post_id int REFERENCES community_post ON DELETE SET NULL,
+            reviewed_by bigint REFERENCES account,
+            reviewed_at timestamptz,
+            UNIQUE(source_id, source_item_id),
+            UNIQUE(source_id, canonical_url)
+          );
+        `);
+        await tx`insert into academy_migration(version) values(13)`;
+      }
     });
   } finally {
     await sql.end();

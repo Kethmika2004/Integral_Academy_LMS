@@ -42,6 +42,8 @@ export const TABLE_ORDER = [
   "community_bookmark",
   "community_report",
   "moderation_audit",
+  "math_discovery_source",
+  "math_discovery_item",
   "batch_group",
   "group_message",
   "group_member_pref",

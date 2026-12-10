@@ -299,6 +299,17 @@ function PostCard({
             {post.topic}
           </span>
         )}
+        {post.source_badge ? (
+          <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 font-semibold text-primary">
+            <ExternalLink className="size-3.5" />
+            {post.source_badge}
+          </span>
+        ) : null}
+        {post.external_popularity_badge ? (
+          <span className="inline-flex items-center gap-1 rounded-full border border-warm/40 bg-warm/10 px-2.5 py-0.5 font-semibold text-warm">
+            {post.external_popularity_badge}
+          </span>
+        ) : null}
         {post.source_verified ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2.5 py-0.5 font-semibold text-success">
             <CheckCircle2 className="size-3.5" />

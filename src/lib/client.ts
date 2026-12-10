@@ -340,6 +340,11 @@ export type CommunityPost = {
   external_url: string;
   external_youtube_id: string;
   external_creator: string;
+  external_source_name?: string;
+  external_rank_label?: string;
+  external_rank_window?: string;
+  source_badge?: string;
+  external_popularity_badge?: string;
   source_verified: boolean;
   source_available: boolean;
   status: string;
