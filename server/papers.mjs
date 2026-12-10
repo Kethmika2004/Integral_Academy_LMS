@@ -235,6 +235,142 @@ async function saveMarkRow(tx, { paperId, studentId, status, score, note, actorI
   return markId;
 }
 
+const TOPIC_RULES = [
+  ["Integration", /\b(integrat|integral|area under|definite|indefinite|by parts|substitution)\b/i],
+  ["Differentiation", /\b(differentiat|derivative|tangent|normal|maxima|minima|turning point|rate of change)\b/i],
+  ["Kinematics", /\b(kinematic|velocity|displacement|acceleration|projectile|motion|mechanic|force|friction|inclined|momentum|equilibrium)\b/i],
+  ["Vectors", /\b(vector|dot product|cross product|matrix|matrices|determinant)\b/i],
+  ["Trigonometry", /\b(trig|trigonometr|sin|cos|tan|radian|identity|identities)\b/i],
+  ["Algebra", /\b(algebra|polynomial|quadratic|series|sequence|binomial|complex|logarithm|inequalit|surd)\b/i],
+  ["Statistics", /\b(statist|probabilit|permutation|combination|variance|mean|distribution)\b/i],
+];
+
+export function resolvePaperTopic(explicitTopic, paperTitle = "") {
+  const clean = typeof explicitTopic === "string" ? explicitTopic.trim().slice(0, 80) : "";
+  if (clean) return clean;
+  const title = String(paperTitle || "");
+  for (const [label, pattern] of TOPIC_RULES) {
+    if (pattern.test(title)) return label;
+  }
+  return "Combined Maths";
+}
+
+export function buildStudentProgressSummary(releasedMarks, endorsedRepliesCount = 0) {
+  const scored = releasedMarks.filter(
+    (m) => m.status === "scored" && m.percentage !== null && Number.isFinite(Number(m.percentage)),
+  );
+  const byTopic = new Map();
+  for (const m of scored) {
+    const topic = resolvePaperTopic(m.topic, m.paper_title);
+    const pct = Number(m.percentage);
+    const entry = byTopic.get(topic) || { sum: 0, count: 0, best: -1, latest: pct };
+    entry.sum += pct;
+    entry.count += 1;
+    if (pct > entry.best) entry.best = pct;
+    entry.latest = pct;
+    byTopic.set(topic, entry);
+  }
+  const topicAccuracy = [...byTopic.entries()]
+    .map(([topic, s]) => ({
+      topic,
+      avg_pct: Math.round((s.sum / s.count) * 10) / 10,
+      papers_counted: s.count,
+      best_pct: Math.round(s.best * 10) / 10,
+      latest_pct: Math.round(s.latest * 10) / 10,
+    }))
+    .sort((a, b) => b.papers_counted - a.papers_counted || b.avg_pct - a.avg_pct || a.topic.localeCompare(b.topic));
+
+  const scoredCount = scored.length;
+  const distinctTopics = topicAccuracy.length;
+  const firstPct = scoredCount >= 1 ? Number(scored[0].percentage) : 0;
+  const latestPct = scoredCount >= 1 ? Number(scored[scoredCount - 1].percentage) : 0;
+  const improved = scoredCount >= 2 && latestPct > firstPct;
+  const highMark = scored.find((m) => Number(m.percentage) >= 75) || null;
+  const bestPct = scoredCount > 0 ? Math.max(...scored.map((m) => Number(m.percentage))) : 0;
+  const endorsedCount = Math.max(0, Number(endorsedRepliesCount) || 0);
+
+  const milestones = [
+    {
+      id: "first_paper",
+      code: "FIRST_GRADED",
+      title_en: "First Graded Paper",
+      title_si: "පළමු ලකුණු කළ ප්‍රශ්න පත්‍රය",
+      description_en: "Complete your first released and graded paper.",
+      description_si: "පළමු නිකුත් කළ ප්‍රශ්න පත්‍රය සඳහා ලකුණු ලබා ගන්න.",
+      earned: scoredCount >= 1,
+      progress: Math.min(scoredCount, 1),
+      target: 1,
+      earned_at: scored[0]?.updated_at ?? null,
+    },
+    {
+      id: "steady_momentum",
+      code: "STEADY_MOMENTUM",
+      title_en: "Steady Momentum",
+      title_si: "අඛණ්ඩ ප්‍රගතිය",
+      description_en: "Record scored marks on at least 2 released papers to unlock topic analytics.",
+      description_si: "මාතෘකා විශ්ලේෂණය විවෘත කිරීමට ප්‍රශ්න පත්‍ර 2කට වඩා ලකුණු ලබා ගන්න.",
+      earned: scoredCount >= 2,
+      progress: Math.min(scoredCount, 2),
+      target: 2,
+      earned_at: scored[1]?.updated_at ?? null,
+    },
+    {
+      id: "rising_curve",
+      code: "RISING_CURVE",
+      title_en: "Upward Trajectory",
+      title_si: "ඉහළ යන ප්‍රවණතාව",
+      description_en: "Improve your percentage score compared to your first graded paper.",
+      description_si: "පළමු ප්‍රශ්න පත්‍රයට වඩා ඉහළ ප්‍රතිශතයක් වාර්තා කරන්න.",
+      earned: improved,
+      progress: improved ? 1 : 0,
+      target: 1,
+      earned_at: improved ? scored[scoredCount - 1]?.updated_at ?? null : null,
+    },
+    {
+      id: "high_distinction",
+      code: "DISTINCTION_75",
+      title_en: "Distinction Standard (75%+)",
+      title_si: "විශිෂ්ට සාමාර්ථය (75%+)",
+      description_en: "Achieve 75% or higher on a released paper.",
+      description_si: "නිකුත් කළ ප්‍රශ්න පත්‍රයක 75% හෝ ඊට වැඩි ලකුණු ලබා ගන්න.",
+      earned: Boolean(highMark),
+      progress: Math.min(Math.round(bestPct), 75),
+      target: 75,
+      earned_at: highMark?.updated_at ?? null,
+    },
+    {
+      id: "topic_explorer",
+      code: "TOPIC_EXPLORER",
+      title_en: "Multi-Topic Mastery",
+      title_si: "බහු-මාතෘකා ප්‍රවීණතාව",
+      description_en: "Earn graded scores across at least 2 Combined Maths topics.",
+      description_si: "සංයුක්ත ගණිත මාතෘකා 2ක් හෝ වැඩි ගණනකින් ලකුණු ලබා ගන්න.",
+      earned: distinctTopics >= 2,
+      progress: Math.min(distinctTopics, 2),
+      target: 2,
+      earned_at: distinctTopics >= 2 ? scored[scoredCount - 1]?.updated_at ?? null : null,
+    },
+    {
+      id: "endorsed_helper",
+      code: "ENDORSED_HELPER",
+      title_en: "Teacher-Endorsed Helper",
+      title_si: "ගුරු අනුමත විසඳුම්කරු",
+      description_en: "Earn a teacher endorsement on a worked solution in the community.",
+      description_si: "ප්‍රජාව තුළ පියවර සහිත විසඳුමකට ගුරු අනුමැතිය ලබා ගන්න.",
+      earned: endorsedCount >= 1,
+      progress: Math.min(endorsedCount, 1),
+      target: 1,
+      earned_at: null,
+    },
+  ];
+
+  return {
+    topic_radar_ready: scoredCount >= 2,
+    topic_accuracy: topicAccuracy,
+    milestones,
+  };
+}
+
 export async function hasPaperBatchAccess(sql, studentId, batchId) {
   const [row] = await sql`
     select (
@@ -581,7 +717,7 @@ export async function papersAction(sql, action, b, user) {
       )
       select
         pm.id, pm.paper as paper_id, pm.status, pm.score, pm.note, pm.updated_at,
-        p.title as paper_title, p.max_marks, p.assessment_window, p.paper_release_at,
+        p.title as paper_title, p.topic as paper_topic, p.max_marks, p.assessment_window, p.paper_release_at,
         pb.title as batch_title, pb.cohort_min,
         coalesce(c.scored_count, 0)::int as scored_count,
         case when coalesce(c.scored_count, 0) >= pb.cohort_min then c.avg_pct else null end as batch_avg_pct
@@ -593,6 +729,36 @@ export async function papersAction(sql, action, b, user) {
         and p.paper_release_at <= now()
       order by p.paper_release_at asc, p.id asc
     `;
+    const [endorsedRow] = await sql`
+      select count(*)::int as c
+      from community_reply
+      where author = ${user.id} and endorsed = true and status = 'published'
+    `;
+    const formattedMarks = marks.map((m) => ({
+      id: m.id,
+      paper_id: m.paper_id,
+      paper_title: m.paper_title,
+      topic: resolvePaperTopic(m.paper_topic, m.paper_title),
+      batch_title: m.batch_title,
+      assessment_window: m.assessment_window,
+      paper_release_at: m.paper_release_at,
+      max_marks: Number(m.max_marks),
+      status: m.status,
+      score: m.score !== null && m.score !== undefined ? Number(m.score) : null,
+      percentage:
+        m.status === "scored" && m.score !== null
+          ? Math.round((Number(m.score) / Number(m.max_marks)) * 1000) / 10
+          : null,
+      note: m.note,
+      updated_at: m.updated_at,
+      batch_avg_pct:
+        m.batch_avg_pct !== null && m.batch_avg_pct !== undefined
+          ? Number(m.batch_avg_pct)
+          : null,
+      cohort_min: Number(m.cohort_min),
+      cohort_eligible: Number(m.scored_count) >= Number(m.cohort_min),
+    }));
+    const progressSummary = buildStudentProgressSummary(formattedMarks, endorsedRow?.c || 0);
     return {
       profile: {
         name: acct.name,
@@ -602,29 +768,8 @@ export async function papersAction(sql, action, b, user) {
         leaderboard_opt_in: Boolean(acct.leaderboard_opt_in),
         leaderboard_alias: acct.leaderboard_alias || "",
       },
-      marks: marks.map((m) => ({
-        id: m.id,
-        paper_id: m.paper_id,
-        paper_title: m.paper_title,
-        batch_title: m.batch_title,
-        assessment_window: m.assessment_window,
-        paper_release_at: m.paper_release_at,
-        max_marks: Number(m.max_marks),
-        status: m.status,
-        score: m.score !== null && m.score !== undefined ? Number(m.score) : null,
-        percentage:
-          m.status === "scored" && m.score !== null
-            ? Math.round((Number(m.score) / Number(m.max_marks)) * 1000) / 10
-            : null,
-        note: m.note,
-        updated_at: m.updated_at,
-        batch_avg_pct:
-          m.batch_avg_pct !== null && m.batch_avg_pct !== undefined
-            ? Number(m.batch_avg_pct)
-            : null,
-        cohort_min: Number(m.cohort_min),
-        cohort_eligible: Number(m.scored_count) >= Number(m.cohort_min),
-      })),
+      marks: formattedMarks,
+      ...progressSummary,
     };
   }
 
@@ -722,7 +867,7 @@ export async function papersAction(sql, action, b, user) {
     `;
     const papers = await sql`
       select
-        p.id, p.paper_batch, p.title, p.assessment_window, p.max_marks,
+        p.id, p.paper_batch, p.title, p.topic, p.assessment_window, p.max_marks,
         p.paper_filename, p.paper_release_at, (p.paper_release_at <= now()) as paper_released,
         (p.scheme_pdf is not null) as scheme_uploaded,
         p.scheme_filename, p.scheme_release_at,
@@ -866,6 +1011,7 @@ export async function papersAction(sql, action, b, user) {
   if (action === "paper-create") {
     const batchId = posId(b.paper_batch);
     const title = text(b.title, 160);
+    const topic = typeof b.topic === "string" ? b.topic.trim().slice(0, 80) : "";
     const assessmentWindow = b.assessment_window ? text(b.assessment_window, 80) : "Term 1";
     const maxMarks = b.max_marks ? Number(b.max_marks) : 100;
     requireValue(Number.isInteger(maxMarks) && maxMarks > 0 && maxMarks <= 1000);
@@ -884,12 +1030,12 @@ export async function papersAction(sql, action, b, user) {
 
     const [created] = await sql`
       insert into paper(
-        paper_batch, title, assessment_window, max_marks,
+        paper_batch, title, topic, assessment_window, max_marks,
         paper_pdf, paper_filename, paper_release_at,
         scheme_pdf, scheme_filename, scheme_release_at
       )
       values(
-        ${batchId}, ${title}, ${assessmentWindow}, ${maxMarks},
+        ${batchId}, ${title}, ${topic}, ${assessmentWindow}, ${maxMarks},
         ${paperPdf}, ${paperFilename}, ${paperReleaseAt},
         ${schemePdf}, ${schemeFilename}, ${schemeReleaseAt}
       )

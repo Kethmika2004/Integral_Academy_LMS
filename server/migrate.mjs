@@ -365,6 +365,12 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(7)`;
       }
+      if (!(await tx`select version from academy_migration where version=8`).length) {
+        await tx.unsafe(`
+          ALTER TABLE paper ADD COLUMN IF NOT EXISTS topic text NOT NULL DEFAULT '';
+        `);
+        await tx`insert into academy_migration(version) values(8)`;
+      }
     });
   } finally {
     await sql.end();

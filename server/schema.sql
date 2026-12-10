@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS paper (
  id serial PRIMARY KEY,
  paper_batch int NOT NULL REFERENCES paper_batch,
  title text NOT NULL,
+ topic text NOT NULL DEFAULT '',
  assessment_window text NOT NULL DEFAULT 'Term 1',
  max_marks int NOT NULL DEFAULT 100 CHECK(max_marks > 0 AND max_marks <= 1000),
  paper_pdf bytea NOT NULL,
