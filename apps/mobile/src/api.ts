@@ -155,6 +155,48 @@ export async function fetchPostMediaDataUri(
 }
 
 /**
+ * Fetches private profile images (avatar or cover) using Bearer auth with no-store.
+ * Returns null if the student has not uploaded that slot yet (HTTP 404).
+ */
+export async function fetchProfileImageDataUri(
+  baseUrl: string,
+  kind: "avatar" | "cover",
+  token: string,
+): Promise<string | null> {
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/profile-image/${kind}`, {
+      method: "GET",
+      headers: {
+        "x-ia-client": "mobile",
+        authorization: `Bearer ${token}`,
+        "cache-control": "no-store",
+      },
+      cache: "no-store",
+      credentials: "omit",
+    });
+  } catch {
+    throw new Error("network");
+  }
+
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || (res.status === 403 ? "denied" : "unavailable"));
+  }
+
+  const mime = res.headers.get("content-type") || "image/png";
+  const buf = await res.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return `data:${mime};base64,${globalThis.btoa(binary)}`;
+}
+
+/**
  * POSTs JSON with real XMLHttpRequest upload progress reporting for mobile image/video uploads.
  * Keeps credentials omitted, x-ia-client: mobile, and Bearer auth identical to apiCall.
  */

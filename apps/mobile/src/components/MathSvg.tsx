@@ -1,8 +1,8 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
-import Svg, { Line, Path, Circle, Rect, Text as SvgText, G } from "react-native-svg";
+import Svg, { Line, Path, Circle, Polygon, Rect, Text as SvgText, G } from "react-native-svg";
 import type { Palette } from "../theme";
-import type { ProfileMark, TutorDiagramData } from "../types";
+import type { ProfileMark, ProfileTopicAccuracy, TutorDiagramData } from "../types";
 
 export function VelocitySvg({
   palette,
@@ -214,6 +214,93 @@ export function MarksTrendChart({ marks, palette }: { marks: ProfileMark[]; pale
           )}
         </G>
       ))}
+    </Svg>
+  );
+}
+
+export function TopicRadarSvg({
+  topics,
+  palette,
+}: {
+  topics: ProfileTopicAccuracy[];
+  palette: Palette;
+}) {
+  const items = topics.slice(0, 6);
+  if (items.length < 3) return null;
+
+  const width = 320;
+  const height = 250;
+  const cx = 160;
+  const cy = 126;
+  const radius = 80;
+  const rings = [25, 50, 75, 100];
+
+  const pt = (index: number, pct: number) => {
+    const angle = -Math.PI / 2 + (index / items.length) * Math.PI * 2;
+    const r = (Math.max(0, Math.min(100, pct)) / 100) * radius;
+    return {
+      x: cx + Math.cos(angle) * r,
+      y: cy + Math.sin(angle) * r,
+    };
+  };
+
+  const dataPts = items
+    .map((t, i) => {
+      const p = pt(i, t.avg_pct);
+      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+    })
+    .join(" ");
+
+  return (
+    <Svg viewBox={`0 0 ${width} ${height}`} width="100%" height={225}>
+      <Rect width={width} height={height} rx={12} fill={palette.bgSoft} />
+      {rings.map((ring) => (
+        <Polygon
+          key={ring}
+          points={items
+            .map((_, i) => {
+              const p = pt(i, ring);
+              return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+            })
+            .join(" ")}
+          fill="none"
+          stroke={palette.border}
+          strokeWidth={1}
+          strokeDasharray={ring === 100 ? undefined : "3,3"}
+        />
+      ))}
+      {items.map((t, i) => {
+        const edge = pt(i, 100);
+        const label = pt(i, 124);
+        const anchor =
+          Math.abs(label.x - cx) < 12 ? "middle" : label.x > cx ? "start" : "end";
+        return (
+          <G key={t.topic}>
+            <Line x1={cx} y1={cy} x2={edge.x} y2={edge.y} stroke={palette.border} strokeWidth={1} />
+            <SvgText
+              x={label.x}
+              y={label.y + 4}
+              textAnchor={anchor}
+              fill={palette.text}
+              fontSize={10.5}
+              fontWeight="bold"
+            >
+              {t.topic}
+            </SvgText>
+          </G>
+        );
+      })}
+      <Polygon
+        points={dataPts}
+        fill={palette.primary}
+        fillOpacity={0.24}
+        stroke={palette.primary}
+        strokeWidth={2.4}
+      />
+      {items.map((t, i) => {
+        const p = pt(i, t.avg_pct);
+        return <Circle key={`dot-${t.topic}`} cx={p.x} cy={p.y} r={4} fill={palette.primary} />;
+      })}
     </Svg>
   );
 }

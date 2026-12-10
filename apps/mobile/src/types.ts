@@ -222,6 +222,7 @@ export type ProfileMark = {
   id: number;
   paper_id: number;
   paper_title: string;
+  topic?: string;
   batch_title: string;
   max_marks: number;
   status: "scored" | "absent" | "exempt" | "ungraded";
@@ -230,14 +231,40 @@ export type ProfileMark = {
   batch_avg_pct: number | null;
 };
 
+export type ProfileTopicAccuracy = {
+  topic: string;
+  avg_pct: number;
+  papers_counted: number;
+  best_pct: number;
+  latest_pct: number;
+};
+
+export type ProfileMilestone = {
+  id: string;
+  code: string;
+  title_en: string;
+  title_si: string;
+  description_en: string;
+  description_si: string;
+  earned: boolean;
+  progress: number;
+  target: number;
+  earned_at: string | null;
+};
+
 export type ProfileData = {
   profile: {
     name: string;
     login: string;
+    has_avatar?: boolean;
+    has_cover?: boolean;
     leaderboard_opt_in: boolean;
     leaderboard_alias: string;
   };
   marks: ProfileMark[];
+  topic_radar_ready?: boolean;
+  topic_accuracy?: ProfileTopicAccuracy[];
+  milestones?: ProfileMilestone[];
 };
 
 export type TutorDiagramData =
