@@ -4,9 +4,13 @@ import {
   buildNoticeTargetLink,
   cleanupPushForLogout,
   enqueueBatchNoticeDeliveries,
+  markPushJobObserved,
   maskEndpoint,
+  pollExpoPushReceipts,
   processPushDeliveryQueue,
+  triggerPushDeliverySoon,
 } from "./push-worker.mjs";
+import { getPushTransportConfig } from "./push-adapters.mjs";
 
 const posId = (v) => {
   const n = Number(v);
@@ -218,6 +222,9 @@ export async function messagingAction(sql, action, b, user, req = null) {
       pinned,
       notificationsByRecipient,
     });
+    if (pushQueued.enqueued > 0) {
+      triggerPushDeliverySoon(sql);
+    }
 
     return { ok: true, id: created.id, link: targetLink, push_queued: pushQueued.enqueued };
   }
@@ -334,7 +341,7 @@ export async function messagingAction(sql, action, b, user, req = null) {
           set status = 'cancelled', last_error = 'device_reassigned', updated_at = now()
           where subscription_id = any(${reassignedIds})
             and recipient <> ${user.id}
-            and status in ('pending', 'retry')
+            and status in ('queued', 'retry')
         `;
       }
 
@@ -370,10 +377,23 @@ export async function messagingAction(sql, action, b, user, req = null) {
     return { ok: true, deactivated: res.deactivated };
   }
 
+  if (action === "push-config") {
+    return getPushTransportConfig();
+  }
+
+  if (action === "push-ack") {
+    const messageId = b.message_id ? posId(b.message_id) : null;
+    const jobId = b.job_id ? posId(b.job_id) : null;
+    requireValue(messageId || jobId, 400, "invalid");
+    const res = await markPushJobObserved(sql, { accountId: user.id, messageId, jobId });
+    return { ok: true, observed: res.observed };
+  }
+
   // Admin-only group & push delivery management
   requireValue(isAdmin, 403, "denied");
 
   if (action === "push-delivery-status") {
+    const cfg = getPushTransportConfig();
     const counts = await sql`
       select status, count(*)::int as n
       from push_delivery_job
@@ -382,9 +402,10 @@ export async function messagingAction(sql, action, b, user, req = null) {
     const recent = await sql`
       select
         j.id, j.group_id, j.message_id, j.platform, j.endpoint,
+        j.provider, j.receipt_status, j.receipt_checked_at,
         j.neutral_title, j.neutral_body, j.target_link,
         j.status, j.attempts, j.max_attempts, j.last_error,
-        j.next_retry_at, j.delivered_at, j.created,
+        j.next_retry_at, j.accepted_at, j.observed_at, j.delivered_at, j.created,
         a.login as recipient_login, g.name as group_name
       from push_delivery_job j
       join account a on a.id = j.recipient
@@ -393,7 +414,10 @@ export async function messagingAction(sql, action, b, user, req = null) {
       limit 50
     `;
     return {
-      mode: process.env.IA_PUSH_MODE || "local",
+      mode: cfg.mode,
+      web_push_ready: cfg.web_push_ready,
+      mobile_push_ready: cfg.mobile_push_ready,
+      mobile_provider: cfg.mobile_provider,
       counts: Object.fromEntries(counts.map((r) => [r.status, Number(r.n)])),
       jobs: recent.map((j) => ({
         id: Number(j.id),
@@ -402,15 +426,20 @@ export async function messagingAction(sql, action, b, user, req = null) {
         message_id: j.message_id,
         recipient_login: j.recipient_login,
         platform: j.platform,
+        provider: j.provider,
         endpoint_masked: maskEndpoint(j.endpoint),
         neutral_title: j.neutral_title,
         neutral_body: j.neutral_body,
         target_link: j.target_link,
         status: j.status,
+        receipt_status: j.receipt_status || "",
         attempts: Number(j.attempts),
         max_attempts: Number(j.max_attempts),
         last_error: j.last_error,
         next_retry_at: j.next_retry_at,
+        accepted_at: j.accepted_at,
+        receipt_checked_at: j.receipt_checked_at,
+        observed_at: j.observed_at,
         delivered_at: j.delivered_at,
         created: j.created,
       })),
@@ -421,7 +450,13 @@ export async function messagingAction(sql, action, b, user, req = null) {
     const stats = await processPushDeliveryQueue(sql, {
       ignoreBackoff: Boolean(b.force_retry),
     });
-    return { ok: true, mode: process.env.IA_PUSH_MODE || "local", ...stats };
+    const receipts = await pollExpoPushReceipts(sql);
+    return { ok: true, mode: getPushTransportConfig().mode, ...stats, receipts };
+  }
+
+  if (action === "push-receipts-poll") {
+    const receipts = await pollExpoPushReceipts(sql);
+    return { ok: true, ...receipts };
   }
 
   if (action === "group-create") {

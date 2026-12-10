@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as Linking from "expo-linking";
 import { apiCall, defaultApiBaseUrl } from "./src/api";
 import { TutorModal } from "./src/components/TutorModal";
 import { makeWords, type Lang } from "./src/i18n";
+import { subscribeMobileNotificationTaps, subscribeMobilePushTokenChanges } from "./src/pushClient";
 import { ClassesScreen } from "./src/screens/ClassesScreen";
 import { FeedScreen } from "./src/screens/FeedScreen";
 import { LoginScreen } from "./src/screens/LoginScreen";
@@ -149,8 +150,37 @@ export default function App() {
     }
     void Linking.getInitialURL().then(handleUrl);
     const sub = Linking.addEventListener("url", (ev) => handleUrl(ev.url));
-    return () => sub.remove();
-  }, []);
+    const unsubTap = subscribeMobileNotificationTaps((target) => {
+      setInitialGroupId(target.groupId);
+      setInitialNoticeId(target.noticeId ?? null);
+      setTab("messages");
+      if (token && (target.jobId || target.noticeId)) {
+        void apiCall(apiUrl, "push-ack", token, {
+          ...(target.jobId ? { job_id: target.jobId } : {}),
+          ...(target.noticeId ? { message_id: target.noticeId } : {}),
+        }).catch(() => {});
+      }
+    });
+    return () => {
+      sub.remove();
+      unsubTap();
+    };
+  }, [apiUrl, token]);
+
+  // 2b. Re-register Expo push token automatically if the OS rotates it while signed in
+  useEffect(() => {
+    if (!token || !deviceId) return;
+    return subscribeMobilePushTokenChanges((freshToken) => {
+      if (!freshToken.startsWith("ExponentPushToken[") && !freshToken.startsWith("ExpoPushToken[")) {
+        return;
+      }
+      void apiCall(apiUrl, "push-subscribe", token, {
+        endpoint: freshToken,
+        platform: Platform.OS === "ios" ? "ios" : "android",
+        device_id: deviceId,
+      }).catch(() => {});
+    });
+  }, [apiUrl, token, deviceId]);
 
   // 3. Poll notification bell count while authenticated
   useEffect(() => {

@@ -4,12 +4,20 @@ import { school } from "./enrollment.mjs";
 import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
 import { communityAction, publicPostView, servePostMedia } from "./community.mjs";
 import { messagingAction } from "./messaging.mjs";
+import { startPushDeliveryWorker, stopPushDeliveryWorker } from "./push-worker.mjs";
 import { tutorAction } from "./tutor.mjs";
 import { getPublicContent, publicContentAdminAction, servePublicAsset } from "./public-content.mjs";
 import { digest } from "./security.mjs";
 let connection;
-const db = () => (connection ??= database());
+const db = () => {
+  if (!connection) {
+    connection = database();
+    startPushDeliveryWorker(connection);
+  }
+  return connection;
+};
 export async function closeDb() {
+  stopPushDeliveryWorker();
   if (connection) {
     const active = connection;
     connection = undefined;
@@ -65,6 +73,7 @@ const messagingGetActions = [
   "groups-data",
   "group-messages",
   "notifications",
+  "push-config",
   "push-delivery-status",
 ];
 const messagingPostActions = [
@@ -73,7 +82,9 @@ const messagingPostActions = [
   "notifications-read",
   "push-subscribe",
   "push-unsubscribe",
+  "push-ack",
   "push-delivery-run",
+  "push-receipts-poll",
   "group-create",
   "group-mode",
   "group-pin",

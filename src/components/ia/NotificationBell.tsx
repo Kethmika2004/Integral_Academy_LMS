@@ -3,6 +3,24 @@ import { Bell, CheckCheck } from "lucide-react";
 import { call, type NotificationsData } from "@/lib/client";
 import { useWords } from "./Forms";
 
+type PushConfig = {
+  mode: "local" | "live";
+  web_push_ready: boolean;
+  vapid_public_key: string;
+};
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(base64);
+  const buffer = new ArrayBuffer(raw.length);
+  const output = new Uint8Array(buffer);
+  for (let i = 0; i < raw.length; i += 1) {
+    output[i] = raw.charCodeAt(i);
+  }
+  return output;
+}
+
 function getBrowserDeviceId(): string {
   if (typeof window === "undefined") return "web-ssr";
   const key = "ia_web_device_id";
@@ -59,21 +77,53 @@ export function NotificationBell() {
         );
         return;
       }
-      await navigator.serviceWorker.register("/sw.js");
+
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
       const deviceId = getBrowserDeviceId();
-      await call("push-subscribe", {
-        endpoint: `${location.origin}/local-web-push/${deviceId}`,
-        p256dh: "local-browser-notification-ready",
-        auth: "local-dev",
-        platform: "web",
-        device_id: deviceId,
-      });
-      setPushState(
-        w(
-          "Browser notifications enabled locally (neutral lock-screen alerts; cleaned up on logout).",
-          "බ්‍රවුසර් දැනුම්දීම් දේශීයව සක්‍රිය කළා (පිටවීමේදී ස්වයංක්‍රීයව ඉවත් වේ).",
-        ),
-      );
+      const cfg = await call<PushConfig>("push-config").catch(() => ({
+        mode: "local" as const,
+        web_push_ready: false,
+        vapid_public_key: "",
+      }));
+
+      if (cfg.web_push_ready && cfg.vapid_public_key && "pushManager" in reg) {
+        const existing = await reg.pushManager.getSubscription();
+        const sub =
+          existing ||
+          (await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(cfg.vapid_public_key),
+          }));
+        const serialized = sub.toJSON();
+        await call("push-subscribe", {
+          endpoint: serialized.endpoint || sub.endpoint,
+          p256dh: serialized.keys?.["p256dh"] || "",
+          auth: serialized.keys?.["auth"] || "",
+          platform: "web",
+          device_id: deviceId,
+        });
+        setPushState(
+          w(
+            "Web Push enabled (VAPID encrypted, neutral lock-screen text, auto-cleared on logout).",
+            "Web Push සක්‍රිය කළා (පිටවීමේදී ස්වයංක්‍රීයව ඉවත් වේ).",
+          ),
+        );
+      } else {
+        await call("push-subscribe", {
+          endpoint: `${location.origin}/local-web-push/${deviceId}`,
+          p256dh: "local-browser-notification-ready",
+          auth: "local-dev",
+          platform: "web",
+          device_id: deviceId,
+        });
+        setPushState(
+          w(
+            "Browser notifications registered in local mode (in-app notices always active).",
+            "බ්‍රවුසර් දැනුම්දීම් දේශීය මාදිලියේ ලියාපදිංචි කළා.",
+          ),
+        );
+      }
       void load();
     } catch {
       setPushState(
@@ -88,6 +138,11 @@ export function NotificationBell() {
   async function disablePush() {
     try {
       const deviceId = getBrowserDeviceId();
+      if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration("/sw.js");
+        const sub = await reg?.pushManager?.getSubscription();
+        await sub?.unsubscribe();
+      }
       await call("push-unsubscribe", { device_id: deviceId });
       setPushState(
         w(
@@ -157,6 +212,9 @@ export function NotificationBell() {
                   href={n.link}
                   onClick={async () => {
                     if (!n.read) await call("notifications-read", { id: n.id });
+                    if (n.message_id) {
+                      call("push-ack", { message_id: n.message_id }).catch(() => {});
+                    }
                     setOpen(false);
                   }}
                   className={`block rounded-xl border p-2.5 text-xs transition hover:border-primary ${

@@ -5,6 +5,7 @@ import { protect } from "@/lib/access";
 import { DemoLayout } from "@/components/ia/DemoLayout";
 import { AdminPapersDesk } from "@/components/ia/AdminPapersDesk";
 import { AdminPublicContentDesk } from "@/components/ia/AdminPublicContentDesk";
+import { AdminPushDesk } from "@/components/ia/AdminPushDesk";
 import { useData, useWords, Field, Submit, Wait, statusName } from "@/components/ia/Forms";
 import { YouTubeLessonPlayer } from "@/components/ia/YouTubeLessonPlayer";
 import { call, type AdminData } from "@/lib/client";
@@ -328,6 +329,10 @@ function Admin() {
             <details>
               <summary>{w("Academy settings", "ඇකඩමි සැකසුම්")}</summary>
               <AdminPublicContentDesk />
+            </details>
+            <details>
+              <summary>{w("Push delivery diagnostics", "Push බෙදාහැරීම් විශ්ලේෂණය")}</summary>
+              <AdminPushDesk />
             </details>
             {account.role === "owner" && (
               <details>

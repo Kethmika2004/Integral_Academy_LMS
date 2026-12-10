@@ -444,6 +444,23 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(11)`;
       }
+      if (!(await tx`select version from academy_migration where version=12`).length) {
+        await tx.unsafe(`
+          ALTER TABLE push_delivery_job ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'local';
+          ALTER TABLE push_delivery_job ADD COLUMN IF NOT EXISTS provider_ticket_id text NOT NULL DEFAULT '';
+          ALTER TABLE push_delivery_job ADD COLUMN IF NOT EXISTS receipt_status text NOT NULL DEFAULT '';
+          ALTER TABLE push_delivery_job ADD COLUMN IF NOT EXISTS receipt_checked_at timestamptz;
+          ALTER TABLE push_delivery_job ADD COLUMN IF NOT EXISTS accepted_at timestamptz;
+          ALTER TABLE push_delivery_job ADD COLUMN IF NOT EXISTS observed_at timestamptz;
+          ALTER TABLE push_delivery_job DROP CONSTRAINT IF EXISTS push_delivery_job_status_check;
+          UPDATE push_delivery_job SET status = 'queued' WHERE status = 'pending';
+          UPDATE push_delivery_job SET status = 'provider_accepted', accepted_at = COALESCE(accepted_at, delivered_at) WHERE status = 'delivered';
+          ALTER TABLE push_delivery_job ALTER COLUMN status SET DEFAULT 'queued';
+          ALTER TABLE push_delivery_job ADD CONSTRAINT push_delivery_job_status_check
+            CHECK(status IN ('queued','retry','provider_accepted','receipt_ok','observed','expired','failed','cancelled'));
+        `);
+        await tx`insert into academy_migration(version) values(12)`;
+      }
     });
   } finally {
     await sql.end();

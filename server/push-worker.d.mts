@@ -20,7 +20,15 @@ export interface PushAdapter {
   name?: string;
   send(
     job: PushJobRecord,
-  ): Promise<{ status: "ok" | "retry" | "expired" | "failed"; error?: string }>;
+  ): Promise<{
+    status: "accepted" | "ok" | "retry" | "expired" | "failed";
+    provider?: string;
+    ticketId?: string;
+    error?: string;
+  }>;
+  fetchReceipts?: (
+    ticketIds: string[],
+  ) => Promise<Record<string, { status: "ok" | "expired" | "retry" | "failed"; error?: string }>>;
 }
 
 export function enqueueBatchNoticeDeliveries(
@@ -45,12 +53,36 @@ export function processPushDeliveryQueue(
   },
 ): Promise<{
   processed: number;
+  accepted: number;
   delivered: number;
   retried: number;
   failed: number;
   expired: number;
   cancelled: number;
 }>;
+
+export function pollExpoPushReceipts(
+  sql: unknown,
+  opts?: {
+    adapter?: PushAdapter;
+    limit?: number;
+  },
+): Promise<{
+  checked: number;
+  receipt_ok: number;
+  expired: number;
+  failed: number;
+  pending: number;
+}>;
+
+export function markPushJobObserved(
+  sql: unknown,
+  opts: {
+    accountId: unknown;
+    messageId?: number | null;
+    jobId?: number | null;
+  },
+): Promise<{ observed: number }>;
 
 export function cleanupPushForLogout(
   sql: unknown,
@@ -61,3 +93,7 @@ export function cleanupPushForLogout(
     endpoint?: string;
   },
 ): Promise<{ deactivated: number }>;
+
+export function startPushDeliveryWorker(sql: unknown, opts?: { intervalMs?: number }): boolean;
+export function stopPushDeliveryWorker(): void;
+export function triggerPushDeliverySoon(sql: unknown): void;

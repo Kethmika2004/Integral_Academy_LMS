@@ -1,11 +1,17 @@
-// Reliable batch announcement notification delivery worker & adapters.
-// - Strictly keeps lock-screen payloads neutral (no private message body, marks, or student names).
-// - Enforces duplicate prevention via UNIQUE dedupe_key.
-// - Rechecks batch membership, mute preference, and active device ownership right before dispatch.
-// - Handles transient offline failures with bounded retries and deactivates expired subscriptions (404/410).
-// - External Web Push VAPID / FCM / APNs sends remain disabled in local mode until owner configures credentials.
+// Reliable batch announcement notification delivery worker & lifecycle controller.
+//
+// Accurate state meanings (never conflated):
+//   - queued            : saved in outbox, waiting for worker dispatch
+//   - retry             : transient error (5xx / 429 / offline), scheduled with exponential backoff
+//   - provider_accepted : accepted by Web Push endpoint or Expo Push Service (NOT yet confirmed on device)
+//   - receipt_ok        : Expo Push receipt confirmed handoff to FCM/APNs (still distinct from device-observed)
+//   - observed          : device/app explicitly acknowledged receiving or opening the notice (POST /api/push-ack)
+//   - expired           : provider reported 404/410 Gone or DeviceNotRegistered -> subscription deactivated
+//   - failed            : permanent provider error or retry limit exhausted
+//   - cancelled         : revoked membership, muted group, logout, or shared-phone reassignment before dispatch
 
 import { hasPaperBatchAccess } from "./papers.mjs";
+import { createConfiguredPushAdapter } from "./push-adapters.mjs";
 
 export const NEUTRAL_LOCKSCREEN_TITLE = "Integral Academy";
 
@@ -21,6 +27,12 @@ export function buildNoticeTargetLink(groupId, messageId) {
 
 export function maskEndpoint(endpoint) {
   const s = String(endpoint || "");
+  if (s.startsWith("ExponentPushToken[") || s.startsWith("ExpoPushToken[")) {
+    const prefix = s.slice(0, s.indexOf("[") + 1);
+    const inner = s.slice(s.indexOf("[") + 1, -1);
+    const tail = inner.length > 4 ? inner.slice(-4) : "****";
+    return `${prefix}…${tail}]`;
+  }
   if (s.length <= 24) return s.replace(/[A-Za-z0-9_-]{8,}$/, "…");
   try {
     const u = new URL(s);
@@ -63,13 +75,14 @@ export async function enqueueBatchNoticeDeliveries(
         dedupe_key, notification_id, subscription_id, recipient,
         group_id, message_id, platform, endpoint,
         neutral_title, neutral_body, target_link,
-        status, attempts, max_attempts, next_retry_at
+        provider, status, attempts, max_attempts, next_retry_at
       )
       values(
         ${dedupeKey}, ${notificationId}, ${sub.id}, ${sub.account},
         ${groupId}, ${messageId}, ${sub.platform}, ${sub.endpoint},
         ${title}, ${body}, ${link},
-        'pending', 0, 3, now()
+        ${process.env.IA_PUSH_MODE === "live" ? (sub.platform === "web" ? "webpush" : "expo") : "local"},
+        'queued', 0, 3, now()
       )
       on conflict (dedupe_key) do nothing
       returning id
@@ -82,8 +95,7 @@ export async function enqueueBatchNoticeDeliveries(
 }
 
 /**
- * Default local adapter for development & tests: simulates delivery safely without external network calls.
- * Supports configuring IA_PUSH_MODE=local (default). Real VAPID / FCM / APNs requires explicit owner config.
+ * Local simulated adapter (default for dev/tests; never sends external network requests).
  */
 export function createLocalSimulatedPushAdapter(deliveredSink = []) {
   return {
@@ -102,23 +114,21 @@ export function createLocalSimulatedPushAdapter(deliveredSink = []) {
         },
       };
       deliveredSink.push(payload);
-      return { status: "ok" };
+      return { status: "accepted", provider: "local" };
+    },
+    async fetchReceipts() {
+      return {};
     },
   };
 }
 
 /**
- * Processes due pending/retry push_delivery_job rows with just-in-time access, mute, and ownership rechecks.
- * Adapter.send(job) must return:
- *   - { status: "ok" }
- *   - { status: "retry", error?: string }    // transient (offline device, timeout, 5xx)
- *   - { status: "expired", error?: string }  // 404/410 Gone or DeviceNotRegistered -> deactivates subscription
- *   - { status: "failed", error?: string }   // permanent failure
+ * Processes due queued/retry push_delivery_job rows with just-in-time access, mute, and ownership rechecks.
  */
 export async function processPushDeliveryQueue(
   sql,
   {
-    adapter = createLocalSimulatedPushAdapter(),
+    adapter = createConfiguredPushAdapter(),
     limit = 50,
     ignoreBackoff = false,
     retryBaseMs = 30_000,
@@ -130,7 +140,7 @@ export async function processPushDeliveryQueue(
         from push_delivery_job j
         join batch_group g on g.id = j.group_id
         join account a on a.id = j.recipient
-        where j.status in ('pending', 'retry')
+        where j.status in ('queued', 'retry')
         order by j.id asc
         limit ${limit}
       `
@@ -139,7 +149,7 @@ export async function processPushDeliveryQueue(
         from push_delivery_job j
         join batch_group g on g.id = j.group_id
         join account a on a.id = j.recipient
-        where j.status in ('pending', 'retry')
+        where j.status in ('queued', 'retry')
           and j.next_retry_at <= now()
         order by j.id asc
         limit ${limit}
@@ -147,7 +157,8 @@ export async function processPushDeliveryQueue(
 
   const stats = {
     processed: 0,
-    delivered: 0,
+    accepted: 0,
+    delivered: 0, // alias kept equal to accepted for backwards compatibility
     retried: 0,
     failed: 0,
     expired: 0,
@@ -157,7 +168,7 @@ export async function processPushDeliveryQueue(
   for (const job of jobs) {
     stats.processed += 1;
 
-    // 1. Recheck active subscription & exact recipient ownership (protects shared phones & logouts!)
+    // 1. Recheck active subscription & exact recipient ownership (shared phone & logout guard)
     if (!job.subscription_id) {
       await sql`
         update push_delivery_job
@@ -197,7 +208,7 @@ export async function processPushDeliveryQueue(
       continue;
     }
 
-    // 3. Recheck batch membership right before delivery (blocks members removed/revoked before send!)
+    // 3. Recheck batch membership right before delivery (blocks removed/revoked members!)
     const isAdminRecipient = ["owner", "admin"].includes(job.recipient_role);
     const allowed =
       Boolean(job.recipient_verified) &&
@@ -227,19 +238,33 @@ export async function processPushDeliveryQueue(
     const nextAttempts = Number(job.attempts || 0) + 1;
     const maxAttempts = Number(job.max_attempts || 3);
     const safeErr = String(outcome?.error || "").slice(0, 200);
+    const provider = String(outcome?.provider || job.provider || "local").slice(0, 32);
+    const ticketId = typeof outcome?.ticketId === "string" ? outcome.ticketId.slice(0, 120) : "";
 
-    if (outcome?.status === "ok") {
+    if (outcome?.status === "accepted" || outcome?.status === "ok") {
+      const receiptStatus = provider === "expo" && ticketId ? "pending" : "";
       await sql`
         update push_delivery_job
-        set status = 'delivered', attempts = ${nextAttempts}, last_error = '',
-            delivered_at = now(), updated_at = now()
+        set status = 'provider_accepted',
+            provider = ${provider},
+            provider_ticket_id = ${ticketId},
+            receipt_status = ${receiptStatus},
+            attempts = ${nextAttempts},
+            last_error = '',
+            accepted_at = now(),
+            delivered_at = now(),
+            updated_at = now()
         where id = ${job.id}
       `;
+      stats.accepted += 1;
       stats.delivered += 1;
     } else if (outcome?.status === "expired") {
       await sql`
         update push_delivery_job
-        set status = 'expired', attempts = ${nextAttempts}, last_error = ${safeErr || "subscription_expired"},
+        set status = 'expired',
+            provider = ${provider},
+            attempts = ${nextAttempts},
+            last_error = ${safeErr || "subscription_expired"},
             updated_at = now()
         where id = ${job.id}
       `;
@@ -254,17 +279,23 @@ export async function processPushDeliveryQueue(
       const nextRetry = new Date(Date.now() + backoffMs);
       await sql`
         update push_delivery_job
-        set status = 'retry', attempts = ${nextAttempts},
+        set status = 'retry',
+            provider = ${provider},
+            attempts = ${nextAttempts},
             last_error = ${safeErr || "transient_delivery_error"},
-            next_retry_at = ${nextRetry}, updated_at = now()
+            next_retry_at = ${nextRetry},
+            updated_at = now()
         where id = ${job.id}
       `;
       stats.retried += 1;
     } else {
       await sql`
         update push_delivery_job
-        set status = 'failed', attempts = ${nextAttempts},
-            last_error = ${safeErr || "delivery_failed"}, updated_at = now()
+        set status = 'failed',
+            provider = ${provider},
+            attempts = ${nextAttempts},
+            last_error = ${safeErr || "delivery_failed"},
+            updated_at = now()
         where id = ${job.id}
       `;
       stats.failed += 1;
@@ -272,6 +303,121 @@ export async function processPushDeliveryQueue(
   }
 
   return stats;
+}
+
+/**
+ * Polls provider delivery receipts (e.g. Expo Push getReceipts) for accepted jobs with pending tickets.
+ * Updates jobs accurately to `receipt_ok`, `expired` (deactivating subscription), or `failed`.
+ */
+export async function pollExpoPushReceipts(
+  sql,
+  { adapter = createConfiguredPushAdapter(), limit = 100 } = {},
+) {
+  const pendingJobs = await sql`
+    select id, subscription_id, provider_ticket_id
+    from push_delivery_job
+    where status = 'provider_accepted'
+      and provider = 'expo'
+      and receipt_status = 'pending'
+      and provider_ticket_id <> ''
+    order by id asc
+    limit ${limit}
+  `;
+
+  const stats = { checked: pendingJobs.length, receipt_ok: 0, expired: 0, failed: 0, pending: 0 };
+  if (!pendingJobs.length || typeof adapter.fetchReceipts !== "function") {
+    return stats;
+  }
+
+  const ticketIds = pendingJobs.map((j) => j.provider_ticket_id);
+  const receipts = await adapter.fetchReceipts(ticketIds);
+
+  for (const job of pendingJobs) {
+    const rec = receipts[job.provider_ticket_id];
+    if (!rec) {
+      stats.pending += 1;
+      continue;
+    }
+    if (rec.status === "ok") {
+      await sql`
+        update push_delivery_job
+        set status = 'receipt_ok',
+            receipt_status = 'ok',
+            receipt_checked_at = now(),
+            updated_at = now()
+        where id = ${job.id}
+      `;
+      stats.receipt_ok += 1;
+    } else if (rec.status === "expired") {
+      const err = String(rec.error || "DeviceNotRegistered").slice(0, 200);
+      await sql`
+        update push_delivery_job
+        set status = 'expired',
+            receipt_status = 'error',
+            last_error = ${err},
+            receipt_checked_at = now(),
+            updated_at = now()
+        where id = ${job.id}
+      `;
+      if (job.subscription_id) {
+        await sql`
+          update push_subscription
+          set active = false, last_error = ${err}, updated_at = now()
+          where id = ${job.subscription_id}
+        `;
+      }
+      stats.expired += 1;
+    } else if (rec.status === "retry") {
+      stats.pending += 1;
+    } else {
+      const err = String(rec.error || "expo_receipt_error").slice(0, 200);
+      await sql`
+        update push_delivery_job
+        set status = 'failed',
+            receipt_status = 'error',
+            last_error = ${err},
+            receipt_checked_at = now(),
+            updated_at = now()
+        where id = ${job.id}
+      `;
+      stats.failed += 1;
+    }
+  }
+
+  return stats;
+}
+
+/**
+ * Marks accepted/receipt-confirmed push jobs as `observed` once the device/app acknowledges opening or receiving them.
+ */
+export async function markPushJobObserved(sql, { accountId, messageId = null, jobId = null }) {
+  if (jobId) {
+    const rows = await sql`
+      update push_delivery_job
+      set status = 'observed',
+          observed_at = coalesce(observed_at, now()),
+          updated_at = now()
+      where id = ${jobId}
+        and recipient = ${accountId}
+        and status in ('provider_accepted', 'receipt_ok')
+      returning id
+    `;
+    return { observed: rows.length };
+  }
+  if (messageId) {
+    const rows = await sql`
+      update push_delivery_job
+      set status = 'observed',
+          observed_at = coalesce(observed_at, now()),
+          updated_at = now()
+      where message_id = ${messageId}
+        and recipient = ${accountId}
+        and status in ('provider_accepted', 'receipt_ok')
+      returning id
+    `;
+    return { observed: rows.length };
+  }
+  return { observed: 0 };
 }
 
 /**
@@ -312,8 +458,56 @@ export async function cleanupPushForLogout(sql, { accountId, sessionHash = "", d
       update push_delivery_job
       set status = 'cancelled', last_error = 'logged_out', updated_at = now()
       where subscription_id = any(${ids})
-        and status in ('pending', 'retry')
+        and status in ('queued', 'retry')
     `;
   }
   return { deactivated: ids.length };
+}
+
+// Guarded background worker singleton for server runtime (auto-disabled under Vitest unless started explicitly)
+let workerTimer = null;
+let workerRunning = false;
+
+export function startPushDeliveryWorker(sql, { intervalMs = Number(process.env.IA_PUSH_WORKER_INTERVAL_MS || 15000) } = {}) {
+  if (workerTimer || process.env.VITEST) return false;
+  const safeInterval = Math.max(2000, Math.min(300_000, Number(intervalMs) || 15000));
+  workerTimer = setInterval(async () => {
+    if (workerRunning) return;
+    workerRunning = true;
+    try {
+      const adapter = createConfiguredPushAdapter();
+      await processPushDeliveryQueue(sql, { adapter, limit: 50 });
+      if (process.env.IA_PUSH_MODE === "live") {
+        await pollExpoPushReceipts(sql, { adapter, limit: 100 });
+      }
+    } catch {
+      // Non-fatal background worker error; retried on next tick
+    } finally {
+      workerRunning = false;
+    }
+  }, safeInterval);
+  if (typeof workerTimer.unref === "function") workerTimer.unref();
+  return true;
+}
+
+export function stopPushDeliveryWorker() {
+  if (workerTimer) {
+    clearInterval(workerTimer);
+    workerTimer = null;
+  }
+}
+
+export function triggerPushDeliverySoon(sql) {
+  if (process.env.VITEST || process.env.IA_PUSH_AUTO_DISPATCH === "0") return;
+  setTimeout(async () => {
+    if (workerRunning) return;
+    workerRunning = true;
+    try {
+      await processPushDeliveryQueue(sql, { adapter: createConfiguredPushAdapter(), limit: 50 });
+    } catch {
+      // Handled by periodic retry loop
+    } finally {
+      workerRunning = false;
+    }
+  }, 50);
 }

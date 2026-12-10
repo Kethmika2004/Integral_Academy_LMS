@@ -1,13 +1,18 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createECDH, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { migrate } from "../../server/migrate.mjs";
 import { database } from "../../server/local.mjs";
 import { authenticator, newSecret, passwordHash } from "../../server/security.mjs";
 import {
   createLocalSimulatedPushAdapter,
   enqueueBatchNoticeDeliveries,
+  pollExpoPushReceipts,
   processPushDeliveryQueue,
 } from "../../server/push-worker.mjs";
+import { createConfiguredPushAdapter, generateVapidKeys } from "../../server/push-adapters.mjs";
 
 process.env["IA_PG_DATABASE"] = "integral_test_batch_notifs";
 
@@ -95,7 +100,7 @@ describe("Batch announcement notification delivery — worker, retries, deduplic
     await migrate("integral_test_batch_notifs");
     sql = database("integral_test_batch_notifs");
     await sql.unsafe(`
-      TRUNCATE account, batch, paper_batch, email_job RESTART IDENTITY CASCADE
+      TRUNCATE account, batch, paper_batch, email_job, attempt RESTART IDENTITY CASCADE
     `);
 
     const mod = await import("../../server/api.mjs");
@@ -399,7 +404,7 @@ describe("Batch announcement notification delivery — worker, retries, deduplic
       select status, attempts from push_delivery_job
       where message_id = ${msg2} and platform = 'android'
     `;
-    expect(androidJob?.["status"]).toBe("delivered");
+    expect(androidJob?.["status"]).toBe("provider_accepted");
     expect(Number(androidJob?.["attempts"])).toBe(2);
 
     // Subsequent pinned notice must NOT enqueue anything for the deactivated expired iOS token
@@ -523,5 +528,270 @@ describe("Batch announcement notification delivery — worker, retries, deduplic
           s.data.messageId === Number(sendB.json.id),
       ),
     ).toBe(true);
+  });
+
+  it("4. Exercises production Web Push (VAPID) and Expo Push v2 adapters against local HTTP fixtures with separated queued/provider_accepted/receipt_ok/observed/expired/failed states", async () => {
+    // 1. Start local HTTP fixture server emulating BOTH Web Push endpoints AND Expo Push v2 (/send + /getReceipts)
+    const webRequests: { path: string; auth: string; encoding: string; bodyLen: number }[] = [];
+    const expoSendBodies: { to: string; title: string; body: string; data: { groupId: number; messageId: number } }[] = [];
+    let transientCalls = 0;
+
+    const fixture = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.from(c));
+      const rawBody = Buffer.concat(chunks);
+      const path = req.url || "/";
+
+      if (path.startsWith("/webpush/")) {
+        webRequests.push({
+          path,
+          auth: String(req.headers["authorization"] || ""),
+          encoding: String(req.headers["content-encoding"] || ""),
+          bodyLen: rawBody.length,
+        });
+        if (path === "/webpush/gone") {
+          res.writeHead(410);
+          res.end("Gone");
+          return;
+        }
+        if (path === "/webpush/transient") {
+          transientCalls += 1;
+          res.writeHead(transientCalls === 1 ? 503 : 201);
+          res.end(transientCalls === 1 ? "Service Unavailable" : "Created");
+          return;
+        }
+        res.writeHead(201);
+        res.end("Created");
+        return;
+      }
+
+      if (path === "/--/api/v2/push/send") {
+        const body = JSON.parse(rawBody.toString("utf8"));
+        expoSendBodies.push(body);
+        const tok = String(body.to || "");
+        if (tok.includes("RateLimitExhaust")) {
+          res.writeHead(429, { "content-type": "application/json" });
+          res.end(JSON.stringify({ errors: [{ code: "RATE_LIMIT" }] }));
+          return;
+        }
+        if (tok.includes("ReceiptDead")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ data: { status: "ok", id: "ticket-dead-2" } }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: { status: "ok", id: "ticket-ok-1" } }));
+        return;
+      }
+
+      if (path === "/--/api/v2/push/getReceipts") {
+        const body = JSON.parse(rawBody.toString("utf8"));
+        const ids = Array.isArray(body.ids) ? (body.ids as string[]) : [];
+        const data: Record<string, unknown> = {};
+        for (const id of ids) {
+          if (id === "ticket-ok-1") data[id] = { status: "ok" };
+          if (id === "ticket-dead-2") {
+            data[id] = {
+              status: "error",
+              message: "Device not registered",
+              details: { error: "DeviceNotRegistered" },
+            };
+          }
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data }));
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = fixture.address() as AddressInfo;
+    const baseFixtureUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // Clear A1's earlier local subscriptions so this classroom scenario has exact controlled subscriptions
+      const [a1Row] = await sql`select id from account where login = 'IA-NOTIF-A1'`;
+      await sql`update push_subscription set active = false where account = ${a1Row?.["id"]}`;
+
+      // Generate real VAPID keys and real browser ECDH P-256 subscription keys
+      const vapid = generateVapidKeys();
+      const makeBrowserKeys = () => {
+        const ecdh = createECDH("prime256v1");
+        ecdh.generateKeys();
+        return {
+          p256dh: ecdh.getPublicKey().toString("base64url"),
+          auth: randomBytes(16).toString("base64url"),
+        };
+      };
+      const kOk = makeBrowserKeys();
+      const kTransient = makeBrowserKeys();
+      const kGone = makeBrowserKeys();
+
+      // Register 3 Web Push subscriptions + 3 Expo Push tokens on Batch A opted-in student A1
+      expect(
+        (
+          await webPost(
+            "push-subscribe",
+            { endpoint: `${baseFixtureUrl}/webpush/ok`, ...kOk, platform: "web", device_id: "W-OK" },
+            cookieA1,
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await webPost(
+            "push-subscribe",
+            { endpoint: `${baseFixtureUrl}/webpush/transient`, ...kTransient, platform: "web", device_id: "W-RETRY" },
+            cookieA1,
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await webPost(
+            "push-subscribe",
+            { endpoint: `${baseFixtureUrl}/webpush/gone`, ...kGone, platform: "web", device_id: "W-GONE" },
+            cookieA1,
+          )
+        ).status,
+      ).toBe(200);
+
+      expect(
+        (
+          await mobilePost(
+            "push-subscribe",
+            { endpoint: "ExponentPushToken[BatchAOptedInValid]", platform: "android", device_id: "M-OK" },
+            tokenA1,
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await mobilePost(
+            "push-subscribe",
+            { endpoint: "ExponentPushToken[BatchAReceiptDead]", platform: "ios", device_id: "M-DEAD" },
+            tokenA1,
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await mobilePost(
+            "push-subscribe",
+            { endpoint: "ExponentPushToken[BatchARateLimitExhaust]", platform: "android", device_id: "M-FAIL" },
+            tokenA1,
+          )
+        ).status,
+      ).toBe(200);
+
+      // Realistic classroom case: Teacher pins a timetable change for Batch A!
+      const timetableNotice = "Timetable change: Saturday Mechanics class moved from 8:00 AM to 2:00 PM.";
+      const sendRes = await webPost(
+        "group-send",
+        { group_id: groupA, body: timetableNotice, pinned: true },
+        ownerCookie,
+      );
+      expect(sendRes.status).toBe(200);
+      const timetableMsgId = Number(sendRes.json.id);
+
+      // Verify newly created jobs start strictly as `queued`
+      const queuedRows = await sql`
+        select status from push_delivery_job where message_id = ${timetableMsgId}
+      `;
+      expect(queuedRows.length).toBe(6);
+      expect(queuedRows.every((r) => r["status"] === "queued")).toBe(true);
+
+      // Verify muted A2, revoked A4, Batch B B1 have 0 jobs; declined-push A3 has 0 push jobs but HAS in-app notice
+      const bellA3 = await mobileGet("notifications", tokenA3NoPush);
+      expect(bellA3.json.items.some((n: { message_id: number }) => n.message_id === timetableMsgId)).toBe(true);
+      expect((await mobileGet(`group-messages?group_id=${groupA}&notice=${timetableMsgId}`, tokenA4Revoked)).status).toBe(403);
+      expect((await mobileGet(`group-messages?group_id=${groupA}&notice=${timetableMsgId}`, tokenB1)).status).toBe(403);
+
+      // Create real live router adapter pointed ONLY at local 127.0.0.1 fixtures
+      const liveAdapter = createConfiguredPushAdapter({
+        IA_PUSH_MODE: "live",
+        IA_VAPID_PUBLIC_KEY: vapid.publicKey,
+        IA_VAPID_PRIVATE_KEY: vapid.privateKey,
+        IA_VAPID_SUBJECT: "mailto:owner@integral.local.test",
+        IA_EXPO_PUSH_URL: baseFixtureUrl,
+        IA_EXPO_ACCESS_TOKEN: "SECRET_EXPO_TOKEN_NEVER_LEAK",
+      });
+
+      // Pass 1: Web ok -> provider_accepted, Web transient 503 -> retry, Web 410 -> expired;
+      // Expo ok -> provider_accepted (ticket-ok-1), Expo dead -> provider_accepted (ticket-dead-2), Expo 429 -> retry
+      const run1 = await processPushDeliveryQueue(sql, { adapter: liveAdapter, ignoreBackoff: true, retryBaseMs: 10 });
+      expect(run1.accepted).toBe(3); // web/ok + expo ok + expo receipt-dead
+      expect(run1.retried).toBe(2); // web/transient + expo 429
+      expect(run1.expired).toBe(1); // web/gone 410
+
+      // Verify real VAPID Authorization header & RFC 8291 aes128gcm encryption were actually sent!
+      const okWebReq = webRequests.find((r) => r.path === "/webpush/ok");
+      expect(okWebReq?.auth).toMatch(/^vapid /i);
+      expect(okWebReq?.encoding).toBe("aes128gcm");
+      expect((okWebReq?.bodyLen || 0) > 20).toBe(true);
+
+      // Verify Expo payloads carried neutral lock-screen text (NEVER timetable details!)
+      expect(expoSendBodies.length).toBeGreaterThanOrEqual(2);
+      for (const eb of expoSendBodies) {
+        expect(eb.title).toBe("Integral Academy");
+        expect(eb.body).not.toContain("2:00 PM");
+        expect(eb.data.groupId).toBe(groupA);
+        expect(eb.data.messageId).toBe(timetableMsgId);
+      }
+
+      // Pass 2 & 3: web/transient succeeds on retry #2; expo 429 exhausts max_attempts=3 -> failed!
+      const run2 = await processPushDeliveryQueue(sql, { adapter: liveAdapter, ignoreBackoff: true, retryBaseMs: 10 });
+      expect(run2.accepted).toBe(1); // web/transient succeeded
+      expect(run2.retried).toBe(1); // expo 429 attempt 2/3
+
+      const run3 = await processPushDeliveryQueue(sql, { adapter: liveAdapter, ignoreBackoff: true, retryBaseMs: 10 });
+      expect(run3.failed).toBe(1); // expo 429 attempt 3/3 -> permanently failed!
+
+      // Poll Expo receipts -> ticket-ok-1 becomes `receipt_ok`, ticket-dead-2 becomes `expired` & deactivates subscription!
+      const recStats = await pollExpoPushReceipts(sql, { adapter: liveAdapter });
+      expect(recStats.checked).toBe(2);
+      expect(recStats.receipt_ok).toBe(1);
+      expect(recStats.expired).toBe(1);
+
+      const [deadSub] = await sql`
+        select active, last_error from push_subscription where endpoint = 'ExponentPushToken[BatchAReceiptDead]'
+      `;
+      expect(deadSub?.["active"]).toBe(false);
+      expect(deadSub?.["last_error"]).toBe("DeviceNotRegistered");
+
+      // Student A1 opens the timetable notice -> POST /api/push-ack transitions accepted/receipt_ok jobs -> `observed`!
+      const ackRes = await mobilePost("push-ack", { message_id: timetableMsgId }, tokenA1);
+      expect(ackRes.status).toBe(200);
+      expect(ackRes.json.observed).toBe(3); // web/ok + web/transient + expo ok
+
+      // Admin diagnostics view shows accurate states, masked tokens, and NEVER leaks secrets or full tokens!
+      const diag = await webGet("push-delivery-status", ownerCookie);
+      expect(diag.status).toBe(200);
+      const diagText = JSON.stringify(diag.json);
+      expect(diagText).not.toContain("BatchAOptedInValid");
+      expect(diagText).not.toContain("SECRET_EXPO_TOKEN_NEVER_LEAK");
+      expect(diagText).not.toContain(vapid.privateKey);
+      expect(diagText).not.toContain(kOk.p256dh);
+      expect(diagText).not.toContain(kOk.auth);
+
+      const finalStates = await sql`
+        select endpoint, status, attempts, receipt_status from push_delivery_job where message_id = ${timetableMsgId}
+      `;
+      const byEp = Object.fromEntries(finalStates.map((r) => [String(r["endpoint"]), r]));
+      expect(byEp[`${baseFixtureUrl}/webpush/ok`]?.["status"]).toBe("observed");
+      expect(byEp[`${baseFixtureUrl}/webpush/transient`]?.["status"]).toBe("observed");
+      expect(Number(byEp[`${baseFixtureUrl}/webpush/transient`]?.["attempts"])).toBe(2);
+      expect(byEp[`${baseFixtureUrl}/webpush/gone`]?.["status"]).toBe("expired");
+      expect(byEp["ExponentPushToken[BatchAOptedInValid]"]?.["status"]).toBe("observed");
+      expect(byEp["ExponentPushToken[BatchAOptedInValid]"]?.["receipt_status"]).toBe("ok");
+      expect(byEp["ExponentPushToken[BatchAReceiptDead]"]?.["status"]).toBe("expired");
+      expect(byEp["ExponentPushToken[BatchARateLimitExhaust]"]?.["status"]).toBe("failed");
+      expect(Number(byEp["ExponentPushToken[BatchARateLimitExhaust]"]?.["attempts"])).toBe(3);
+    } finally {
+      await new Promise<void>((resolve) => fixture.close(() => resolve()));
+    }
   });
 });

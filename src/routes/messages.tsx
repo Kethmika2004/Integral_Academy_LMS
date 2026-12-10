@@ -52,6 +52,9 @@ function MessagesPage() {
       const res = await call<GroupMessagesData>(q);
       setThread(res);
       setThreadError("");
+      if (!silent && noticeId) {
+        void call("push-ack", { message_id: noticeId }).catch(() => {});
+      }
       if (!silent) refreshGroups();
     } catch (e) {
       setThread(null);

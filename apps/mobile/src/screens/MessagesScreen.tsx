@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { apiCall } from "../api";
 import { explainError, makeWords, type Lang } from "../i18n";
+import { registerForMobileBatchPush } from "../pushClient";
 import type { Palette } from "../theme";
 import type { GroupItem, GroupMessagesData, NotificationItem, NotificationsData } from "../types";
 
@@ -84,6 +85,9 @@ export function MessagesScreen({
         const res = await apiCall<GroupMessagesData>(apiUrl, query, token);
         setActiveGroup(res);
         setTab("groups");
+        if (noticeId) {
+          void apiCall(apiUrl, "push-ack", token, { message_id: noticeId }).catch(() => {});
+        }
       } catch (e) {
         setError(
           e instanceof Error && e.message === "denied"
@@ -137,17 +141,32 @@ export function MessagesScreen({
           ),
         );
       } else {
+        const reg = await registerForMobileBatchPush(dev);
+        if (!reg.granted) {
+          setPushNotice(
+            w(
+              "Phone notification permission was declined. You can still read all batch announcements right here in the app.",
+              "දුරකථන දැනුම්දීම් අවසරය ප්‍රතික්ෂේප විය. සියලු කණ්ඩායම් නිවේදන ඇප් තුළ මෙහි කියවිය හැක.",
+            ),
+          );
+          return;
+        }
         await apiCall(apiUrl, "push-subscribe", token, {
-          endpoint: `expo-local://${platform}/${dev}`,
-          platform,
+          endpoint: reg.endpoint,
+          platform: reg.platform,
           device_id: dev,
         });
         setPushRegistered(true);
         setPushNotice(
-          w(
-            "Batch alerts registered for this device (neutral lock-screen text; auto-cleared on logout).",
-            "මෙම දුරකථනය සඳහා කණ්ඩායම් දැනුම්දීම් සක්‍රිය කළා (පිටවීමේදී ඉවත් වේ).",
-          ),
+          reg.isRealExpoToken
+            ? w(
+                "Expo push alerts enabled for this phone (neutral lock-screen text; auto-cleared on logout).",
+                "මෙම දුරකථනය සඳහා Expo push දැනුම්දීම් සක්‍රිය කළා (පිටවීමේදී ඉවත් වේ).",
+              )
+            : w(
+                "Batch alerts registered in local mode (install an EAS dev build with FCM/APNs for locked-screen background push).",
+                "කණ්ඩායම් දැනුම්දීම් දේශීය මාදිලියේ ලියාපදිංචි කළා.",
+              ),
         );
       }
       await loadAll();
