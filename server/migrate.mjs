@@ -531,6 +531,82 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(15)`;
       }
+      if (!(await tx`select version from academy_migration where version=16`).length) {
+        await tx.unsafe(`
+          CREATE TABLE IF NOT EXISTS daily_question (
+            id serial PRIMARY KEY,
+            scheduled_date date NOT NULL UNIQUE,
+            status text NOT NULL DEFAULT 'published' CHECK(status IN ('draft','published','archived')),
+            topic text NOT NULL DEFAULT 'Integration',
+            difficulty text NOT NULL DEFAULT 'challenge' CHECK(difficulty IN ('foundation','standard','challenge')),
+            title_en text NOT NULL DEFAULT '',
+            title_si text NOT NULL DEFAULT '',
+            prompt_en text NOT NULL,
+            prompt_si text NOT NULL DEFAULT '',
+            equation_latex text NOT NULL DEFAULT '',
+            notation_hint_en text NOT NULL DEFAULT '',
+            notation_hint_si text NOT NULL DEFAULT '',
+            hint_en text NOT NULL DEFAULT '',
+            hint_si text NOT NULL DEFAULT '',
+            answer_key text NOT NULL,
+            accepted_forms_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            solution_en text NOT NULL DEFAULT '',
+            solution_si text NOT NULL DEFAULT '',
+            solution_released boolean NOT NULL DEFAULT false,
+            linked_post_id int REFERENCES community_post ON DELETE SET NULL,
+            is_fixture boolean NOT NULL DEFAULT false,
+            created_by bigint REFERENCES account,
+            updated_by bigint REFERENCES account,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE TABLE IF NOT EXISTS daily_question_attempt (
+            id serial PRIMARY KEY,
+            question_id int NOT NULL REFERENCES daily_question(id) ON DELETE RESTRICT,
+            scheduled_date date NOT NULL,
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            idempotency_key text NOT NULL,
+            attempt_number int NOT NULL CHECK(attempt_number >= 1),
+            is_first_attempt boolean NOT NULL DEFAULT false,
+            is_live_day boolean NOT NULL DEFAULT false,
+            submitted_raw text NOT NULL,
+            evaluated_value double precision,
+            is_correct boolean NOT NULL,
+            earned_tick boolean NOT NULL DEFAULT false,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            UNIQUE(question_id, student, idempotency_key)
+          );
+          CREATE UNIQUE INDEX IF NOT EXISTS daily_question_first_attempt_uidx
+            ON daily_question_attempt(question_id, student)
+            WHERE is_first_attempt = true;
+          CREATE UNIQUE INDEX IF NOT EXISTS daily_question_tick_uidx
+            ON daily_question_attempt(student, scheduled_date)
+            WHERE earned_tick = true;
+          CREATE INDEX IF NOT EXISTS daily_question_attempt_student_date_idx
+            ON daily_question_attempt(student, scheduled_date);
+          CREATE TABLE IF NOT EXISTS daily_month_closure (
+            month_key text PRIMARY KEY CHECK(month_key ~ '^\\d{4}-\\d{2}$'),
+            year int NOT NULL,
+            month int NOT NULL CHECK(month BETWEEN 1 AND 12),
+            winning_count int NOT NULL DEFAULT 0 CHECK(winning_count >= 0),
+            winner_count int NOT NULL DEFAULT 0 CHECK(winner_count >= 0),
+            finalized_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE TABLE IF NOT EXISTS daily_monthly_badge (
+            id serial PRIMARY KEY,
+            month_key text NOT NULL REFERENCES daily_month_closure(month_key) ON DELETE CASCADE,
+            year int NOT NULL,
+            month int NOT NULL CHECK(month BETWEEN 1 AND 12),
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            qualifying_count int NOT NULL CHECK(qualifying_count > 0),
+            awarded_at timestamptz NOT NULL DEFAULT now(),
+            UNIQUE(month_key, student)
+          );
+          CREATE INDEX IF NOT EXISTS daily_monthly_badge_student_idx
+            ON daily_monthly_badge(student, year desc, month desc);
+        `);
+        await tx`insert into academy_migration(version) values(16)`;
+      }
     });
   } finally {
     await sql.end();

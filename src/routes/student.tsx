@@ -8,6 +8,7 @@ import { isFirstReturn } from "@/lib/motion";
 import { useAcademy } from "@/lib/demo";
 import { Graph } from "@/components/ia/VelocityGraph";
 import { TopThreeStrip } from "@/components/ia/TopThreeStrip";
+import { DailyChallengeWorkspace } from "@/components/ia/DailyChallengeWorkspace";
 import { CommunityFeed } from "@/components/ia/CommunityFeed";
 import { MathsTutor, openTutorProblem } from "@/components/ia/MathsTutor";
 import { useWords } from "@/components/ia/Forms";
@@ -27,7 +28,8 @@ function Student() {
       </div>
       <h1>{t("feed")}</h1>
       <TopThreeStrip />
-      <div className="workspaceGrid animate-rise">
+      <DailyChallengeWorkspace />
+      <div className="workspaceGrid animate-rise mt-6">
         <article className="card challenge">
           <div className="eyebrow">{t("mechanics")}</div>
           <h2>{t("problem")}</h2>

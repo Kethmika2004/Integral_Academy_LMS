@@ -12,6 +12,12 @@ import {
 } from "./discovery.mjs";
 import { tutorAction } from "./tutor.mjs";
 import { getPublicContent, publicContentAdminAction, servePublicAsset } from "./public-content.mjs";
+import {
+  dailyQuestionAdminAction,
+  getDailyCalendar,
+  getPublicDailyQuestion,
+  submitDailyAttempt,
+} from "./daily-question.mjs";
 import { digest } from "./security.mjs";
 let connection;
 const db = () => {
@@ -109,6 +115,12 @@ const publicContentPostActions = [
   "public-content-discard",
   "public-content-asset",
 ];
+const dailyAdminGetActions = ["admin-daily-questions"];
+const dailyAdminPostActions = [
+  "admin-daily-question-save",
+  "admin-daily-question-status",
+  "admin-daily-finalize-month",
+];
 const tutorGetActions = ["tutor-threads", "tutor-thread", "tutor-source-open", "admin-tutor-data"];
 const tutorPostActions = [
   "tutor-ask",
@@ -170,6 +182,9 @@ export async function api(req) {
         const preview = url.searchParams.get("preview") === "1";
         return json(await getPublicContent(sql, { preview, user: a }));
       }
+      if (action === "daily-today") {
+        return json(await getPublicDailyQuestion(sql, { user: a }));
+      }
       if (action.startsWith("public-asset/")) {
         return await servePublicAsset(sql, action.slice("public-asset/".length), a);
       }
@@ -213,6 +228,16 @@ export async function api(req) {
         return json(await tutorAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (publicContentGetActions.includes(action))
         return json(await publicContentAdminAction(sql, action, Object.fromEntries(url.searchParams), a));
+      if (action === "daily-calendar")
+        return json(
+          await getDailyCalendar(sql, {
+            user: a,
+            month: url.searchParams.get("month") || "",
+            selectedDate: url.searchParams.get("date") || "",
+          }),
+        );
+      if (dailyAdminGetActions.includes(action))
+        return json(await dailyQuestionAdminAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (discoveryGetActions.includes(action))
         return json(await discoveryAdminAction(sql, action, Object.fromEntries(url.searchParams), a));
       throw new Problem(404, "missing");
@@ -289,6 +314,12 @@ export async function api(req) {
     if (tutorPostActions.includes(action)) return json(await tutorAction(sql, action, b, a));
     if (publicContentPostActions.includes(action))
       return json(await publicContentAdminAction(sql, action, b, a));
+    if (action === "daily-submit") {
+      const outcome = await submitDailyAttempt(sql, { user: a, body: b });
+      return json(outcome.body, outcome.status);
+    }
+    if (dailyAdminPostActions.includes(action))
+      return json(await dailyQuestionAdminAction(sql, action, b, a));
     if (discoveryPostActions.includes(action))
       return json(await discoveryAdminAction(sql, action, b, a));
     return json(await school(sql, action, b, a));

@@ -95,6 +95,18 @@ export function AccountScreen({ mode }: { mode: Mode }) {
                 token,
               });
               if (res.next) {
+                if (mode === "login" && res.next === "/student" && typeof window !== "undefined") {
+                  const rawNext = new URLSearchParams(window.location.search).get("next") || "";
+                  // Allow only safe in-app relative paths under /student (never external URLs or protocol-relative paths)
+                  if (
+                    rawNext.startsWith("/student") &&
+                    !rawNext.startsWith("//") &&
+                    !/[\r\n\\]/.test(rawNext)
+                  ) {
+                    location.assign(rawNext);
+                    return;
+                  }
+                }
                 location.assign(res.next);
                 return;
               }

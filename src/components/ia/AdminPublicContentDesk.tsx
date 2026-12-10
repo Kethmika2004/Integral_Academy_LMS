@@ -6,6 +6,7 @@ import {
   type PublicAcademyContent,
 } from "@/lib/client";
 import { useAcademy } from "@/lib/demo";
+import { AdminDailyQuestionDesk } from "./AdminDailyQuestionDesk";
 import { useWords } from "./Forms";
 
 async function fileToBase64(file: File): Promise<{ image: string; mime: string }> {
@@ -827,6 +828,9 @@ export function AdminPublicContentDesk() {
           </div>
         ))}
       </div>
+
+      {/* Authoritative Daily Question & Monthly Badge Desk (PostgreSQL) */}
+      <AdminDailyQuestionDesk />
 
       {/* Question of the Day Schedule (Asia/Colombo) */}
       <details className="rounded-xl border border-border bg-secondary/25 p-3">

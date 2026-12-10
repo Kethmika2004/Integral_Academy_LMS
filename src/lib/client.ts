@@ -11,6 +11,22 @@ export async function call<T = Record<string, string>>(action: string, data?: un
   if (!response.ok) throw Error(value.error || "unavailable");
   return value;
 }
+
+export async function callRaw<T = Record<string, unknown>>(
+  action: string,
+  data?: unknown,
+): Promise<{ ok: boolean; status: number; data: T }> {
+  const response = await fetch("/api/" + action, {
+    method: data === undefined ? "GET" : "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    ...(data === undefined
+      ? {}
+      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),
+  });
+  const value = (await response.json().catch(() => ({}))) as T;
+  return { ok: response.ok, status: response.status, data: value };
+}
 export type Viewer = { name: string; role: string; login: string };
 export type Month = {
   id: number;
@@ -158,6 +174,16 @@ export type ProfileMilestone = {
   target: number;
   earned_at: string | null;
 };
+export type MonthlySolverBadge = {
+  id: string;
+  month_key: string;
+  year: number;
+  month: number;
+  qualifying_count: number;
+  title_en: string;
+  title_si: string;
+  awarded_at: string;
+};
 export type ProfileData = {
   profile: {
     name: string;
@@ -171,6 +197,7 @@ export type ProfileData = {
   topic_radar_ready: boolean;
   topic_accuracy: ProfileTopicAccuracy[];
   milestones: ProfileMilestone[];
+  monthly_solver_badges?: MonthlySolverBadge[];
 };
 export type LeaderboardEntry = {
   rank: number;
@@ -543,11 +570,165 @@ export type PublicAcademyContent = {
   whatsapp_group_url: string;
   whatsapp_channel_url: string;
 };
+export type DailyAttemptStatus =
+  | "unattempted"
+  | "first_attempt_correct"
+  | "practice_solved"
+  | "attempted";
+
+export type DailyAttemptItem = {
+  id: number;
+  attempt_number: number;
+  is_first_attempt: boolean;
+  is_live_day: boolean;
+  submitted_raw: string;
+  is_correct: boolean;
+  earned_tick: boolean;
+  created_at: string;
+};
+
+export type DailyStudentProgress = {
+  status: DailyAttemptStatus;
+  attempt_count: number;
+  earned_tick: boolean;
+  first_attempt_correct: boolean;
+  solved_in_practice: boolean;
+  latest_attempts: DailyAttemptItem[];
+};
+
+export type DailyChallengePublic = {
+  id: number;
+  scheduled_date: string;
+  is_today: boolean;
+  is_live_day: boolean;
+  is_archived: boolean;
+  topic: string;
+  difficulty: "foundation" | "standard" | "challenge";
+  title_en: string;
+  title_si: string;
+  prompt_en: string;
+  prompt_si: string;
+  equation_latex: string;
+  notation_hint_en: string;
+  notation_hint_si: string;
+  hint_en: string;
+  hint_si: string;
+  solution_released: boolean;
+  solution_en: string;
+  solution_si: string;
+  post_id: number | null;
+  my_progress: DailyStudentProgress | null;
+};
+
+export type DailyCalendarDay = {
+  date: string;
+  day: number;
+  is_today: boolean;
+  is_future: boolean;
+  selectable: boolean;
+  state: DailyAttemptStatus | "unscheduled" | "future";
+  question_id: number | null;
+  topic: string;
+  difficulty: string;
+};
+
+export type DailyCalendarData = {
+  today_colombo: string;
+  month_key: string;
+  year: number;
+  month: number;
+  month_status: "in_progress" | "closed";
+  selected_date: string;
+  days: DailyCalendarDay[];
+  summary: {
+    first_attempt_solves: number;
+    practice_solves: number;
+    attempted_days: number;
+    scheduled_days: number;
+  };
+  my_badge: (Omit<MonthlySolverBadge, "id"> & { id?: string }) | null;
+  month_winners: {
+    label: string;
+    is_me: boolean;
+    is_private: boolean;
+    qualifying_count: number;
+  }[];
+  selected_question: DailyChallengePublic | null;
+};
+
+export type DailySubmitResult = {
+  ok: boolean;
+  error?: string;
+  format_code?: string;
+  attempt_consumed: boolean;
+  idempotent_replay?: boolean;
+  question_id?: number;
+  scheduled_date?: string;
+  attempt_id?: number;
+  attempt_number?: number;
+  is_first_attempt?: boolean;
+  is_live_day?: boolean;
+  is_correct?: boolean;
+  earned_tick?: boolean;
+  status?: DailyAttemptStatus;
+  my_progress?: DailyStudentProgress;
+  month_first_attempt_solves?: number;
+  feedback_en?: string;
+  feedback_si?: string;
+  message_en?: string;
+  message_si?: string;
+  solution_released?: boolean;
+  solution_en?: string;
+  solution_si?: string;
+};
+
+export type AdminDailyQuestionRow = {
+  id: number;
+  scheduled_date: string;
+  status: "draft" | "published" | "archived";
+  topic: string;
+  difficulty: "foundation" | "standard" | "challenge";
+  title_en: string;
+  title_si: string;
+  prompt_en: string;
+  prompt_si: string;
+  equation_latex: string;
+  notation_hint_en: string;
+  notation_hint_si: string;
+  hint_en: string;
+  hint_si: string;
+  answer_key: string;
+  accepted_forms: string[];
+  solution_en: string;
+  solution_si: string;
+  solution_released: boolean;
+  linked_post_id: number | null;
+  is_fixture: boolean;
+  attempt_count: number;
+  tick_count: number;
+};
+
+export type AdminDailyQuestionsData = {
+  today_colombo: string;
+  questions: AdminDailyQuestionRow[];
+  closures: {
+    month_key: string;
+    year: number;
+    month: number;
+    winning_count: number;
+    winner_count: number;
+    finalized_at: string;
+  }[];
+};
+
 export type PublicContentResponse = {
   mode: "published" | "preview";
   content: PublicAcademyContent;
   daily_question?: DailyQuestionScheduleItem | null;
   daily_question_date?: string;
+  daily_challenge?: DailyChallengePublic | null;
+  daily_challenge_date?: string;
+  viewer_role?: string | null;
   classes?: PublicClassSummary[];
   published_at: string | null;
   has_unpublished_draft: boolean;

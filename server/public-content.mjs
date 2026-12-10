@@ -5,6 +5,7 @@
 
 import { Problem, requireValue, text } from "./accounts.mjs";
 import { profileImageBytes } from "./papers.mjs";
+import { getPublicDailyQuestion } from "./daily-question.mjs";
 
 const ALLOWED_WA_HOSTS = new Set([
   "chat.whatsapp.com",
@@ -371,6 +372,7 @@ export async function getPublicContent(sql, { preview = false, user = null } = {
     activeContent.daily_questions,
     colomboDate,
   );
+  const dailyToday = await getPublicDailyQuestion(sql, { user });
   // Strip raw daily_questions schedule (which may contain future dates or unreleased solutions) from public payload
   const { daily_questions: _omittedDailySchedule, ...publicSafeContent } = activeContent;
   // Also return non-sensitive active public class catalog rows (batch + course) so the Classes catalog remains available
@@ -389,6 +391,9 @@ export async function getPublicContent(sql, { preview = false, user = null } = {
     content: publicSafeContent,
     daily_question: dailyQuestion,
     daily_question_date: colomboDate,
+    daily_challenge: dailyToday.question,
+    daily_challenge_date: dailyToday.today_colombo,
+    viewer_role: dailyToday.viewer_role,
     classes,
     published_at: row.published_at ?? null,
     has_unpublished_draft: preview ? Boolean(row.has_unpublished_draft) : false,

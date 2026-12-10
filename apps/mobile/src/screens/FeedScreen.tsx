@@ -13,6 +13,7 @@ import {
 import { apiCall } from "../api";
 import { AcademyAvatar } from "../components/BrandMark";
 import { CommunityComposerModal } from "../components/CommunityComposerModal";
+import { MobileDailyCalendar } from "../components/MobileDailyCalendar";
 import { VelocitySvg } from "../components/MathSvg";
 import { PostMediaView } from "../components/PostMediaView";
 import { PostThreadModal } from "../components/PostThreadModal";
@@ -139,6 +140,9 @@ export function FeedScreen({
           </View>
         </View>
       )}
+
+      {/* Question of the Day & LeetCode-Style Monthly Calendar */}
+      <MobileDailyCalendar apiUrl={apiUrl} token={token} lang={lang} palette={palette} />
 
       {/* Featured Velocity–Time Challenge */}
       <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>

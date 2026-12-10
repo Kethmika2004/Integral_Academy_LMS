@@ -401,6 +401,7 @@ export function ProfileScreen({
             </View>
             <View style={{ gap: 8, marginTop: 10 }}>
               {milestones.map((m) => {
+                const isMonthly = m.code.startsWith("monthly_solver_");
                 const pct = m.target > 0 ? Math.min(100, Math.round((m.progress / m.target) * 100)) : 0;
                 return (
                   <View
@@ -409,18 +410,18 @@ export function ProfileScreen({
                       styles.topicRow,
                       {
                         backgroundColor: m.earned ? palette.pillBg : palette.bgSoft,
-                        borderColor: m.earned ? palette.primary : palette.border,
+                        borderColor: isMonthly ? palette.warm : m.earned ? palette.primary : palette.border,
                       },
                     ]}
                   >
                     <View style={styles.rowBetween}>
                       <Text style={{ color: palette.text, fontWeight: "700", fontSize: 13, flex: 1 }}>
-                        {m.earned ? "✓ " : "○ "}
+                        {isMonthly ? "🏆 " : m.earned ? "✓ " : "○ "}
                         {w(m.title_en, m.title_si)}
                       </Text>
                       <Text
                         style={{
-                          color: m.earned ? palette.primary : palette.muted,
+                          color: isMonthly ? palette.warm : m.earned ? palette.primary : palette.muted,
                           fontWeight: "800",
                           fontSize: 11.5,
                         }}

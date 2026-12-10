@@ -1,5 +1,6 @@
 import { PNG } from "pngjs";
 import { Problem, requireValue, text } from "./accounts.mjs";
+import { getStudentMonthlyBadges } from "./daily-question.mjs";
 
 const posId = (v) => {
   const n = Number(v);
@@ -885,6 +886,19 @@ export async function papersAction(sql, action, b, user) {
       };
     });
     const progressSummary = buildStudentProgressSummary(formattedMarks, endorsedRow?.c || 0);
+    const monthlySolverBadges = await getStudentMonthlyBadges(sql, user.id);
+    const badgeMilestones = monthlySolverBadges.map((b) => ({
+      id: b.id,
+      code: `monthly_solver_${b.month_key}`,
+      title_en: b.title_en,
+      title_si: b.title_si,
+      description_en: `Earned ${b.qualifying_count} first-attempt daily ${b.qualifying_count === 1 ? "solve" : "solves"} in ${b.month_key}.`,
+      description_si: `${b.month_key} මාසයේ පළමු උත්සාහයෙන් ගැටලු ${b.qualifying_count}ක් නිවැරදිව විසඳා දිනාගත් පදක්කම.`,
+      earned: true,
+      progress: b.qualifying_count,
+      target: b.qualifying_count,
+      earned_at: b.awarded_at,
+    }));
     return {
       profile: {
         name: acct.name,
@@ -896,6 +910,8 @@ export async function papersAction(sql, action, b, user) {
       },
       marks: formattedMarks,
       ...progressSummary,
+      milestones: [...badgeMilestones, ...(progressSummary.milestones || [])],
+      monthly_solver_badges: monthlySolverBadges,
     };
   }
 

@@ -70,6 +70,36 @@ export async function apiCall<T = Record<string, unknown>>(
   return data;
 }
 
+export async function apiCallRaw<T = Record<string, unknown>>(
+  baseUrl: string,
+  action: string,
+  token: string | null,
+  body?: unknown,
+): Promise<{ ok: boolean; status: number; data: T }> {
+  const headers: Record<string, string> = {
+    "x-ia-client": "mobile",
+    "cache-control": "no-store",
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/${action}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers,
+      cache: "no-store",
+      credentials: "omit",
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new Error("network");
+  }
+
+  const data = (await res.json().catch(() => ({}))) as T;
+  return { ok: res.ok, status: res.status, data };
+}
+
 /**
  * Downloads a private paper or marking scheme PDF directly into memory (no FileSystem cache or Downloads!).
  * Enforces server-side authorization and strict no-store cache headers.
