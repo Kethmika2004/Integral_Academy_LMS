@@ -510,6 +510,18 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(13)`;
       }
+      if (!(await tx`select version from academy_migration where version=14`).length) {
+        await tx.unsafe(`
+          ALTER TABLE math_discovery_source ADD COLUMN IF NOT EXISTS last_successful_fetch_at timestamptz;
+          ALTER TABLE math_discovery_source ADD COLUMN IF NOT EXISTS last_successful_count int NOT NULL DEFAULT 0;
+          ALTER TABLE math_discovery_item ADD COLUMN IF NOT EXISTS missing_upstream boolean NOT NULL DEFAULT false;
+          ALTER TABLE math_discovery_item ADD COLUMN IF NOT EXISTS last_seen_at timestamptz NOT NULL DEFAULT now();
+          UPDATE math_discovery_item
+          SET status = 'pending', missing_upstream = true
+          WHERE status = 'removed_upstream';
+        `);
+        await tx`insert into academy_migration(version) values(14)`;
+      }
     });
   } finally {
     await sql.end();

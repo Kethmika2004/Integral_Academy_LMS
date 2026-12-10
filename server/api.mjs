@@ -5,7 +5,11 @@ import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
 import { communityAction, publicPostView, servePostMedia } from "./community.mjs";
 import { messagingAction } from "./messaging.mjs";
 import { startPushDeliveryWorker, stopPushDeliveryWorker } from "./push-worker.mjs";
-import { discoveryAdminAction } from "./discovery.mjs";
+import {
+  discoveryAdminAction,
+  startDiscoveryRefreshWorker,
+  stopDiscoveryRefreshWorker,
+} from "./discovery.mjs";
 import { tutorAction } from "./tutor.mjs";
 import { getPublicContent, publicContentAdminAction, servePublicAsset } from "./public-content.mjs";
 import { digest } from "./security.mjs";
@@ -14,11 +18,13 @@ const db = () => {
   if (!connection) {
     connection = database();
     startPushDeliveryWorker(connection);
+    startDiscoveryRefreshWorker(connection);
   }
   return connection;
 };
 export async function closeDb() {
   stopPushDeliveryWorker();
+  stopDiscoveryRefreshWorker();
   if (connection) {
     const active = connection;
     connection = undefined;

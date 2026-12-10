@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { migrate } from "../../server/migrate.mjs";
 import { database } from "../../server/local.mjs";
 import { authenticator, newSecret, passwordHash } from "../../server/security.mjs";
+import { startDiscoveryRefreshWorker, stopDiscoveryRefreshWorker } from "../../server/discovery.mjs";
 
 process.env["IA_PG_DATABASE"] = "integral_test_discovery";
 
@@ -83,6 +84,8 @@ describe("External Mathematics Content Discovery — approved sources, safe fetc
   let fixtureServer: ReturnType<typeof createServer>;
   let fixtureBase = "";
   let includeSecondRssItem = true;
+  let atomStage: 1 | 2 | 3 = 1;
+  let atomRequestCount = 0;
 
   beforeAll(async () => {
     await migrate("integral_test_discovery");
@@ -221,6 +224,65 @@ describe("External Mathematics Content Discovery — approved sources, safe fetc
         return;
       }
 
+      if (path === "/atom.xml") {
+        atomRequestCount += 1;
+        if (atomStage === 3) {
+          res.writeHead(503, { "content-type": "text/plain" });
+          res.end("Upstream Atom feed temporarily unavailable");
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/atom+xml; charset=utf-8" });
+        if (atomStage === 1) {
+          res.end(`<?xml version="1.0" encoding="utf-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <title>NRICH Combined Maths Problems</title>
+              <id>urn:nrich:maths:feed</id>
+              <updated>2026-12-09T09:00:00Z</updated>
+              <entry>
+                <id>atom-prob-0</id>
+                <title>Problem 0: Equilibrium of a Ladder on Rough Ground</title>
+                <link rel="alternate" href="https://nrich.maths.org/problems/ladder-equilibrium" />
+                <author><name>NRICH Cambridge</name></author>
+                <published>2026-12-07T08:00:00Z</published>
+                <summary>Friction and moments problem for A/L Applied Mathematics.</summary>
+              </entry>
+              <entry>
+                <id>atom-prob-a</id>
+                <title>Problem A: Projectile Range on an Inclined Plane</title>
+                <link rel="alternate" href="https://nrich.maths.org/problems/inclined-projectile?utm_medium=atom#part1" />
+                <author><name>NRICH Cambridge</name></author>
+                <published>2026-12-08T10:30:00Z</published>
+                <summary>Finding the launch angle that maximizes range up an inclined plane.</summary>
+              </entry>
+            </feed>`);
+          return;
+        }
+        // Stage 2: Rolling Atom feed — Problem A has rolled off; Problem B has arrived!
+        res.end(`<?xml version="1.0" encoding="utf-8"?>
+          <feed xmlns="http://www.w3.org/2005/Atom">
+            <title>NRICH Combined Maths Problems</title>
+            <id>urn:nrich:maths:feed</id>
+            <updated>2026-12-10T09:00:00Z</updated>
+            <entry>
+              <id>atom-prob-0</id>
+              <title>Problem 0: Equilibrium of a Ladder on Rough Ground</title>
+              <link rel="alternate" href="https://nrich.maths.org/problems/ladder-equilibrium" />
+              <author><name>NRICH Cambridge</name></author>
+              <published>2026-12-07T08:00:00Z</published>
+              <summary>Friction and moments problem for A/L Applied Mathematics.</summary>
+            </entry>
+            <entry>
+              <id>atom-prob-b</id>
+              <title>Problem B: Substitution Trick for Rational Trigonometric Integrals</title>
+              <link rel="alternate" href="https://nrich.maths.org/problems/weierstrass-substitution?ref=feed" />
+              <author><name>Dr. Emily Carter</name></author>
+              <published>2026-12-10T07:15:00Z</published>
+              <summary>Using t = tan(x/2) cleanly on A/L Pure Mathematics integration questions.</summary>
+            </entry>
+          </feed>`);
+        return;
+      }
+
       res.writeHead(404);
       res.end();
     });
@@ -231,6 +293,7 @@ describe("External Mathematics Content Discovery — approved sources, safe fetc
   });
 
   afterAll(async () => {
+    stopDiscoveryRefreshWorker();
     await new Promise<void>((resolve) => fixtureServer.close(() => resolve()));
     if (closeDb) await closeDb();
     if (sql) await sql.end();
@@ -386,14 +449,16 @@ describe("External Mathematics Content Discovery — approved sources, safe fetc
     const feedB = await mobileGet("feed?sort=recommended", tokenB);
     expect(feedB.json.posts.some((p: { id: number }) => p.id === approvedPostId)).toBe(false);
 
-    // Upstream item removal: remove `mit-vec-2` from RSS and re-import -> pending item marked `removed_upstream` without breaking feed!
+    // Rolling-feed retention: remove `mit-vec-2` from RSS and re-import -> pending item STAYS `pending` (reviewable!) with `missing_upstream = true`!
     includeSecondRssItem = false;
     const imp3 = await webPost("discovery-import", { source_id: srcHealthy.json.id }, ownerCookie);
-    expect(imp3.json.results[0]).toMatchObject({ status: "ok", removed: 1 });
+    expect(imp3.json.results[0]).toMatchObject({ status: "ok", missing_upstream: 1 });
     const queueAfterRemove = await webGet("admin-discovery-data", ownerCookie);
-    expect(
-      queueAfterRemove.json.items.find((i: { source_item_id: string }) => i.source_item_id === "mit-vec-2").status,
-    ).toBe("removed_upstream");
+    const vanishedVec = queueAfterRemove.json.items.find(
+      (i: { source_item_id: string }) => i.source_item_id === "mit-vec-2",
+    );
+    expect(vanishedVec.status).toBe("pending");
+    expect(vanishedVec.missing_upstream).toBe(true);
 
     // Teacher withdraws the approved item -> immediately disappears from Batch A student's feed!
     const withdrawRes = await webPost(
@@ -453,5 +518,182 @@ describe("External Mathematics Content Discovery — approved sources, safe fetc
     // Second item lacked a documented time window -> NO external popularity badge shown!
     expect(post2.source_badge).toBe("New from Quanta Math API");
     expect(post2.external_popularity_badge).toBe("");
+  });
+
+  it("3. Scheduled refresh automatically imports Problem B from an Atom 1.0 rolling feed, keeps rolled-off Problem A reviewable, and preserves approved posts & last successful snapshot on refresh failure", async () => {
+    atomStage = 1;
+    atomRequestCount = 0;
+
+    // Configure an approved Atom 1.0 source
+    const srcAtom = await webPost(
+      "discovery-source-save",
+      {
+        name: "NRICH Atom Feed",
+        kind: "atom",
+        feed_url: `${fixtureBase}/atom.xml`,
+        attribution: "University of Cambridge NRICH",
+        default_topic: "Mechanics",
+        default_language: "en",
+      },
+      ownerCookie,
+    );
+    expect(srcAtom.status).toBe(200);
+    const atomSourceId = Number(srcAtom.json.id);
+
+    // Response 1 (initial Atom feed): contains Problem 0 and Problem A
+    const initialImp = await webPost("discovery-import", { source_id: atomSourceId }, ownerCookie);
+    expect(initialImp.status).toBe(200);
+    expect(initialImp.json.results[0]).toMatchObject({ status: "ok", imported: 2, duplicates: 0 });
+
+    const q1 = await webGet("admin-discovery-data", ownerCookie);
+    const prob0 = q1.json.items.find((i: { source_item_id: string }) => i.source_item_id === "atom-prob-0");
+    const probA = q1.json.items.find((i: { source_item_id: string }) => i.source_item_id === "atom-prob-a");
+    expect(prob0).toBeTruthy();
+    expect(probA).toBeTruthy();
+    expect(probA.canonical_url).toBe("https://nrich.maths.org/problems/inclined-projectile");
+    expect(probA.author).toBe("NRICH Cambridge");
+    expect(probA.status).toBe("pending");
+    expect(probA.missing_upstream).toBe(false);
+
+    // Teacher approves Problem 0 into Batch A student feed (Problem A remains pending for later review)
+    const approve0 = await webPost(
+      "discovery-review",
+      {
+        id: prob0.id,
+        decision: "approve",
+        teaching_note: "Work through this ladder equilibrium question before Friday's mechanics class.",
+        topic: "Mechanics",
+        language: "en",
+        audience: "batch",
+        paper_batch: batchA,
+      },
+      ownerCookie,
+    );
+    expect(approve0.status).toBe(200);
+    const prob0PostId = Number(approve0.json.post_id);
+
+    // Response 2 (rolling Atom feed): Problem A disappears, Problem B appears!
+    // Run the scheduled refresh worker WITHOUT any teacher clicking Import.
+    atomStage = 2;
+    const reqBeforeScheduled = atomRequestCount;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("scheduled_refresh_tick_timeout")), 5000);
+        const started = startDiscoveryRefreshWorker(sql, {
+          intervalMs: 40,
+          forceInTest: true,
+          onTick: (res) => {
+            const atomTick = res.results.find((r) => r.source_id === atomSourceId);
+            if (atomTick && atomTick.status === "ok" && atomTick.imported >= 1) {
+              clearTimeout(timeout);
+              resolve();
+            }
+          },
+        });
+        expect(started).toBe(true);
+      });
+    } finally {
+      stopDiscoveryRefreshWorker();
+    }
+    expect(atomRequestCount).toBeGreaterThan(reqBeforeScheduled);
+
+    // Inspect review queue & source snapshot after scheduled refresh:
+    const q2 = await webGet("admin-discovery-data", ownerCookie);
+    const srcAfterStage2 = q2.json.sources.find((s: { id: number }) => s.id === atomSourceId);
+    const probAAfterRoll = q2.json.items.find((i: { source_item_id: string }) => i.source_item_id === "atom-prob-a");
+    const probB = q2.json.items.find((i: { source_item_id: string }) => i.source_item_id === "atom-prob-b");
+
+    // 1. Problem B was automatically imported into the private review queue without clicking Import
+    expect(probB).toBeTruthy();
+    expect(probB.title).toContain("Problem B");
+    expect(probB.canonical_url).toBe("https://nrich.maths.org/problems/weierstrass-substitution");
+    expect(probB.author).toBe("Dr. Emily Carter");
+    expect(probB.published_at).toBeTruthy();
+    expect(probB.status).toBe("pending");
+    expect(probB.missing_upstream).toBe(false);
+
+    // Problem B stays private until a teacher approves it
+    const feedBeforeApproveB = await mobileGet("feed?sort=recommended", tokenA);
+    expect(feedBeforeApproveB.json.posts.some((p: { title: string }) => p.title.includes("Problem B"))).toBe(false);
+
+    // 2. Problem A disappeared from the rolling feed, yet REMAINED available for teacher review!
+    expect(probAAfterRoll).toBeTruthy();
+    expect(probAAfterRoll.status).toBe("pending");
+    expect(probAAfterRoll.missing_upstream).toBe(true);
+
+    // Record last successful snapshot metadata before Response 3 fails
+    expect(srcAfterStage2.last_status).toBe("ok");
+    expect(srcAfterStage2.last_successful_fetch_at).toBeTruthy();
+    expect(srcAfterStage2.last_successful_count).toBe(2);
+    const savedLastSuccessAt = srcAfterStage2.last_successful_fetch_at;
+    const savedLastSuccessCount = srcAfterStage2.last_successful_count;
+
+    // Response 3 (source outage — HTTP 503): run scheduled refresh again and verify nothing breaks or disappears!
+    atomStage = 3;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("scheduled_failure_tick_timeout")), 5000);
+        const started = startDiscoveryRefreshWorker(sql, {
+          intervalMs: 40,
+          forceInTest: true,
+          onTick: (res) => {
+            const atomTick = res.results.find((r) => r.source_id === atomSourceId);
+            if (atomTick && atomTick.status === "error") {
+              clearTimeout(timeout);
+              resolve();
+            }
+          },
+        });
+        expect(started).toBe(true);
+      });
+    } finally {
+      stopDiscoveryRefreshWorker();
+    }
+
+    const q3 = await webGet("admin-discovery-data", ownerCookie);
+    const srcAfterFail = q3.json.sources.find((s: { id: number }) => s.id === atomSourceId);
+    const probAAfterFail = q3.json.items.find((i: { source_item_id: string }) => i.source_item_id === "atom-prob-a");
+    const probBAfterFail = q3.json.items.find((i: { source_item_id: string }) => i.source_item_id === "atom-prob-b");
+
+    // Source shows error status while strictly preserving last successful snapshot data!
+    expect(srcAfterFail.last_status).toBe("error");
+    expect(srcAfterFail.last_error).toBe("http_503");
+    expect(srcAfterFail.last_successful_fetch_at).toBe(savedLastSuccessAt);
+    expect(srcAfterFail.last_successful_count).toBe(savedLastSuccessCount);
+
+    // Queued items Problem A and Problem B remain intact and reviewable!
+    expect(probAAfterFail.status).toBe("pending");
+    expect(probAAfterFail.missing_upstream).toBe(true);
+    expect(probBAfterFail.status).toBe("pending");
+    expect(probBAfterFail.missing_upstream).toBe(false);
+
+    // Previously approved Problem 0 remains live in Batch A student's feed!
+    const feedAfterFail = await mobileGet("feed?sort=recommended", tokenA);
+    expect(feedAfterFail.status).toBe(200);
+    expect(feedAfterFail.json.posts.some((p: { id: number }) => p.id === prob0PostId)).toBe(true);
+
+    // Teacher can STILL approve rolled-off Problem A even after upstream outage, publishing it to Batch A!
+    const approveA = await webPost(
+      "discovery-review",
+      {
+        id: probAAfterFail.id,
+        decision: "approve",
+        teaching_note: "ආනත තල ප්‍රක්ෂිප්ත ගැටලුව — 2026 කණ්ඩායම සඳහා.",
+        topic: "Mechanics",
+        language: "both",
+        audience: "batch",
+        paper_batch: batchA,
+      },
+      ownerCookie,
+    );
+    expect(approveA.status).toBe(200);
+    const probAPostId = Number(approveA.json.post_id);
+
+    const feedAfterApproveA = await mobileGet("feed?sort=recommended", tokenA);
+    const postA = feedAfterApproveA.json.posts.find((p: { id: number }) => p.id === probAPostId);
+    expect(postA).toBeTruthy();
+    expect(postA.title).toContain("Problem A");
+    expect(postA.external_url).toBe("https://nrich.maths.org/problems/inclined-projectile");
+    expect(postA.source_badge).toBe("New from NRICH Atom Feed");
   });
 });

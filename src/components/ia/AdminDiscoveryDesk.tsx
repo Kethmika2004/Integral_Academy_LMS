@@ -14,6 +14,8 @@ type DiscoverySource = {
   default_language: "en" | "si" | "both";
   active: boolean;
   last_fetched_at: string | null;
+  last_successful_fetch_at: string | null;
+  last_successful_count: number;
   last_status: string;
   last_error: string;
 };
@@ -30,6 +32,8 @@ type DiscoveryItem = {
   author: string;
   published_at: string | null;
   imported_at: string;
+  last_seen_at?: string;
+  missing_upstream?: boolean;
   external_rank_label: string;
   external_rank_window: string;
   status: "pending" | "approved" | "dismissed" | "withdrawn" | "removed_upstream";
@@ -253,8 +257,15 @@ export function AdminDiscoveryDesk({
               </p>
               {s.last_status && (
                 <p className={s.last_status === "error" ? "font-semibold text-destructive" : "text-muted-foreground"}>
-                  {w("Last import", "අවසන් ආනයනය")}: {s.last_status}
+                  {w("Last refresh", "අවසන් යාවත්කාලීන කිරීම")}: {s.last_status}
                   {s.last_error ? ` (${s.last_error})` : ""}
+                </p>
+              )}
+              {s.last_successful_fetch_at && (
+                <p className="text-muted-foreground">
+                  {w("Last successful snapshot", "අවසන් සාර්ථක ආනයනය")}:{" "}
+                  {new Date(s.last_successful_fetch_at).toLocaleString()} ({s.last_successful_count}{" "}
+                  {w("items", "අයිතම")})
                 </p>
               )}
             </div>
@@ -310,6 +321,11 @@ export function AdminDiscoveryDesk({
                         {item.source_name} · {item.status}
                         {item.author ? ` · ${item.author}` : ""}
                       </p>
+                      {item.status === "pending" && item.missing_upstream && (
+                        <p className="mt-0.5 inline-flex rounded-full border border-warm/40 bg-warm/10 px-2 py-0.5 text-[11px] font-semibold text-warm">
+                          {w("Rolled off feed · still available for review", "පෝෂණයෙන් ඉවත් වුවත් සමාලෝචනය කළ හැක")}
+                        </p>
+                      )}
                       <h4 className="!my-0.5 text-sm font-bold text-foreground">{item.title}</h4>
                       <a
                         href={item.canonical_url}

@@ -284,52 +284,74 @@ export async function importDiscoverySources(sql, { sourceId = null, timeoutMs =
   for (const src of sources) {
     let imported = 0;
     let duplicates = 0;
-    let removed = 0;
+    let vanished = 0;
     try {
       const raw = await safeFetchApprovedFeed(src.feed_url, src.allowed_host, { timeoutMs, fetchImpl });
       const items = parseFeedDocument(src.kind, raw);
       const seenItemIds = new Set();
+      const seenCanonicalUrls = new Set();
 
       for (const item of items) {
         seenItemIds.add(item.source_item_id);
+        seenCanonicalUrls.add(item.canonical_url);
         const inserted = await sql`
           insert into math_discovery_item(
             source_id, source_item_id, canonical_url, title, summary, author,
-            published_at, imported_at, external_rank_label, external_rank_window,
+            published_at, imported_at, last_seen_at, missing_upstream,
+            external_rank_label, external_rank_window,
             status, selected_topic, selected_language
           )
           values(
             ${src.id}, ${item.source_item_id}, ${item.canonical_url}, ${item.title},
-            ${item.summary}, ${item.author}, ${item.published_at}, now(),
+            ${item.summary}, ${item.author}, ${item.published_at}, now(), now(), false,
             ${item.external_rank_label}, ${item.external_rank_window},
             'pending', ${src.default_topic || ""}, ${src.default_language || "en"}
           )
           on conflict do nothing
           returning id
         `;
-        if (inserted.length > 0) imported += 1;
-        else duplicates += 1;
+        if (inserted.length > 0) {
+          imported += 1;
+        } else {
+          duplicates += 1;
+          await sql`
+            update math_discovery_item
+            set missing_upstream = false, last_seen_at = now()
+            where source_id = ${src.id}
+              and (source_item_id = ${item.source_item_id} or canonical_url = ${item.canonical_url})
+          `;
+        }
       }
 
-      // Mark previously pending items that vanished from a healthy feed as removed_upstream
+      // Rolling-feed retention: when an unreviewed item disappears from a healthy feed,
+      // keep status = 'pending' so it remains available for teacher review, and flag missing_upstream = true.
       if (items.length > 0) {
         const pendingRows = await sql`
-          select id, source_item_id from math_discovery_item
+          select id, source_item_id, canonical_url, missing_upstream
+          from math_discovery_item
           where source_id = ${src.id} and status = 'pending'
         `;
         for (const p of pendingRows) {
-          if (!seenItemIds.has(p.source_item_id)) {
-            await sql`
-              update math_discovery_item set status = 'removed_upstream' where id = ${p.id}
-            `;
-            removed += 1;
+          if (!seenItemIds.has(p.source_item_id) && !seenCanonicalUrls.has(p.canonical_url)) {
+            if (!p.missing_upstream) {
+              await sql`
+                update math_discovery_item
+                set missing_upstream = true
+                where id = ${p.id}
+              `;
+              vanished += 1;
+            }
           }
         }
       }
 
       await sql`
         update math_discovery_source
-        set last_fetched_at = now(), last_status = 'ok', last_error = ''
+        set last_fetched_at = now(),
+            last_successful_fetch_at = now(),
+            last_successful_count = ${items.length},
+            last_status = 'ok',
+            last_error = ''
         where id = ${src.id}
       `;
       results.push({
@@ -338,11 +360,13 @@ export async function importDiscoverySources(sql, { sourceId = null, timeoutMs =
         status: "ok",
         imported,
         duplicates,
-        removed,
+        removed: vanished,
+        missing_upstream: vanished,
         error: "",
       });
     } catch (err) {
       const safeErr = String(err instanceof Error ? err.message : "import_failed").slice(0, 160);
+      // Preserve last_successful_fetch_at, last_successful_count, queued items, and approved posts!
       await sql`
         update math_discovery_source
         set last_fetched_at = now(), last_status = 'error', last_error = ${safeErr}
@@ -355,12 +379,55 @@ export async function importDiscoverySources(sql, { sourceId = null, timeoutMs =
         imported: 0,
         duplicates: 0,
         removed: 0,
+        missing_upstream: 0,
         error: safeErr,
       });
     }
   }
 
   return { ok: true, results };
+}
+
+// Guarded background scheduled refresh worker (auto-disabled under Vitest unless forceInTest is true)
+let discoveryWorkerTimer = null;
+let discoveryWorkerRunning = false;
+
+export function startDiscoveryRefreshWorker(
+  sql,
+  {
+    intervalMs = Number(process.env.IA_DISCOVERY_REFRESH_INTERVAL_MS || 1_800_000),
+    timeoutMs = 6000,
+    fetchImpl = globalThis.fetch,
+    forceInTest = false,
+    onTick = null,
+  } = {},
+) {
+  if (discoveryWorkerTimer) return false;
+  if (process.env.VITEST && !forceInTest) return false;
+  if (process.env.IA_DISCOVERY_AUTO_REFRESH === "0" && !forceInTest) return false;
+  const minInterval = forceInTest ? 20 : 60_000;
+  const safeInterval = Math.max(minInterval, Math.min(86_400_000, Number(intervalMs) || 1_800_000));
+  discoveryWorkerTimer = setInterval(async () => {
+    if (discoveryWorkerRunning) return;
+    discoveryWorkerRunning = true;
+    try {
+      const res = await importDiscoverySources(sql, { timeoutMs, fetchImpl });
+      if (typeof onTick === "function") onTick(res);
+    } catch {
+      // Non-fatal background refresh error; retried on next scheduled tick
+    } finally {
+      discoveryWorkerRunning = false;
+    }
+  }, safeInterval);
+  if (typeof discoveryWorkerTimer.unref === "function") discoveryWorkerTimer.unref();
+  return true;
+}
+
+export function stopDiscoveryRefreshWorker() {
+  if (discoveryWorkerTimer) {
+    clearInterval(discoveryWorkerTimer);
+    discoveryWorkerTimer = null;
+  }
 }
 
 export async function discoveryAdminAction(sql, action, b, user) {

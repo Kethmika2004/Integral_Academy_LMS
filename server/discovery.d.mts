@@ -29,9 +29,35 @@ export function importDiscoverySources(
     imported: number;
     duplicates: number;
     removed: number;
+    missing_upstream: number;
     error: string;
   }[];
 }>;
+
+export function startDiscoveryRefreshWorker(
+  sql: unknown,
+  opts?: {
+    intervalMs?: number;
+    timeoutMs?: number;
+    fetchImpl?: typeof fetch;
+    forceInTest?: boolean;
+    onTick?: ((res: {
+      ok: true;
+      results: {
+        source_id: number;
+        name: string;
+        status: "ok" | "error";
+        imported: number;
+        duplicates: number;
+        removed: number;
+        missing_upstream: number;
+        error: string;
+      }[];
+    }) => void) | null;
+  },
+): boolean;
+
+export function stopDiscoveryRefreshWorker(): void;
 
 export function discoveryAdminAction(
   sql: unknown,
