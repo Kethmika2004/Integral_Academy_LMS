@@ -139,7 +139,7 @@ export function TopicRadarChart({
             <div className="flex items-center justify-between gap-2 text-sm">
               <strong className="text-foreground">{t.topic}</strong>
               <span className="font-mono font-semibold text-primary">
-                {t.avg_pct}%
+                {t.earned_total}/{t.available_total} ({t.avg_pct}%)
               </span>
             </div>
             <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-border/60">

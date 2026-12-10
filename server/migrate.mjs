@@ -371,6 +371,21 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(8)`;
       }
+      if (!(await tx`select version from academy_migration where version=9`).length) {
+        await tx.unsafe(`
+          CREATE TABLE IF NOT EXISTS paper_mark_topic (
+            id serial PRIMARY KEY,
+            mark_id int NOT NULL REFERENCES paper_mark ON DELETE CASCADE,
+            topic text NOT NULL,
+            earned numeric(6,2) NOT NULL CHECK(earned >= 0),
+            available numeric(6,2) NOT NULL CHECK(available > 0 AND earned <= available),
+            UNIQUE(mark_id, topic)
+          );
+          ALTER TABLE mark_history ADD COLUMN IF NOT EXISTS old_topics text NOT NULL DEFAULT '';
+          ALTER TABLE mark_history ADD COLUMN IF NOT EXISTS new_topics text NOT NULL DEFAULT '';
+        `);
+        await tx`insert into academy_migration(version) values(9)`;
+      }
     });
   } finally {
     await sql.end();

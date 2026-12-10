@@ -227,6 +227,18 @@ function ProfilePage() {
                             `අවම සිසුන් ${m.cohort_min} දෙනෙකු ලකුණු ලැබූ පසු කණ්ඩායම් සාමාන්‍යය පෙන්වයි.`,
                           )}
                     </p>
+                    {m.topic_marks && m.topic_marks.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {m.topic_marks.map((tm) => (
+                          <span
+                            key={tm.topic}
+                            className="rounded-full border border-border bg-card px-2.5 py-0.5 text-xs font-medium"
+                          >
+                            {tm.topic}: {tm.earned}/{tm.available}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {m.note && <small>{m.note}</small>}
                   </article>
                 ))}

@@ -40,6 +40,7 @@ export function AdminPapersDesk({ months }: { months: Month[] }) {
   const { data, error, refresh } = useData<AdminPapersData>("admin-papers-data");
   const [notice, setNotice] = useState("");
   const [markStatus, setMarkStatus] = useState<"scored" | "absent" | "exempt" | "ungraded">("scored");
+  const [topicRows, setTopicRows] = useState<{ topic: string; earned: string; available: string }[]>([]);
   const [csvPaper, setCsvPaper] = useState("");
   const [csvText, setCsvText] = useState("");
   const [csvPreview, setCsvPreview] = useState<CsvPreview | null>(null);
@@ -527,14 +528,26 @@ export function AdminPapersDesk({ months }: { months: Month[] }) {
           <Submit
             label={w("Save mark", "ලකුණු සුරකින්න")}
             run={async (d) => {
+              const cleanedTopics =
+                markStatus === "scored"
+                  ? topicRows
+                      .filter((r) => r.topic.trim() || r.earned.trim() || r.available.trim())
+                      .map((r) => ({
+                        topic: r.topic.trim(),
+                        earned: Number(r.earned),
+                        available: Number(r.available),
+                      }))
+                  : [];
               await call("mark-save", {
                 paper: Number(d.get("paper")),
                 student_login: String(d.get("student_login") || ""),
                 status: String(d.get("status") || "scored"),
                 score: d.get("score") === "" ? null : Number(d.get("score")),
+                ...(cleanedTopics.length ? { topic_marks: cleanedTopics } : {}),
                 note: String(d.get("note") || ""),
                 reason: String(d.get("reason") || ""),
               });
+              setTopicRows([]);
               setNotice(w("Mark recorded in audit log.", "ලකුණු සටහන් කළා."));
               refresh();
             }}
@@ -581,14 +594,85 @@ export function AdminPapersDesk({ months }: { months: Month[] }) {
               </select>
             </label>
             {markStatus === "scored" && (
-              <Field
-                name="score"
-                type="number"
-                step="0.5"
-                min={0}
-                max={1000}
-                label={w("Score (0 is valid)", "ලකුණු (0 වලංගුයි)")}
-              />
+              <>
+                <Field
+                  name="score"
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  max={1000}
+                  required={topicRows.length === 0}
+                  label={
+                    topicRows.length > 0
+                      ? w("Total score (optional — auto-summed from topics if blank)", "මුළු ලකුණු (විකල්ප — මාතෘකා එකතුව ස්වයංක්‍රීයව)")
+                      : w("Score (0 is valid)", "ලකුණු (0 වලංගුයි)")
+                  }
+                />
+                <div className="space-y-2 rounded-xl border border-border bg-secondary/30 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-xs">
+                      {w("Optional per-topic marks (for mixed-topic papers)", "විකල්ප මාතෘකා අනුව ලකුණු (මිශ්‍ර ප්‍රශ්න පත්‍ර සඳහා)")}
+                    </strong>
+                    <button
+                      type="button"
+                      className="btn-ghost !px-2.5 !py-1 text-xs"
+                      onClick={() =>
+                        setTopicRows((rows) => [...rows, { topic: "", earned: "", available: "" }])
+                      }
+                    >
+                      + {w("Add topic", "මාතෘකාවක් එක් කරන්න")}
+                    </button>
+                  </div>
+                  {topicRows.map((row, idx) => (
+                    <div key={idx} className="grid grid-cols-12 items-center gap-2">
+                      <input
+                        className="col-span-5"
+                        placeholder={w("Topic (e.g. Mechanics)", "මාතෘකාව")}
+                        value={row.topic}
+                        onChange={(e) =>
+                          setTopicRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, topic: e.target.value } : r)),
+                          )
+                        }
+                      />
+                      <input
+                        className="col-span-3"
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        placeholder={w("Earned", "ලැබූ")}
+                        value={row.earned}
+                        onChange={(e) =>
+                          setTopicRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, earned: e.target.value } : r)),
+                          )
+                        }
+                      />
+                      <input
+                        className="col-span-3"
+                        type="number"
+                        step="0.5"
+                        min={0.5}
+                        placeholder={w("Out of", "උපරිම")}
+                        value={row.available}
+                        onChange={(e) =>
+                          setTopicRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, available: e.target.value } : r)),
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="col-span-1 text-xs font-bold text-destructive"
+                        aria-label={w("Remove topic row", "මාතෘකා පේළිය ඉවත් කරන්න")}
+                        onClick={() => setTopicRows((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
             <Field
               name="note"
@@ -752,6 +836,11 @@ export function AdminPapersDesk({ months }: { months: Month[] }) {
                   {m.status === "scored" ? `${m.score} / ${m.max_marks}` : statusName(m.status, w)} ·{" "}
                   {w("Updated by", "යාවත්කාලීන කළේ")} {m.updated_by_login} · {formatColombo(m.updated_at)}
                 </p>
+                {m.topic_marks && m.topic_marks.length > 0 && (
+                  <p className="mt-1 text-muted-foreground">
+                    {m.topic_marks.map((t) => `${t.topic}: ${t.earned}/${t.available}`).join(" · ")}
+                  </p>
+                )}
               </div>
             ))}
           </div>
@@ -772,6 +861,11 @@ export function AdminPapersDesk({ months }: { months: Month[] }) {
                   {h.new_status === "scored" ? h.new_score : statusName(h.new_status, w)} ·{" "}
                   {h.actor_login} · {formatColombo(h.created)}
                 </p>
+                {h.new_topics && h.new_topics.length > 0 && (
+                  <p className="text-muted-foreground">
+                    {h.new_topics.map((t) => `${t.topic}: ${t.earned}/${t.available}`).join(" · ")}
+                  </p>
+                )}
                 {h.reason && <small>{h.reason}</small>}
               </div>
             ))}

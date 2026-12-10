@@ -328,6 +328,11 @@ export function ProfileScreen({
                       {m.batch_title}
                       {m.topic ? ` · ${m.topic}` : ""}
                     </Text>
+                    {m.topic_marks && m.topic_marks.length > 0 && (
+                      <Text style={{ color: palette.primary, fontSize: 11, marginTop: 2 }}>
+                        {m.topic_marks.map((tm) => `${tm.topic} ${tm.earned}/${tm.available}`).join(" · ")}
+                      </Text>
+                    )}
                   </View>
                   <Text style={{ color: palette.primary, fontWeight: "800", fontSize: 14 }}>
                     {m.status === "scored" ? `${m.score}/${m.max_marks}` : m.status}
@@ -352,7 +357,9 @@ export function ProfileScreen({
                   >
                     <View style={styles.rowBetween}>
                       <Text style={{ color: palette.text, fontWeight: "700", fontSize: 13 }}>{t.topic}</Text>
-                      <Text style={{ color: palette.primary, fontWeight: "800", fontSize: 13 }}>{t.avg_pct}%</Text>
+                      <Text style={{ color: palette.primary, fontWeight: "800", fontSize: 13 }}>
+                        {t.earned_total}/{t.available_total} · {t.avg_pct}%
+                      </Text>
                     </View>
                     <View style={[styles.progressTrack, { backgroundColor: palette.border }]}>
                       <View

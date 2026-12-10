@@ -405,4 +405,247 @@ describe("Student Progress Profile — topic accuracy breakdown, milestones, unp
     expect((await mobileGet("profile-image/avatar", otherToken)).status).toBe(404);
     expect((await webGet("profile-image/avatar")).status).toBe(401);
   });
+
+  it("3. Records mixed-topic marks, aggregates weighted accuracy, audits corrections, preserves CSV/single-topic marks, and never infers from unbroken mixed totals", async () => {
+    const passHash = await passwordHash("MixedTopicPass2026!");
+    await sql`
+      insert into account(role, login, name, email, password, secret, verified)
+      values('student', 'IA-MIXED-1', 'Sahan Fernando', 'sahan@local.test', ${passHash}, null, true)
+    `;
+    const [stMixed] = await sql`select id from account where login = 'IA-MIXED-1'`;
+    const [owner] = await sql`select id from account where login = 'OWNER'`;
+    await sql`
+      insert into paper_batch_access(student, paper_batch, status, reviewer, reviewed)
+      values(${stMixed?.["id"]}, ${batchId}, 'approved', ${owner?.["id"]}, now())
+    `;
+
+    const mixedWeb = await webPost("login", { login: "IA-MIXED-1", password: "MixedTopicPass2026!" });
+    expect(mixedWeb.status).toBe(200);
+    const mixedCookie = cookieFrom(mixedWeb.res);
+
+    const mixedMob = await mobilePost("login", { login: "IA-MIXED-1", password: "MixedTopicPass2026!" });
+    expect(mixedMob.status).toBe(200);
+    const mixedToken = String(mixedMob.json.token);
+
+    // 1. Unbroken mixed-paper total MUST NOT infer any topic accuracy
+    const pUnbroken = await webPost(
+      "paper-create",
+      {
+        paper_batch: batchId,
+        title: "Term 1 Full Model Paper (Mechanics & Calculus)",
+        topic: "",
+        assessment_window: "Term 1",
+        max_marks: 100,
+        paper_pdf: makeMinimalPdfBase64("UNBROKEN"),
+        paper_filename: "unbroken.pdf",
+        paper_release_at: "2026-02-01T09:00",
+      },
+      ownerCookie,
+    );
+    expect(pUnbroken.status).toBe(200);
+    expect(
+      (
+        await webPost(
+          "mark-save",
+          { paper: pUnbroken.json.id, student_login: "IA-MIXED-1", status: "scored", score: 70 },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(200);
+
+    const unbrokenProf = await webGet("profile-data", mixedCookie);
+    expect(unbrokenProf.status).toBe(200);
+    expect(unbrokenProf.json.topic_accuracy).toEqual([]);
+    expect(unbrokenProf.json.topic_radar_ready).toBe(false);
+
+    // 2. Acceptance test: Paper A (Mechanics 8/10, Calculus 6/20) & Paper B (Mechanics 12/30)
+    const paperA = await webPost(
+      "paper-create",
+      {
+        paper_batch: batchId,
+        title: "Paper A — Mixed Paper",
+        topic: "Mixed",
+        assessment_window: "Term 1",
+        max_marks: 30,
+        paper_pdf: makeMinimalPdfBase64("PA"),
+        paper_filename: "paper-a.pdf",
+        paper_release_at: "2026-02-05T09:00",
+      },
+      ownerCookie,
+    );
+    const paperB = await webPost(
+      "paper-create",
+      {
+        paper_batch: batchId,
+        title: "Paper B — Mixed Assessment",
+        topic: "Mixed",
+        assessment_window: "Term 1",
+        max_marks: 30,
+        paper_pdf: makeMinimalPdfBase64("PB"),
+        paper_filename: "paper-b.pdf",
+        paper_release_at: "2026-02-10T09:00",
+      },
+      ownerCookie,
+    );
+    const paperUnpublished = await webPost(
+      "paper-create",
+      {
+        paper_batch: batchId,
+        title: "Paper Future — Unpublished Mixed",
+        topic: "Mixed",
+        assessment_window: "Term 2",
+        max_marks: 40,
+        paper_pdf: makeMinimalPdfBase64("PFUT"),
+        paper_filename: "paper-fut.pdf",
+        paper_release_at: "2027-07-01T09:00",
+      },
+      ownerCookie,
+    );
+    expect(paperA.status).toBe(200);
+    expect(paperB.status).toBe(200);
+    expect(paperUnpublished.status).toBe(200);
+
+    // Paper A: 8/10 Mechanics + 6/20 Calculus (score auto-computed = 14)
+    expect(
+      (
+        await webPost(
+          "mark-save",
+          {
+            paper: paperA.json.id,
+            student_login: "IA-MIXED-1",
+            status: "scored",
+            topic_marks: [
+              { topic: "Mechanics", earned: 8, available: 10 },
+              { topic: "Calculus", earned: 6, available: 20 },
+            ],
+          },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(200);
+
+    // Paper B: 12/30 Mechanics
+    expect(
+      (
+        await webPost(
+          "mark-save",
+          {
+            paper: paperB.json.id,
+            student_login: "IA-MIXED-1",
+            status: "scored",
+            score: 12,
+            topic_marks: [{ topic: "Mechanics", earned: 12, available: 30 }],
+          },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(200);
+
+    // Unpublished future paper with Mechanics 38/40 must NEVER leak into profile accuracy
+    expect(
+      (
+        await webPost(
+          "mark-save",
+          {
+            paper: paperUnpublished.json.id,
+            student_login: "IA-MIXED-1",
+            status: "scored",
+            score: 38,
+            topic_marks: [{ topic: "Mechanics", earned: 38, available: 40 }],
+          },
+          ownerCookie,
+        )
+      ).status,
+    ).toBe(200);
+
+    const beforeWeb = await webGet("profile-data", mixedCookie);
+    const beforeMob = await mobileGet("profile-data", mixedToken);
+    expect(beforeWeb.status).toBe(200);
+    expect(beforeMob.status).toBe(200);
+    expect(beforeWeb.json.topic_accuracy).toEqual(beforeMob.json.topic_accuracy);
+    expect(beforeWeb.json.topic_radar_ready).toBe(true);
+
+    const mechBefore = beforeWeb.json.topic_accuracy.find((t: { topic: string }) => t.topic === "Mechanics");
+    const calcBefore = beforeWeb.json.topic_accuracy.find((t: { topic: string }) => t.topic === "Calculus");
+    expect(mechBefore).toMatchObject({ earned_total: 20, available_total: 40, avg_pct: 50, papers_counted: 2 });
+    expect(calcBefore).toMatchObject({ earned_total: 6, available_total: 20, avg_pct: 30, papers_counted: 1 });
+
+    // 3. Correct Paper B to 15/30: missing reason rejected (400), with reason succeeds (200)
+    const noReason = await webPost(
+      "mark-save",
+      {
+        paper: paperB.json.id,
+        student_login: "IA-MIXED-1",
+        status: "scored",
+        score: 15,
+        topic_marks: [{ topic: "Mechanics", earned: 15, available: 30 }],
+      },
+      ownerCookie,
+    );
+    expect(noReason.status).toBe(400);
+    expect(noReason.json.error).toBe("reason");
+
+    const corrected = await webPost(
+      "mark-save",
+      {
+        paper: paperB.json.id,
+        student_login: "IA-MIXED-1",
+        status: "scored",
+        score: 15,
+        topic_marks: [{ topic: "Mechanics", earned: 15, available: 30 }],
+        reason: "Re-marked Q3 force diagram",
+      },
+      ownerCookie,
+    );
+    expect(corrected.status).toBe(200);
+
+    const afterWeb = await webGet("profile-data", mixedCookie);
+    const afterMob = await mobileGet("profile-data", mixedToken);
+    expect(afterWeb.json.topic_accuracy).toEqual(afterMob.json.topic_accuracy);
+
+    const mechAfter = afterWeb.json.topic_accuracy.find((t: { topic: string }) => t.topic === "Mechanics");
+    const calcAfter = afterWeb.json.topic_accuracy.find((t: { topic: string }) => t.topic === "Calculus");
+    expect(mechAfter).toMatchObject({ earned_total: 23, available_total: 40, avg_pct: 57.5, papers_counted: 2 });
+    expect(calcAfter).toMatchObject({ earned_total: 6, available_total: 20, avg_pct: 30, papers_counted: 1 });
+
+    // Verify correction audit history records old_topics & new_topics
+    const adminData = await webGet("admin-papers-data", ownerCookie);
+    const histEntry = adminData.json.markHistory.find(
+      (h: { student_login: string; paper: number; reason: string }) =>
+        h.student_login === "IA-MIXED-1" && h.paper === paperB.json.id && h.reason === "Re-marked Q3 force diagram",
+    );
+    expect(histEntry).toBeTruthy();
+    expect(histEntry.old_score).toBe(12);
+    expect(histEntry.new_score).toBe(15);
+    expect(histEntry.old_topics).toEqual([{ topic: "Mechanics", earned: 12, available: 30 }]);
+    expect(histEntry.new_topics).toEqual([{ topic: "Mechanics", earned: 15, available: 30 }]);
+
+    // 4. Legacy CSV import & genuinely single-topic paper continue working seamlessly
+    const paperSingle = await webPost(
+      "paper-create",
+      {
+        paper_batch: batchId,
+        title: "Paper C — Trig Identities",
+        topic: "Trigonometry",
+        assessment_window: "Term 1",
+        max_marks: 50,
+        paper_pdf: makeMinimalPdfBase64("PC"),
+        paper_filename: "paper-c.pdf",
+        paper_release_at: "2026-02-15T09:00",
+      },
+      ownerCookie,
+    );
+    expect(paperSingle.status).toBe(200);
+    const csv = "IA-MIXED-1,scored,40,Strong trig identities";
+    expect((await webPost("marks-csv-preview", { paper: paperSingle.json.id, csv }, ownerCookie)).status).toBe(200);
+    expect((await webPost("marks-csv-commit", { paper: paperSingle.json.id, csv }, ownerCookie)).status).toBe(200);
+
+    const finalProf = await webGet("profile-data", mixedCookie);
+    const trig = finalProf.json.topic_accuracy.find((t: { topic: string }) => t.topic === "Trigonometry");
+    expect(trig).toMatchObject({ earned_total: 40, available_total: 50, avg_pct: 80, papers_counted: 1 });
+    // Paper A & Paper B mixed topics remain unaffected
+    expect(
+      finalProf.json.topic_accuracy.find((t: { topic: string }) => t.topic === "Mechanics"),
+    ).toMatchObject({ earned_total: 23, available_total: 40, avg_pct: 57.5 });
+  });
 });

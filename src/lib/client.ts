@@ -113,11 +113,17 @@ export type PapersData = {
   batches: StudentPaperBatch[];
   papers: StudentPaperItem[];
 };
+export type TopicMarkItem = {
+  topic: string;
+  earned: number;
+  available: number;
+};
 export type ProfileMark = {
   id: number;
   paper_id: number;
   paper_title: string;
   topic?: string;
+  topic_marks?: TopicMarkItem[];
   batch_title: string;
   assessment_window: string;
   paper_release_at: string;
@@ -133,6 +139,8 @@ export type ProfileMark = {
 };
 export type ProfileTopicAccuracy = {
   topic: string;
+  earned_total: number;
+  available_total: number;
   avg_pct: number;
   papers_counted: number;
   best_pct: number;
@@ -273,6 +281,7 @@ export type AdminPapersData = {
     paper_title: string;
     max_marks: number;
     updated_by_login: string;
+    topic_marks?: TopicMarkItem[];
   }[];
   markHistory: {
     id: number;
@@ -281,6 +290,8 @@ export type AdminPapersData = {
     old_score: number | null;
     new_status: string;
     new_score: number | null;
+    old_topics?: TopicMarkItem[];
+    new_topics?: TopicMarkItem[];
     reason: string;
     created: string;
     student_login: string;

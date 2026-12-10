@@ -32,6 +32,7 @@ export const TABLE_ORDER = [
   "paper_batch_history",
   "paper",
   "paper_mark",
+  "paper_mark_topic",
   "mark_history",
   "community_post",
   "community_reply",

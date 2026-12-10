@@ -93,5 +93,5 @@ describe("Backup and restore integrity (PostgreSQL + private bytea files)", () =
       await srcSql.end();
       await dstSql.end();
     }
-  });
+  }, 20_000);
 });

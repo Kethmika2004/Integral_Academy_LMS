@@ -218,11 +218,18 @@ export type NotificationsData = {
   items: NotificationItem[];
 };
 
+export type TopicMarkItem = {
+  topic: string;
+  earned: number;
+  available: number;
+};
+
 export type ProfileMark = {
   id: number;
   paper_id: number;
   paper_title: string;
   topic?: string;
+  topic_marks?: TopicMarkItem[];
   batch_title: string;
   max_marks: number;
   status: "scored" | "absent" | "exempt" | "ungraded";
@@ -233,6 +240,8 @@ export type ProfileMark = {
 
 export type ProfileTopicAccuracy = {
   topic: string;
+  earned_total: number;
+  available_total: number;
   avg_pct: number;
   papers_counted: number;
   best_pct: number;

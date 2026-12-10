@@ -107,6 +107,14 @@ CREATE TABLE IF NOT EXISTS paper_mark (
  updated_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE(paper, student)
 );
+CREATE TABLE IF NOT EXISTS paper_mark_topic (
+ id serial PRIMARY KEY,
+ mark_id int NOT NULL REFERENCES paper_mark ON DELETE CASCADE,
+ topic text NOT NULL,
+ earned numeric(6,2) NOT NULL CHECK(earned >= 0),
+ available numeric(6,2) NOT NULL CHECK(available > 0 AND earned <= available),
+ UNIQUE(mark_id, topic)
+);
 CREATE TABLE IF NOT EXISTS mark_history (
  id serial PRIMARY KEY,
  mark_id int NOT NULL REFERENCES paper_mark,
@@ -117,6 +125,8 @@ CREATE TABLE IF NOT EXISTS mark_history (
  old_score numeric(6,2),
  new_status text NOT NULL,
  new_score numeric(6,2),
+ old_topics text NOT NULL DEFAULT '',
+ new_topics text NOT NULL DEFAULT '',
  reason text NOT NULL DEFAULT '',
  created timestamptz NOT NULL DEFAULT now()
 );

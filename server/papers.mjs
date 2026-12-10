@@ -201,12 +201,57 @@ async function evaluateCsv(sql, paperId, rawCsv) {
   };
 }
 
-async function saveMarkRow(tx, { paperId, studentId, status, score, note, actorId, reason }) {
+function parseTopicMarks(raw, maxMarks, status) {
+  if (raw === undefined || raw === null) return null;
+  requireValue(Array.isArray(raw), 400, "invalid");
+  if (raw.length === 0) return [];
+  requireValue(status === "scored", 400, "invalid");
+  requireValue(raw.length <= 20, 400, "invalid");
+
+  const seen = new Set();
+  const list = [];
+  let availSum = 0;
+  for (const item of raw) {
+    requireValue(item && typeof item === "object", 400, "invalid");
+    const topic = text(item.topic, 80);
+    const key = topic.toLowerCase();
+    requireValue(!seen.has(key), 400, "invalid");
+    seen.add(key);
+
+    const available = Number(item.available);
+    const earned = Number(item.earned);
+    requireValue(Number.isFinite(available) && available > 0 && available <= maxMarks, 400, "invalid");
+    requireValue(Number.isFinite(earned) && earned >= 0 && earned <= available, 400, "invalid");
+
+    const roundedAvail = Math.round(available * 100) / 100;
+    const roundedEarned = Math.round(earned * 100) / 100;
+    availSum += roundedAvail;
+    list.push({ topic, earned: roundedEarned, available: roundedAvail });
+  }
+  requireValue(availSum <= Number(maxMarks) + 0.001, 400, "invalid");
+  return list;
+}
+
+async function saveMarkRow(tx, { paperId, studentId, status, score, note, actorId, reason, topicMarks = null }) {
   const [prev] = await tx`
     select id, status, score from paper_mark
     where paper = ${paperId} and student = ${studentId}
     for update
   `;
+  const prevTopics = prev
+    ? await tx`
+        select topic, earned, available
+        from paper_mark_topic
+        where mark_id = ${prev.id}
+        order by id asc
+      `
+    : [];
+  const oldTopicsNormalized = prevTopics.map((t) => ({
+    topic: t.topic,
+    earned: Number(t.earned),
+    available: Number(t.available),
+  }));
+
   let markId;
   if (prev) {
     const [updated] = await tx`
@@ -224,16 +269,40 @@ async function saveMarkRow(tx, { paperId, studentId, status, score, note, actorI
     `;
     markId = inserted.id;
   }
+
+  let newTopicsNormalized = oldTopicsNormalized;
+  if (status !== "scored") {
+    await tx`delete from paper_mark_topic where mark_id = ${markId}`;
+    newTopicsNormalized = [];
+  } else if (topicMarks !== null) {
+    await tx`delete from paper_mark_topic where mark_id = ${markId}`;
+    for (const tm of topicMarks) {
+      await tx`
+        insert into paper_mark_topic(mark_id, topic, earned, available)
+        values(${markId}, ${tm.topic}, ${tm.earned}, ${tm.available})
+      `;
+    }
+    newTopicsNormalized = topicMarks;
+  }
+
   await tx`
-    insert into mark_history(mark_id, paper, student, actor, old_status, old_score, new_status, new_score, reason)
+    insert into mark_history(
+      mark_id, paper, student, actor, old_status, old_score, new_status, new_score,
+      old_topics, new_topics, reason
+    )
     values(
       ${markId}, ${paperId}, ${studentId}, ${actorId},
       ${prev?.status ?? null}, ${prev?.score ?? null},
-      ${status}, ${score}, ${reason}
+      ${status}, ${score},
+      ${oldTopicsNormalized.length ? JSON.stringify(oldTopicsNormalized) : ""},
+      ${newTopicsNormalized.length ? JSON.stringify(newTopicsNormalized) : ""},
+      ${reason}
     )
   `;
   return markId;
 }
+
+const MIXED_TOPIC_MARKERS = /\b(mixed|mixed topics|full paper|model paper|term exam|combined maths|general|all topics)\b/i;
 
 const TOPIC_RULES = [
   ["Integration", /\b(integrat|integral|area under|definite|indefinite|by parts|substitution)\b/i],
@@ -245,14 +314,20 @@ const TOPIC_RULES = [
   ["Statistics", /\b(statist|probabilit|permutation|combination|variance|mean|distribution)\b/i],
 ];
 
+/**
+ * Resolves a whole-paper single topic tag ONLY when the paper is genuinely single-topic.
+ * Returns null for unbroken mixed-topic papers so accuracy is NEVER inferred from a mixed total.
+ */
 export function resolvePaperTopic(explicitTopic, paperTitle = "") {
   const clean = typeof explicitTopic === "string" ? explicitTopic.trim().slice(0, 80) : "";
-  if (clean) return clean;
-  const title = String(paperTitle || "");
-  for (const [label, pattern] of TOPIC_RULES) {
-    if (pattern.test(title)) return label;
+  if (clean) {
+    if (MIXED_TOPIC_MARKERS.test(clean)) return null;
+    return clean;
   }
-  return "Combined Maths";
+  const title = String(paperTitle || "");
+  if (!title || MIXED_TOPIC_MARKERS.test(title)) return null;
+  const matched = TOPIC_RULES.filter(([, pattern]) => pattern.test(title)).map(([label]) => label);
+  return matched.length === 1 ? matched[0] : null;
 }
 
 export function buildStudentProgressSummary(releasedMarks, endorsedRepliesCount = 0) {
@@ -260,20 +335,43 @@ export function buildStudentProgressSummary(releasedMarks, endorsedRepliesCount 
     (m) => m.status === "scored" && m.percentage !== null && Number.isFinite(Number(m.percentage)),
   );
   const byTopic = new Map();
-  for (const m of scored) {
-    const topic = resolvePaperTopic(m.topic, m.paper_title);
-    const pct = Number(m.percentage);
-    const entry = byTopic.get(topic) || { sum: 0, count: 0, best: -1, latest: pct };
-    entry.sum += pct;
+  const recordSlice = (topic, earned, available) => {
+    if (!topic || available <= 0) return;
+    const pct = (earned / available) * 100;
+    const entry = byTopic.get(topic) || {
+      earnedTotal: 0,
+      availableTotal: 0,
+      count: 0,
+      best: -1,
+      latest: pct,
+    };
+    entry.earnedTotal += earned;
+    entry.availableTotal += available;
     entry.count += 1;
     if (pct > entry.best) entry.best = pct;
     entry.latest = pct;
     byTopic.set(topic, entry);
+  };
+
+  for (const m of scored) {
+    if (Array.isArray(m.topic_marks) && m.topic_marks.length > 0) {
+      for (const tm of m.topic_marks) {
+        recordSlice(tm.topic, Number(tm.earned), Number(tm.available));
+      }
+    } else {
+      const singleTopic = resolvePaperTopic(m.paper_topic ?? m.topic, m.paper_title);
+      if (singleTopic && m.score !== null && Number(m.max_marks) > 0) {
+        recordSlice(singleTopic, Number(m.score), Number(m.max_marks));
+      }
+    }
   }
+
   const topicAccuracy = [...byTopic.entries()]
     .map(([topic, s]) => ({
       topic,
-      avg_pct: Math.round((s.sum / s.count) * 10) / 10,
+      earned_total: Math.round(s.earnedTotal * 100) / 100,
+      available_total: Math.round(s.availableTotal * 100) / 100,
+      avg_pct: Math.round((s.earnedTotal / s.availableTotal) * 1000) / 10,
       papers_counted: s.count,
       best_pct: Math.round(s.best * 10) / 10,
       latest_pct: Math.round(s.latest * 10) / 10,
@@ -365,7 +463,7 @@ export function buildStudentProgressSummary(releasedMarks, endorsedRepliesCount 
   ];
 
   return {
-    topic_radar_ready: scoredCount >= 2,
+    topic_radar_ready: scoredCount >= 2 && topicAccuracy.length >= 1,
     topic_accuracy: topicAccuracy,
     milestones,
   };
@@ -729,35 +827,63 @@ export async function papersAction(sql, action, b, user) {
         and p.paper_release_at <= now()
       order by p.paper_release_at asc, p.id asc
     `;
+    const markIds = marks.map((m) => m.id);
+    const topicMarkRows = markIds.length
+      ? await sql`
+          select mark_id, topic, earned, available
+          from paper_mark_topic
+          where mark_id = any(${markIds})
+          order by id asc
+        `
+      : [];
+    const topicMarksByMark = new Map();
+    for (const tm of topicMarkRows) {
+      const list = topicMarksByMark.get(tm.mark_id) || [];
+      list.push({
+        topic: tm.topic,
+        earned: Number(tm.earned),
+        available: Number(tm.available),
+      });
+      topicMarksByMark.set(tm.mark_id, list);
+    }
+
     const [endorsedRow] = await sql`
       select count(*)::int as c
       from community_reply
       where author = ${user.id} and endorsed = true and status = 'published'
     `;
-    const formattedMarks = marks.map((m) => ({
-      id: m.id,
-      paper_id: m.paper_id,
-      paper_title: m.paper_title,
-      topic: resolvePaperTopic(m.paper_topic, m.paper_title),
-      batch_title: m.batch_title,
-      assessment_window: m.assessment_window,
-      paper_release_at: m.paper_release_at,
-      max_marks: Number(m.max_marks),
-      status: m.status,
-      score: m.score !== null && m.score !== undefined ? Number(m.score) : null,
-      percentage:
-        m.status === "scored" && m.score !== null
-          ? Math.round((Number(m.score) / Number(m.max_marks)) * 1000) / 10
-          : null,
-      note: m.note,
-      updated_at: m.updated_at,
-      batch_avg_pct:
-        m.batch_avg_pct !== null && m.batch_avg_pct !== undefined
-          ? Number(m.batch_avg_pct)
-          : null,
-      cohort_min: Number(m.cohort_min),
-      cohort_eligible: Number(m.scored_count) >= Number(m.cohort_min),
-    }));
+    const formattedMarks = marks.map((m) => {
+      const topicMarks = topicMarksByMark.get(m.id) || [];
+      const singleTopic = resolvePaperTopic(m.paper_topic, m.paper_title);
+      return {
+        id: m.id,
+        paper_id: m.paper_id,
+        paper_title: m.paper_title,
+        paper_topic: m.paper_topic || "",
+        topic: topicMarks.length
+          ? topicMarks.map((t) => t.topic).join(" · ")
+          : singleTopic || "",
+        topic_marks: topicMarks,
+        batch_title: m.batch_title,
+        assessment_window: m.assessment_window,
+        paper_release_at: m.paper_release_at,
+        max_marks: Number(m.max_marks),
+        status: m.status,
+        score: m.score !== null && m.score !== undefined ? Number(m.score) : null,
+        percentage:
+          m.status === "scored" && m.score !== null
+            ? Math.round((Number(m.score) / Number(m.max_marks)) * 1000) / 10
+            : null,
+        note: m.note,
+        updated_at: m.updated_at,
+        batch_avg_pct:
+          m.batch_avg_pct !== null && m.batch_avg_pct !== undefined
+            ? Number(m.batch_avg_pct)
+            : null,
+        cohort_min: Number(m.cohort_min),
+        cohort_eligible: Number(m.scored_count) >= Number(m.cohort_min),
+      };
+    });
     const progressSummary = buildStudentProgressSummary(formattedMarks, endorsedRow?.c || 0);
     return {
       profile: {
@@ -894,9 +1020,25 @@ export async function papersAction(sql, action, b, user) {
       order by pm.updated_at desc, pm.id desc
       limit 400
     `;
+    const adminMarkIds = marks.map((m) => m.id);
+    const adminTopicRows = adminMarkIds.length
+      ? await sql`
+          select mark_id, topic, earned, available
+          from paper_mark_topic
+          where mark_id = any(${adminMarkIds})
+          order by id asc
+        `
+      : [];
+    const adminTopicsByMark = new Map();
+    for (const tm of adminTopicRows) {
+      const list = adminTopicsByMark.get(tm.mark_id) || [];
+      list.push({ topic: tm.topic, earned: Number(tm.earned), available: Number(tm.available) });
+      adminTopicsByMark.set(tm.mark_id, list);
+    }
     const markHistory = await sql`
       select
-        h.id, h.paper, h.old_status, h.old_score, h.new_status, h.new_score, h.reason, h.created,
+        h.id, h.paper, h.old_status, h.old_score, h.new_status, h.new_score,
+        h.old_topics, h.new_topics, h.reason, h.created,
         s.login as student_login, s.name as student_name,
         act.login as actor_login, p.title as paper_title
       from mark_history h
@@ -921,11 +1063,14 @@ export async function papersAction(sql, action, b, user) {
         ...m,
         score: m.score !== null && m.score !== undefined ? Number(m.score) : null,
         max_marks: Number(m.max_marks),
+        topic_marks: adminTopicsByMark.get(m.id) || [],
       })),
       markHistory: markHistory.map((h) => ({
         ...h,
         old_score: h.old_score !== null && h.old_score !== undefined ? Number(h.old_score) : null,
         new_score: h.new_score !== null && h.new_score !== undefined ? Number(h.new_score) : null,
+        old_topics: h.old_topics ? JSON.parse(h.old_topics) : [],
+        new_topics: h.new_topics ? JSON.parse(h.new_topics) : [],
       })),
     };
   }
@@ -1089,7 +1234,25 @@ export async function papersAction(sql, action, b, user) {
     `;
     requireValue(student, 404, "missing");
 
-    const { status, score } = parseMarkValue(b.status, b.score, paperRow.max_marks);
+    const rawStatus = String(b.status || "");
+    const topicMarks = parseTopicMarks(b.topic_marks, Number(paperRow.max_marks), rawStatus);
+    const rawScore =
+      rawStatus === "scored" &&
+      (b.score === undefined || b.score === null || b.score === "") &&
+      topicMarks &&
+      topicMarks.length > 0
+        ? Math.round(topicMarks.reduce((s, tm) => s + tm.earned, 0) * 100) / 100
+        : b.score;
+    const { status, score } = parseMarkValue(rawStatus, rawScore, paperRow.max_marks);
+    if (topicMarks && topicMarks.length > 0) {
+      const earnedSum = topicMarks.reduce((s, tm) => s + tm.earned, 0);
+      const availSum = topicMarks.reduce((s, tm) => s + tm.available, 0);
+      requireValue(earnedSum <= Number(score) + 0.001, 400, "invalid");
+      if (Math.abs(availSum - Number(paperRow.max_marks)) < 0.01) {
+        requireValue(Math.abs(earnedSum - Number(score)) < 0.01, 400, "invalid");
+      }
+    }
+
     const note = typeof b.note === "string" ? b.note.trim().slice(0, 300) : "";
     const reason = typeof b.reason === "string" ? b.reason.trim().slice(0, 300) : "";
 
@@ -1106,6 +1269,7 @@ export async function papersAction(sql, action, b, user) {
         note,
         actorId: user.id,
         reason: prev ? reason : reason || "Initial entry",
+        topicMarks,
       });
       return { ok: true };
     });
