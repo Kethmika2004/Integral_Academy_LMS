@@ -15,6 +15,7 @@ import { ProfileScreen } from "./src/screens/ProfileScreen";
 import {
   clearSessionToken,
   loadApiBaseUrl,
+  loadOrCreateDeviceId,
   loadSessionToken,
   saveApiBaseUrl,
   saveSessionToken,
@@ -27,13 +28,21 @@ type TabId = "feed" | "classes" | "papers" | "messages" | "profile";
 function parseDeepLink(url: string | null): {
   paperId?: number;
   groupId?: number;
+  noticeId?: number;
   authIntent?: { mode: "verify" | "reset"; token: string };
 } {
   if (!url) return {};
   const paperMatch = url.match(/papers\/(\d+)/i);
   if (paperMatch) return { paperId: Number(paperMatch[1]) };
-  const groupMatch = url.match(/messages\/(\d+)/i);
-  if (groupMatch) return { groupId: Number(groupMatch[1]) };
+  const noticeMatch = url.match(/[?&]notice=(\d+)/i);
+  const parsedNotice = noticeMatch ? Number(noticeMatch[1]) : undefined;
+  const groupMatch = url.match(/messages\/(\d+)/i) || url.match(/messages\?[^#]*group=(\d+)/i);
+  if (groupMatch) {
+    return {
+      groupId: Number(groupMatch[1]),
+      ...(parsedNotice ? { noticeId: parsedNotice } : {}),
+    };
+  }
   const authMatch = url.match(/\/(verify|reset)(?:[#?].*?(?:token=)?([^&\s]+))?/i);
   if (authMatch) {
     const mode = authMatch[1].toLowerCase() as "verify" | "reset";
@@ -64,6 +73,8 @@ export default function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [deepLinkPaperId, setDeepLinkPaperId] = useState<number | null>(null);
   const [initialGroupId, setInitialGroupId] = useState<number | null>(null);
+  const [initialNoticeId, setInitialNoticeId] = useState<number | null>(null);
+  const [deviceId, setDeviceId] = useState<string>("");
   const [authIntent, setAuthIntent] = useState<{ mode: "verify" | "reset"; token: string } | null>(null);
   const [tutorOpen, setTutorOpen] = useState(false);
   const [tutorCtx, setTutorCtx] = useState<{ contextKey: string; postId: number | null; title: string }>({
@@ -82,6 +93,8 @@ export default function App() {
       try {
         const savedUrl = (await loadApiBaseUrl()) || defaultApiBaseUrl();
         if (active) setApiUrl(savedUrl);
+        const devId = await loadOrCreateDeviceId();
+        if (active) setDeviceId(devId);
 
         try {
           const b = await apiCall<Brand>(savedUrl, "brand", null);
@@ -123,12 +136,14 @@ export default function App() {
         setTab("papers");
       } else if (parsed.groupId) {
         setInitialGroupId(parsed.groupId);
+        setInitialNoticeId(parsed.noticeId ?? null);
         setTab("messages");
       } else if (parsed.authIntent) {
         setAuthIntent(parsed.authIntent);
       } else {
         setDeepLinkPaperId(null);
         setInitialGroupId(null);
+        setInitialNoticeId(null);
         setTab("feed");
       }
     }
@@ -175,7 +190,7 @@ export default function App() {
   const handleLogout = useCallback(async () => {
     if (token) {
       try {
-        await apiCall(apiUrl, "logout", token, {});
+        await apiCall(apiUrl, "logout", token, { device_id: deviceId });
       } catch {
         // Always wipe local secure storage even if offline
       }
@@ -186,9 +201,10 @@ export default function App() {
     setUnreadCount(0);
     setDeepLinkPaperId(null);
     setInitialGroupId(null);
+    setInitialNoticeId(null);
     setTab("feed");
     setTutorOpen(false);
-  }, [apiUrl, token]);
+  }, [apiUrl, token, deviceId]);
 
   if (booting) {
     return (
@@ -295,10 +311,15 @@ export default function App() {
           <MessagesScreen
             apiUrl={apiUrl}
             token={token}
+            deviceId={deviceId}
             lang={lang}
             palette={palette}
             initialGroupId={initialGroupId}
-            onClearInitialGroup={() => setInitialGroupId(null)}
+            initialNoticeId={initialNoticeId}
+            onClearInitialGroup={() => {
+              setInitialGroupId(null);
+              setInitialNoticeId(null);
+            }}
             onUnreadChange={setUnreadCount}
           />
         )}

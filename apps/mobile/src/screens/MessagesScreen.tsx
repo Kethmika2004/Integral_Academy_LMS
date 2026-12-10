@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -17,17 +18,21 @@ import type { GroupItem, GroupMessagesData, NotificationItem, NotificationsData 
 export function MessagesScreen({
   apiUrl,
   token,
+  deviceId,
   lang,
   palette,
   initialGroupId,
+  initialNoticeId,
   onClearInitialGroup,
   onUnreadChange,
 }: {
   apiUrl: string;
   token: string;
+  deviceId: string;
   lang: Lang;
   palette: Palette;
   initialGroupId: number | null;
+  initialNoticeId: number | null;
   onClearInitialGroup: () => void;
   onUnreadChange: (count: number) => void;
 }) {
@@ -35,6 +40,9 @@ export function MessagesScreen({
   const [tab, setTab] = useState<"groups" | "notifications">("groups");
   const [groups, setGroups] = useState<GroupItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [pushRegistered, setPushRegistered] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushNotice, setPushNotice] = useState("");
   const [activeGroup, setActiveGroup] = useState<GroupMessagesData | null>(null);
   const [reply, setReply] = useState("");
   const [loading, setLoading] = useState(true);
@@ -51,6 +59,7 @@ export function MessagesScreen({
       ]);
       setGroups(g.groups);
       setNotifications(n.items);
+      setPushRegistered(Boolean(n.push_registered));
       onUnreadChange(n.unread);
     } catch (e) {
       setError(explainError(e, lang));
@@ -65,11 +74,14 @@ export function MessagesScreen({
 
   // Opening any group (including from a notification tap) ALWAYS rechecks server-side group membership!
   const openGroupVerified = useCallback(
-    async (groupId: number) => {
+    async (groupId: number, noticeId?: number | null) => {
       setError("");
       setActiveGroup(null);
       try {
-        const res = await apiCall<GroupMessagesData>(apiUrl, `group-messages?group_id=${groupId}`, token);
+        const query = noticeId
+          ? `group-messages?group_id=${groupId}&notice=${noticeId}`
+          : `group-messages?group_id=${groupId}`;
+        const res = await apiCall<GroupMessagesData>(apiUrl, query, token);
         setActiveGroup(res);
         setTab("groups");
       } catch (e) {
@@ -89,10 +101,11 @@ export function MessagesScreen({
   useEffect(() => {
     if (initialGroupId) {
       const gid = initialGroupId;
+      const nid = initialNoticeId;
       onClearInitialGroup();
-      void openGroupVerified(gid);
+      void openGroupVerified(gid, nid);
     }
-  }, [initialGroupId, onClearInitialGroup, openGroupVerified]);
+  }, [initialGroupId, initialNoticeId, onClearInitialGroup, openGroupVerified]);
 
   async function openNotification(n: NotificationItem) {
     try {
@@ -101,9 +114,63 @@ export function MessagesScreen({
       // Non-fatal
     }
     if (n.group_id) {
-      await openGroupVerified(n.group_id);
+      await openGroupVerified(n.group_id, n.message_id);
     }
     await loadAll();
+  }
+
+  async function togglePushOptIn() {
+    if (pushBusy) return;
+    setPushBusy(true);
+    setPushNotice("");
+    setError("");
+    const platform = Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : "web";
+    const dev = deviceId || `mob_${platform}_local`;
+    try {
+      if (pushRegistered) {
+        await apiCall(apiUrl, "push-unsubscribe", token, { device_id: dev });
+        setPushRegistered(false);
+        setPushNotice(
+          w(
+            "Device push alerts turned off. In-app notices remain available here.",
+            "මෙම දුරකථනයේ push දැනුම්දීම් අක්‍රිය කළා. ඇප් තුළ දැනුම්දීම් දිගටම ලැබේ.",
+          ),
+        );
+      } else {
+        await apiCall(apiUrl, "push-subscribe", token, {
+          endpoint: `expo-local://${platform}/${dev}`,
+          platform,
+          device_id: dev,
+        });
+        setPushRegistered(true);
+        setPushNotice(
+          w(
+            "Batch alerts registered for this device (neutral lock-screen text; auto-cleared on logout).",
+            "මෙම දුරකථනය සඳහා කණ්ඩායම් දැනුම්දීම් සක්‍රිය කළා (පිටවීමේදී ඉවත් වේ).",
+          ),
+        );
+      }
+      await loadAll();
+    } catch (e) {
+      setError(explainError(e, lang));
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function toggleMuteActiveGroup() {
+    if (!activeGroup) return;
+    setError("");
+    try {
+      await apiCall(apiUrl, "group-mute", token, {
+        group_id: activeGroup.group.id,
+        muted: !activeGroup.group.muted,
+      });
+      await openGroupVerified(activeGroup.group.id, activeGroup.highlighted_notice_id);
+      await loadAll();
+    } catch (e) {
+      setError(explainError(e, lang));
+    }
   }
 
   async function sendGroupMessage() {
@@ -174,6 +241,48 @@ export function MessagesScreen({
 
       {tab === "notifications" ? (
         <View style={{ gap: 10 }}>
+          <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, gap: 8 }]}>
+            <View style={styles.rowBetween}>
+              <Text style={{ color: palette.text, fontWeight: "800", fontSize: 13.5, flex: 1 }}>
+                {w("Batch push alerts on this phone", "මෙම දුරකථනයේ කණ්ඩායම් දැනුම්දීම්")}
+              </Text>
+              <Pressable
+                disabled={pushBusy}
+                onPress={togglePushOptIn}
+                style={[
+                  styles.pill,
+                  {
+                    backgroundColor: pushRegistered ? palette.pillBg : palette.primary,
+                    borderColor: palette.primary,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: pushRegistered ? palette.primary : palette.primaryText,
+                    fontWeight: "800",
+                    fontSize: 11.5,
+                  }}
+                >
+                  {pushBusy
+                    ? w("Saving…", "සුරැකෙමින්…")
+                    : pushRegistered
+                      ? w("Turn off", "අක්‍රිය කරන්න")
+                      : w("Enable alerts", "සක්‍රිය කරන්න")}
+                </Text>
+              </Pressable>
+            </View>
+            <Text style={{ color: palette.muted, fontSize: 11.5 }}>
+              {w(
+                "Lock-screen alerts stay neutral for privacy and clear automatically when you log out. In-app notices remain available below even if push is off.",
+                "තිරයේ දිස්වන දැනුම්දීම් පෞද්ගලිකත්වය සඳහා සාමාන්‍ය වචනවලින් පෙන්වයි. Push අක්‍රිය කළත් ඇප් තුළ දැනුම්දීම් මෙහි ලැබේ.",
+              )}
+            </Text>
+            {pushNotice ? (
+              <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700" }}>{pushNotice}</Text>
+            ) : null}
+          </View>
+
           {!notifications.length && (
             <Text style={{ color: palette.muted, fontSize: 13 }}>
               {w("No notifications yet.", "තවම දැනුම්දීම් නැත.")}
@@ -213,25 +322,51 @@ export function MessagesScreen({
           </Pressable>
 
           <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
-            <Text style={{ color: palette.text, fontWeight: "800", fontSize: 17 }}>
-              {activeGroup.group.name}
-            </Text>
-            <Text style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}>
-              {activeGroup.group.batch_title} ·{" "}
-              {activeGroup.group.mode === "announcement"
-                ? w("Announcement only", "නිවේදන පමණයි")
-                : w("Discussion", "සාකච්ඡා")}
-            </Text>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: palette.text, fontWeight: "800", fontSize: 17 }}>
+                  {activeGroup.group.name}
+                </Text>
+                <Text style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}>
+                  {activeGroup.group.batch_title} ·{" "}
+                  {activeGroup.group.mode === "announcement"
+                    ? w("Announcement only", "නිවේදන පමණයි")
+                    : w("Discussion", "සාකච්ඡා")}
+                </Text>
+              </View>
+              <Pressable
+                onPress={toggleMuteActiveGroup}
+                style={[styles.pill, { backgroundColor: palette.pillBg, borderColor: palette.border }]}
+              >
+                <Text style={{ color: palette.text, fontWeight: "700", fontSize: 11.5 }}>
+                  {activeGroup.group.muted ? `🔔 ${w("Unmute", "සක්‍රිය")}` : `🔕 ${w("Mute", "නිහඬ")}`}
+                </Text>
+              </Pressable>
+            </View>
           </View>
 
-          {activeGroup.pinned.map((p) => (
-            <View key={`pin-${p.id}`} style={[styles.card, { backgroundColor: palette.bgSoft, borderColor: palette.warm }]}>
-              <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "800" }}>
-                {w("PINNED NOTICE", "විශේෂ නිවේදනය")} · {p.author_name}
-              </Text>
-              <Text style={{ color: palette.text, fontSize: 14, marginTop: 4 }}>{p.body}</Text>
-            </View>
-          ))}
+          {activeGroup.pinned.map((p) => {
+            const focused = activeGroup.highlighted_notice_id === p.id;
+            return (
+              <View
+                key={`pin-${p.id}`}
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: focused ? palette.pillBg : palette.bgSoft,
+                    borderColor: focused ? palette.primary : palette.warm,
+                    borderWidth: focused ? 2 : 1,
+                  },
+                ]}
+              >
+                <Text style={{ color: focused ? palette.primary : palette.warm, fontSize: 11, fontWeight: "800" }}>
+                  {focused ? w("OPENED PINNED NOTICE", "විවෘත කළ විශේෂ නිවේදනය") : w("PINNED NOTICE", "විශේෂ නිවේදනය")} ·{" "}
+                  {p.author_name}
+                </Text>
+                <Text style={{ color: palette.text, fontSize: 14, marginTop: 4 }}>{p.body}</Text>
+              </View>
+            );
+          })}
 
           {activeGroup.messages.map((m) => (
             <View key={m.id} style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>

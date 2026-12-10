@@ -3,6 +3,21 @@ import { Bell, CheckCheck } from "lucide-react";
 import { call, type NotificationsData } from "@/lib/client";
 import { useWords } from "./Forms";
 
+function getBrowserDeviceId(): string {
+  if (typeof window === "undefined") return "web-ssr";
+  const key = "ia_web_device_id";
+  try {
+    let existing = window.localStorage.getItem(key);
+    if (!existing) {
+      existing = `web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      window.localStorage.setItem(key, existing);
+    }
+    return existing;
+  } catch {
+    return `web_${Date.now().toString(36)}`;
+  }
+}
+
 export function NotificationBell() {
   const w = useWords();
   const [open, setOpen] = useState(false);
@@ -25,25 +40,64 @@ export function NotificationBell() {
 
   async function enablePush() {
     if (typeof window === "undefined" || !("serviceWorker" in navigator) || !("Notification" in window)) {
-      setPushState(w("Browser push unavailable here.", "මෙම බ්‍රවුසරයේ push සහාය නොමැත."));
+      setPushState(
+        w(
+          "Browser push unavailable here — in-app notices remain active in this bell.",
+          "මෙම බ්‍රවුසරයේ push සහාය නොමැත — ඇප් තුළ දැනුම්දීම් මෙහි දිගටම ලැබේ.",
+        ),
+      );
       return;
     }
     try {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
-        setPushState(w("Notification permission not granted.", "දැනුම්දීම් අවසරය ලබා දී නැත."));
+        setPushState(
+          w(
+            "Browser push declined — in-app batch notices remain available here in the bell.",
+            "බ්‍රවුසර් අවසරය ප්‍රතික්ෂේප විය — කණ්ඩායම් දැනුම්දීම් මෙහි දිගටම ලැබේ.",
+          ),
+        );
         return;
       }
       await navigator.serviceWorker.register("/sw.js");
+      const deviceId = getBrowserDeviceId();
       await call("push-subscribe", {
-        endpoint: `${location.origin}/local-web-push/${Date.now()}`,
+        endpoint: `${location.origin}/local-web-push/${deviceId}`,
         p256dh: "local-browser-notification-ready",
         auth: "local-dev",
+        platform: "web",
+        device_id: deviceId,
       });
-      setPushState(w("Browser notifications enabled locally.", "දේශීය බ්‍රවුසර් දැනුම්දීම් සක්‍රිය කළා."));
+      setPushState(
+        w(
+          "Browser notifications enabled locally (neutral lock-screen alerts; cleaned up on logout).",
+          "බ්‍රවුසර් දැනුම්දීම් දේශීයව සක්‍රිය කළා (පිටවීමේදී ස්වයංක්‍රීයව ඉවත් වේ).",
+        ),
+      );
       void load();
     } catch {
-      setPushState(w("Could not register web push.", "Web push ලියාපදිංචි කළ නොහැක."));
+      setPushState(
+        w(
+          "Could not register browser push — in-app notices remain available here.",
+          "Web push ලියාපදිංචි කළ නොහැක — ඇප් තුළ දැනුම්දීම් මෙහි ලැබේ.",
+        ),
+      );
+    }
+  }
+
+  async function disablePush() {
+    try {
+      const deviceId = getBrowserDeviceId();
+      await call("push-unsubscribe", { device_id: deviceId });
+      setPushState(
+        w(
+          "Browser push disabled for this device. In-app notices remain active here.",
+          "මෙම උපාංගය සඳහා බ්‍රවුසර් push අක්‍රිය කළා. ඇප් තුළ දැනුම්දීම් දිගටම ලැබේ.",
+        ),
+      );
+      void load();
+    } catch {
+      setPushState(w("Could not update push setting.", "සැකසුම යාවත්කාලීන කළ නොහැක."));
     }
   }
 
@@ -116,17 +170,28 @@ export function NotificationBell() {
             )}
           </div>
 
-          <div className="mt-3 border-t border-border pt-2.5 text-xs">
-            <button
-              type="button"
-              onClick={enablePush}
-              className="font-semibold text-primary underline"
-            >
-              {data?.push_registered
-                ? w("Web push registered locally", "Web push ලියාපදිංචි කර ඇත")
-                : w("Enable browser notifications", "බ්‍රවුසර් දැනුම්දීම් සක්‍රිය කරන්න")}
-            </button>
-            {pushState && <p className="mt-1 text-muted-foreground">{pushState}</p>}
+          <div className="mt-3 space-y-1.5 border-t border-border pt-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={enablePush}
+                className="font-semibold text-primary underline"
+              >
+                {data?.push_registered
+                  ? w("Refresh browser alerts", "බ්‍රවුසර් දැනුම්දීම් යාවත්කාලීන කරන්න")
+                  : w("Enable browser notifications", "බ්‍රවුසර් දැනුම්දීම් සක්‍රිය කරන්න")}
+              </button>
+              {data?.push_registered && (
+                <button
+                  type="button"
+                  onClick={disablePush}
+                  className="text-muted-foreground underline"
+                >
+                  {w("Turn off", "අක්‍රිය කරන්න")}
+                </button>
+              )}
+            </div>
+            {pushState && <p className="text-muted-foreground">{pushState}</p>}
           </div>
         </div>
       )}

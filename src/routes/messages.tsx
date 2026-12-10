@@ -20,16 +20,22 @@ function MessagesPage() {
   const { data: groupList, error, refresh: refreshGroups } = useData<{ groups: GroupItem[] }>("groups-data");
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [noticeId, setNoticeId] = useState<number | null>(null);
   const [thread, setThread] = useState<GroupMessagesData | null>(null);
   const [threadError, setThreadError] = useState("");
   const [draft, setDraft] = useState("");
   const [pinNew, setPinNew] = useState(false);
 
-  // Pick initial group from URL query (?group=...) or first eligible group
+  // Pick initial group & optional notice from URL query (?group=...&notice=...) or first eligible group
   useEffect(() => {
     if (selectedId !== null || !groupList) return;
     if (typeof window !== "undefined") {
-      const fromUrl = Number(new URLSearchParams(window.location.search).get("group"));
+      const qs = new URLSearchParams(window.location.search);
+      const fromUrl = Number(qs.get("group"));
+      const fromNotice = Number(qs.get("notice"));
+      if (Number.isSafeInteger(fromNotice) && fromNotice > 0) {
+        setNoticeId(fromNotice);
+      }
       if (Number.isSafeInteger(fromUrl) && fromUrl > 0) {
         setSelectedId(fromUrl);
         return;
@@ -42,7 +48,8 @@ function MessagesPage() {
 
   async function loadThread(groupId: number, silent = false) {
     try {
-      const res = await call<GroupMessagesData>(`group-messages?group_id=${groupId}`);
+      const q = noticeId ? `group-messages?group_id=${groupId}&notice=${noticeId}` : `group-messages?group_id=${groupId}`;
+      const res = await call<GroupMessagesData>(q);
       setThread(res);
       setThreadError("");
       if (!silent) refreshGroups();
@@ -175,7 +182,14 @@ function MessagesPage() {
                       {w("Pinned notices", "වැදගත් දැනුම්දීම්")}
                     </p>
                     {thread.pinned.map((p) => (
-                      <div key={p.id} className="text-sm text-foreground">
+                      <div
+                        key={p.id}
+                        className={`rounded-xl p-2 text-sm text-foreground ${
+                          thread.highlighted_notice_id === p.id
+                            ? "border border-primary bg-primary/10"
+                            : ""
+                        }`}
+                      >
                         <strong>{p.author_name}: </strong>
                         <RichTex text={p.body} />
                       </div>
@@ -193,9 +207,11 @@ function MessagesPage() {
                       <div
                         key={m.id}
                         className={`rounded-2xl border p-3 text-sm ${
-                          m.is_mine
-                            ? "border-primary/40 bg-primary/10"
-                            : "border-border bg-secondary/35"
+                          thread.highlighted_notice_id === m.id
+                            ? "border-primary bg-primary/15 ring-1 ring-primary"
+                            : m.is_mine
+                              ? "border-primary/40 bg-primary/10"
+                              : "border-border bg-secondary/35"
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

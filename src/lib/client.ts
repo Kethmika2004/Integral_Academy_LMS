@@ -428,6 +428,7 @@ export type GroupMessagesData = {
     muted: boolean;
     can_post: boolean;
   };
+  highlighted_notice_id?: number | null;
   pinned: { id: number; body: string; created: string; author_name: string }[];
   messages: {
     id: number;
@@ -443,6 +444,7 @@ export type GroupMessagesData = {
 export type NotificationsData = {
   unread: number;
   push_registered: boolean;
+  push_devices?: { id: number; platform: "web" | "android" | "ios"; device_id: string; updated_at: string }[];
   items: {
     id: number;
     kind: string;
@@ -450,6 +452,7 @@ export type NotificationsData = {
     body: string;
     link: string;
     group_id: number | null;
+    message_id?: number | null;
     read: boolean;
     created: string;
   }[];

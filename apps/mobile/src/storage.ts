@@ -3,10 +3,32 @@ import * as SecureStore from "expo-secure-store";
 
 const TOKEN_KEY = "ia_mobile_session_token";
 const API_URL_KEY = "ia_mobile_api_base_url";
+const DEVICE_ID_KEY = "ia_mobile_device_id";
 
 // In-memory fallback ONLY on web preview (never ordinary disk/localStorage cache for credentials!)
 let webMemoryToken: string | null = null;
 let webMemoryApiUrl: string | null = null;
+let webMemoryDeviceId: string | null = null;
+
+export async function loadOrCreateDeviceId(): Promise<string> {
+  if (Platform.OS === "web") {
+    if (!webMemoryDeviceId) {
+      webMemoryDeviceId = `mob_web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+    return webMemoryDeviceId;
+  }
+  try {
+    const existing = await SecureStore.getItemAsync(DEVICE_ID_KEY);
+    if (existing) return existing;
+    const fresh = `mob_${Platform.OS}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    await SecureStore.setItemAsync(DEVICE_ID_KEY, fresh, {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
+    return fresh;
+  } catch {
+    return `mob_${Platform.OS}_${Date.now().toString(36)}`;
+  }
+}
 
 export async function saveSessionToken(token: string): Promise<void> {
   if (Platform.OS === "web") {
