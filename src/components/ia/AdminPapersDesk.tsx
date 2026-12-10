@@ -355,6 +355,7 @@ export function AdminPapersDesk({ months }: { months: Month[] }) {
               await call("paper-create", {
                 paper_batch: Number(d.get("paper_batch")),
                 title: String(d.get("title") || ""),
+                topic: String(d.get("topic") || ""),
                 assessment_window: String(d.get("assessment_window") || "Term 1"),
                 max_marks: Number(d.get("max_marks") || 100),
                 paper_pdf: paperFile!.base64,
@@ -382,6 +383,13 @@ export function AdminPapersDesk({ months }: { months: Month[] }) {
               </select>
             </label>
             <Field name="title" label={w("Paper title", "ප්‍රශ්න පත්‍රයේ නම")} />
+            <Field
+              name="topic"
+              required={false}
+              maxLength={80}
+              placeholder={w("e.g. Integration, Kinematics, Vectors", "උදා: අනුකලනය, චාලකය, දෛශික")}
+              label={w("Primary topic (optional — auto-detected from title if blank)", "ප්‍රධාන මාතෘකාව (විකල්ප)")}
+            />
             <Field
               name="assessment_window"
               defaultValue="Term 1"

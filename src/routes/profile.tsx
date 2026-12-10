@@ -1,11 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Award, Image as ImageIcon, TrendingUp } from "lucide-react";
+import { Award, Compass, Image as ImageIcon, Sparkles, TrendingUp } from "lucide-react";
 import { protect } from "@/lib/access";
 import { DemoLayout } from "@/components/ia/DemoLayout";
 import { Avatar } from "@/components/ia/bits";
 import { Field, Submit, Wait, statusName, useData, useWords } from "@/components/ia/Forms";
 import { MarksTrendChart } from "@/components/ia/MarksTrendChart";
+import { ProfileMilestones } from "@/components/ia/ProfileMilestones";
+import { TopicRadarChart } from "@/components/ia/TopicRadarChart";
 import { call, type ProfileData } from "@/lib/client";
 
 export const Route = createFileRoute("/profile")({
@@ -167,6 +169,21 @@ function ProfilePage() {
           </section>
 
           <section className="card space-y-4">
+            <Compass className="text-primary" />
+            <h2>{w("Topic accuracy breakdown", "මාතෘකා අනුව නිරවද්‍යතාව")}</h2>
+            <TopicRadarChart
+              topics={data.topic_accuracy || []}
+              ready={Boolean(data.topic_radar_ready)}
+            />
+          </section>
+
+          <section className="card space-y-4">
+            <Sparkles className="text-warm" />
+            <h2>{w("Earned milestones & badges", "සන්ධිස්ථාන සහ පදක්කම්")}</h2>
+            <ProfileMilestones milestones={data.milestones || []} />
+          </section>
+
+          <section className="card space-y-4">
             <h2>{w("My paper history", "මගේ ප්‍රශ්න පත්‍ර ඉතිහාසය")}</h2>
             {!data.marks.length ? (
               <p>
@@ -186,6 +203,7 @@ function ProfilePage() {
                       <div>
                         <p className="eyebrow">
                           {m.batch_title} · {m.assessment_window}
+                          {m.topic ? ` · ${m.topic}` : ""}
                         </p>
                         <h3 className="!my-1">{m.paper_title}</h3>
                       </div>
