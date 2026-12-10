@@ -15,6 +15,7 @@
 @import "@fontsource-variable/manrope";
 @import "@fontsource-variable/jetbrains-mono";
 @import "@fontsource-variable/noto-sans-sinhala";
+@import "@fontsource-variable/noto-serif-sinhala";
 @import "katex/dist/katex.min.css";
 
 @custom-variant dark (&:is(.dark *));
@@ -40,6 +41,7 @@
 @theme inline {
   --font-sans: "Manrope Variable", "Noto Sans Sinhala Variable", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Fraunces Variable", "Noto Sans Sinhala Variable", Georgia, serif;
+  --font-si-quote: "Noto Serif Sinhala Variable", "Noto Sans Sinhala Variable", Georgia, serif;
   --font-nav: "Barlow Condensed", "Noto Sans Sinhala Variable", sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
   --color-warm: var(--warm);
@@ -210,6 +212,11 @@
   --animate-integral-curve: integral-curve 1.7s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both;
   --animate-integral-area: integral-fade 1s ease-out 1.25s both;
   --animate-integral-label: integral-fade 0.8s ease-out 1.65s both;
+  --animate-tick-draw: tick-draw 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-cal-enter: cal-enter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-hero-zoom: hero-zoom 1.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-cue-bob: cue-bob 2.6s ease-in-out infinite;
+  --animate-wa-pulse: wa-pulse 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   @keyframes float {
     0%, 100% { transform: translateY(0) rotate(0deg); }
     50% { transform: translateY(-22px) rotate(6deg); }
@@ -232,21 +239,38 @@
     from { opacity: 0; }
     to { opacity: 1; }
   }
-}
-
-.hero-hall-img {
-  object-position: var(--hall-pos-mobile, 54% 24%);
-}
-@media (min-width: 1024px) {
-  .hero-hall-img {
-    object-position: var(--hall-pos-desktop, 53% 34%);
+  @keyframes tick-draw {
+    from { stroke-dasharray: 32; stroke-dashoffset: 32; opacity: 0.4; }
+    to { stroke-dasharray: 32; stroke-dashoffset: 0; opacity: 1; }
+  }
+  @keyframes cal-enter {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes hero-zoom {
+    from { transform: scale(1.045); }
+    to { transform: scale(1.015); }
+  }
+  @keyframes cue-bob {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(4px); }
+  }
+  @keyframes wa-pulse {
+    0% { transform: scale(1); opacity: 0.48; }
+    70%, 100% { transform: scale(1.42); opacity: 0; }
   }
 }
 
-/* Fade out the baked-in pale lower edge of the classroom hero photo in dark mode so there is never a bright stripe */
-.dark .hero-backdrop-mask {
-  -webkit-mask-image: linear-gradient(to bottom, black 0%, black 70%, transparent 91%);
-  mask-image: linear-gradient(to bottom, black 0%, black 70%, transparent 91%);
+.hero-hall-img {
+  object-position: var(--hall-pos-mobile, 52% 24%);
+}
+@media (min-width: 1024px) {
+  .hero-hall-img {
+    object-position: var(--hall-pos-desktop, 56% 24%);
+    transform: translate3d(var(--hero-px, 0px), var(--hero-py, 0px), 0) scale(1.025);
+    transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
 }
 
 @layer base {

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowRight,
   CalendarDays,
+  ChevronDown,
   MapPin,
   Megaphone,
   Menu,
@@ -14,14 +15,18 @@ import {
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Avatar, LangSwitch, SectionTitle, ThemeToggle } from "@/components/ia/bits";
 import { ClassTimetableSection } from "@/components/ia/ClassTimetableSection";
-import { HeroIntegralGraph } from "@/components/ia/HeroIntegralGraph";
+import { HomepageDailyQuestionBand } from "@/components/ia/HomepageDailyQuestionBand";
 import {
   HomepageMathAtmosphere,
   SubtleSineWaveDivider,
-  useRevealOnce,
+  useScrollReveal,
 } from "@/components/ia/HomepageMathAtmosphere";
-import { QuestionOfTheDaySection } from "@/components/ia/QuestionOfTheDaySection";
-import { call, type PublicAcademyContent, type PublicContentResponse } from "@/lib/client";
+import {
+  call,
+  type DailyChallengePublic,
+  type PublicAcademyContent,
+  type PublicContentResponse,
+} from "@/lib/client";
 import { useAcademy } from "@/lib/demo";
 import { usePrefs, type Lang } from "@/lib/prefs";
 
@@ -67,6 +72,7 @@ const DEFAULT_QUOTE_SI =
 
 const APPROVED_HERO_BACKDROP_SRC = "/images/integral-academy-backdrop.jpg";
 const APPROVED_ABOUT_PORTRAIT_SRC = "/images/yasandu-portrait.png";
+const WHATSAPP_BUSINESS_NUMBER = "94752002072";
 
 const HOMEPAGE_FAQS: { qEn: string; aEn: string; qSi: string; aSi: string }[] = [
   {
@@ -151,11 +157,50 @@ function Landing() {
   const { t, lang } = usePrefs();
   const { brand, motto: fallbackMotto } = useAcademy();
   const [publicData, setPublicData] = useState<PublicContentResponse | null>(null);
+  const [dailyOverride, setDailyOverride] = useState<DailyChallengePublic | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const heroRef = useRef<HTMLElement | null>(null);
 
   const aboutRef = useRef<HTMLElement | null>(null);
-  const { armed: aboutArmed, visible: aboutVisible } = useRevealOnce(aboutRef);
+  const { armed: aboutArmed, visible: aboutVisible } = useScrollReveal(aboutRef);
+
+  // Subtle interactive pointer parallax & luminous glow on desktop hero (disabled under prefers-reduced-motion)
+  useEffect(() => {
+    const heroEl = heroRef.current;
+    if (typeof window === "undefined" || !heroEl) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!window.matchMedia("(pointer: fine)").matches) return;
+
+    let raf = 0;
+    const onMove = (e: MouseEvent) => {
+      const rect = heroEl.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const nx = (e.clientX - rect.left) / rect.width - 0.5;
+      const ny = (e.clientY - rect.top) / rect.height - 0.5;
+      const gx = `${Math.round(((e.clientX - rect.left) / rect.width) * 100)}%`;
+      const gy = `${Math.round(((e.clientY - rect.top) / rect.height) * 100)}%`;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        heroEl.style.setProperty("--hero-px", `${(-nx * 14).toFixed(1)}px`);
+        heroEl.style.setProperty("--hero-py", `${(-ny * 8).toFixed(1)}px`);
+        heroEl.style.setProperty("--hero-gx", gx);
+        heroEl.style.setProperty("--hero-gy", gy);
+      });
+    };
+    const onLeave = () => {
+      cancelAnimationFrame(raf);
+      heroEl.style.setProperty("--hero-px", "0px");
+      heroEl.style.setProperty("--hero-py", "0px");
+    };
+    heroEl.addEventListener("mousemove", onMove, { passive: true });
+    heroEl.addEventListener("mouseleave", onLeave);
+    return () => {
+      cancelAnimationFrame(raf);
+      heroEl.removeEventListener("mousemove", onMove);
+      heroEl.removeEventListener("mouseleave", onLeave);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -306,12 +351,13 @@ function Landing() {
     { label: lang === "en" ? "Class Timetable" : "පන්ති කාලසටහන", href: "#timetable" },
   ];
 
-  // For the approved classroom photograph, keep Yasandu at the whiteboard in the open center-right zone on desktop
-  // and cleanly framed in the top showcase band above the H1 on phones.
+  // For the approved classroom photograph, frame Yasandu & the full class crisply across the open center-right hero canvas
   const hallStyle = {
-    "--hall-pos-desktop": hasCustomHall ? content.hall_focal_desktop || "53% 34%" : "53% 34%",
-    "--hall-pos-mobile": hasCustomHall ? content.hall_focal_mobile || "53% 30%" : "53% 30%",
+    "--hall-pos-desktop": hasCustomHall ? content.hall_focal_desktop || "56% 24%" : "56% 24%",
+    "--hall-pos-mobile": hasCustomHall ? content.hall_focal_mobile || "52% 24%" : "52% 24%",
   } as CSSProperties;
+
+  const activeDailyChallenge = dailyOverride ?? publicData?.daily_challenge ?? null;
 
   return (
     <div id="top" className="relative overflow-x-clip bg-background text-foreground">
@@ -467,9 +513,12 @@ function Landing() {
         )}
       </header>
 
-      {/* OPENING HERO — Subject-first single H1 over approved classroom photograph + animated y = x² graph */}
-      <section className="relative isolate flex min-h-[78vh] items-center overflow-hidden bg-[#010528] text-[#FAF6EE] lg:min-h-[84vh]">
-        {/* Approved classroom photograph (preserved untouched; CSS handles framing & dark-mode bottom mask) */}
+      {/* OPENING HERO — Full-glory high-clarity classroom photograph with subtle interactive parallax + crisp subject-first H1 */}
+      <section
+        ref={heroRef}
+        className="relative isolate flex min-h-[78vh] items-center overflow-hidden bg-[#010528] text-[#FAF6EE] lg:min-h-[86vh]"
+      >
+        {/* Approved high-resolution classroom photograph (1024x576; DSLR clarity polish + subtle pointer parallax + bottom crop removing JPG white wash) */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 -z-20 h-[360px] overflow-hidden sm:h-[460px] lg:inset-0 lg:h-full"
@@ -478,32 +527,53 @@ function Landing() {
             src={heroBackdropSrc}
             alt=""
             style={hallStyle}
-            className="hero-hall-img hero-backdrop-mask size-full select-none object-cover"
+            className="hero-hall-img animate-hero-zoom absolute inset-x-0 top-0 h-[115%] w-full select-none object-cover contrast-[1.07] saturate-[1.10] brightness-[1.03]"
           />
-          {/* Mobile vertical scrim: keeps teacher clearly recognizable in the upper frame while fading smoothly into deep navy before H1 starts */}
-          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(1,5,40,0.18)_0%,rgba(1,5,40,0.16)_42%,rgba(1,5,40,0.78)_74%,#010528_100%)] lg:hidden" />
+          {/* Mobile vertical scrim: keeps teacher sharp and naturally lit in the upper frame, then fades into navy where the H1 begins */}
+          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(1,5,40,0.02)_0%,rgba(1,5,40,0.02)_48%,rgba(1,5,40,0.74)_76%,#010528_100%)] lg:hidden" />
         </div>
 
-        {/* Desktop horizontal & edge scrim: deep navy on left for crisp text, clear window over Yasandu at the whiteboard, gentle shading on right for the parabola */}
+        {/* Desktop horizontal scrim: deep navy strictly behind left text, tapering completely to transparent BEFORE Yasandu, whiteboard, and students */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 -z-10 hidden lg:block bg-[linear-gradient(90deg,rgba(1,5,40,0.93)_0%,rgba(1,5,40,0.82)_34%,rgba(1,5,40,0.20)_54%,rgba(1,5,40,0.24)_68%,rgba(1,5,40,0.72)_100%)]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-24 bg-gradient-to-b from-[#010528]/55 to-transparent"
+          className="pointer-events-none absolute inset-0 -z-10 hidden lg:block bg-[linear-gradient(90deg,rgba(1,5,40,0.94)_0%,rgba(1,5,40,0.82)_24%,rgba(1,5,40,0.34)_38%,rgba(1,5,40,0.0)_48%,rgba(1,5,40,0.0)_100%)]"
         />
 
-        {/* Theme-aware lower edge transition into the About section (light blends into pale background; dark blends into deep background with zero bright stripe) */}
+        {/* Subtle interactive pointer-following luminous aura restricted to the left text zone */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-28 bg-gradient-to-t from-background via-background/70 to-transparent dark:h-40 dark:via-background/85"
+          className="pointer-events-none absolute inset-y-0 left-0 -z-10 hidden w-[46%] opacity-70 transition-opacity duration-500 lg:block"
+          style={{
+            background:
+              "radial-gradient(420px circle at var(--hero-gx, 24%) var(--hero-gy, 42%), rgba(245,166,35,0.11), rgba(37,99,235,0.07) 42%, transparent 72%)",
+          }}
         />
 
-        <div className="relative z-20 mx-auto grid w-full max-w-7xl items-center gap-10 px-4 pb-24 pt-[252px] sm:px-6 sm:pt-72 lg:grid-cols-[minmax(0,1.08fr)_minmax(150px,0.46fr)_minmax(285px,0.74fr)] lg:gap-6 lg:pb-28 lg:pt-20">
-          {/* Left Hero Copy — Single accessible HTML H1 with subject dominant */}
+        {/* Restrained floating math symbols tucked exclusively into the dark left margin (never over classroom) */}
+        <span
+          aria-hidden="true"
+          className="animate-float pointer-events-none absolute left-[2%] top-[14%] -z-10 hidden select-none font-display text-6xl italic text-[#F5A623]/[0.14] xl:block"
+        >
+          ∫
+        </span>
+        <span
+          aria-hidden="true"
+          className="animate-float pointer-events-none absolute bottom-[16%] left-[3%] -z-10 hidden select-none font-display text-5xl italic text-[#93C5FD]/[0.12] xl:block"
+          style={{ animationDelay: "2.2s" }}
+        >
+          π
+        </span>
+
+        {/* Single gradual bottom edge fade (final ~8-9% of hero height) melting smoothly into the next section's theme color */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[9%] min-h-[54px] max-h-[80px] bg-gradient-to-t from-background via-background/55 to-transparent"
+        />
+
+        <div className="relative z-20 mx-auto w-full max-w-7xl px-4 pb-20 pt-[258px] sm:px-6 sm:pt-72 lg:pb-24 lg:pt-16">
+          {/* Left Hero Copy — Single accessible HTML H1 with subject dominant & staggered entrance */}
           <div className="max-w-xl">
-            <h1 className="text-[#FAF6EE]">
+            <h1 className="animate-rise text-[#FAF6EE]">
               {heroQualification && (
                 <span
                   className={
@@ -518,8 +588,8 @@ function Landing() {
               <span
                 className={
                   lang === "en"
-                    ? "mt-2 block font-display text-[clamp(2.55rem,5vw,4.55rem)] font-bold leading-[1.03] tracking-tight text-[#FAF6EE]"
-                    : "mt-2 block font-sans text-[clamp(2.25rem,4.4vw,4.1rem)] font-extrabold leading-[1.24] tracking-normal text-[#FAF6EE]"
+                    ? "mt-2 block font-display text-[clamp(2.65rem,5.2vw,4.75rem)] font-bold leading-[1.02] tracking-tight text-[#FAF6EE] drop-shadow-[0_4px_18px_rgba(1,5,40,0.48)]"
+                    : "mt-2 block font-sans text-[clamp(2.3rem,4.5vw,4.2rem)] font-extrabold leading-[1.24] tracking-normal text-[#FAF6EE] drop-shadow-[0_4px_18px_rgba(1,5,40,0.48)]"
                 }
               >
                 {heroMainSubject}
@@ -528,63 +598,68 @@ function Landing() {
 
             {/* Smaller supporting question beneath the dominant subject H1 */}
             <p
-              className={
+              className={`animate-rise [animation-delay:90ms] ${
                 lang === "en"
-                  ? "mt-5 font-display text-xl font-medium leading-snug text-[#FAF6EE]/95 sm:text-2xl lg:text-[26px]"
-                  : "mt-5 font-sans text-xl font-bold leading-[1.5] text-[#FAF6EE]/95 sm:text-2xl"
-              }
+                  ? "mt-5 font-display text-xl font-medium leading-snug text-[#FAF6EE]/96 sm:text-2xl lg:text-[26px]"
+                  : "mt-5 font-sans text-xl font-bold leading-[1.5] text-[#FAF6EE]/96 sm:text-2xl"
+              }`}
             >
               {heroQuestion}
             </p>
 
             {/* Existing teaching sentence */}
             <p
-              className={
+              className={`animate-rise [animation-delay:170ms] ${
                 lang === "en"
-                  ? "mt-3.5 max-w-lg text-base leading-[1.7] text-[#FAF6EE]/84 sm:text-lg"
-                  : "mt-3.5 max-w-lg text-[15.5px] leading-[1.85] text-[#FAF6EE]/86 sm:text-[17.5px]"
-              }
+                  ? "mt-3.5 max-w-md text-base leading-[1.7] text-[#FAF6EE]/88 sm:text-[17.5px]"
+                  : "mt-3.5 max-w-md text-[15.5px] leading-[1.85] text-[#FAF6EE]/90 sm:text-[17.5px]"
+              }`}
             >
               {heroSub}
             </p>
 
             {/* Modest teacher byline */}
             <p
-              className={
+              className={`animate-rise [animation-delay:230ms] ${
                 lang === "en"
-                  ? "mt-4 font-display text-sm italic tracking-wide text-[#F5A623]/95 sm:text-base"
-                  : "mt-4 font-sans text-sm font-semibold tracking-normal text-[#F5A623]/95 sm:text-base"
-              }
+                  ? "mt-4 font-display text-sm italic tracking-wide text-[#F5A623] sm:text-base"
+                  : "mt-4 font-sans text-sm font-semibold tracking-normal text-[#F5A623] sm:text-base"
+              }`}
             >
               {heroByline}
             </p>
 
             {/* Accessible Primary & Secondary Actions */}
-            <div className="mt-7 flex flex-wrap items-center gap-3.5">
+            <div className="animate-rise mt-7 flex flex-wrap items-center gap-3.5 [animation-delay:290ms]">
               <a
                 href="#timetable"
-                className="inline-flex items-center gap-2 rounded-full bg-[#F5A623] px-6 py-3.5 text-sm font-bold text-[#010528] shadow-lg transition hover:scale-[1.02] hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FAF6EE] sm:text-base"
+                className="group/cta inline-flex items-center gap-2 rounded-full bg-[#F5A623] px-6 py-3.5 text-sm font-bold text-[#010528] shadow-[0_10px_28px_rgba(245,166,35,0.34)] transition duration-300 hover:-translate-y-0.5 hover:bg-[#fbbf24] hover:shadow-[0_14px_34px_rgba(245,166,35,0.46)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FAF6EE] sm:text-base"
               >
                 <span>{lang === "en" ? "View timetable" : "කාලසටහන බලන්න"}</span>
-                <ArrowRight className="size-4" aria-hidden="true" />
+                <ArrowRight
+                  className="size-4 transition-transform duration-300 group-hover/cta:translate-x-0.5"
+                  aria-hidden="true"
+                />
               </a>
               <Link
                 to="/signup"
-                className="inline-flex items-center gap-2 rounded-full border border-[#FAF6EE]/30 bg-[#010528]/55 px-5 py-3.5 text-sm font-semibold text-[#FAF6EE] backdrop-blur-sm transition hover:border-[#FAF6EE]/55 hover:bg-[#FAF6EE]/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5A623] sm:text-base"
+                className="inline-flex items-center gap-2 rounded-full border border-[#FAF6EE]/35 bg-[#010528]/58 px-5 py-3.5 text-sm font-semibold text-[#FAF6EE] backdrop-blur-sm transition duration-300 hover:-translate-y-0.5 hover:border-[#F5A623]/75 hover:bg-[#010528]/78 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5A623] sm:text-base"
               >
                 {lang === "en" ? "Create account" : "ගිණුමක් සාදන්න"}
               </Link>
             </div>
           </div>
-
-          {/* Center Window (desktop only): keeps Yasandu at the whiteboard clearly visible between copy and graph */}
-          <div aria-hidden="true" className="hidden lg:block" />
-
-          {/* Right Column on desktop / Below main copy on phones: Animated y = x² integral graph */}
-          <div className="mx-auto w-full max-w-[330px] rounded-3xl border border-[#FAF6EE]/14 bg-[#010528]/60 p-4 shadow-2xl backdrop-blur-[3px] sm:max-w-[360px] lg:ml-auto lg:mr-0 lg:max-w-[365px]">
-            <HeroIntegralGraph />
-          </div>
         </div>
+
+        {/* Subtle interactive scroll cue at the bottom edge of desktop hero */}
+        <a
+          href="#about"
+          aria-label={lang === "en" ? "Scroll to About section" : "පහළට සැරිසරන්න"}
+          className="animate-cue-bob absolute bottom-5 left-1/2 z-20 hidden -translate-x-1/2 items-center gap-1.5 rounded-full border border-[#FAF6EE]/22 bg-[#010528]/72 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-[#FAF6EE]/90 shadow-md backdrop-blur-md transition hover:border-[#F5A623]/70 hover:text-[#F5A623] lg:inline-flex"
+        >
+          <span>{lang === "en" ? "Explore" : "පහළට"}</span>
+          <ChevronDown className="size-3.5" aria-hidden="true" />
+        </a>
       </section>
 
       {/* BELOW-HERO CONTENT WITH SUBTLE MATHEMATICAL ATMOSPHERE */}
@@ -600,11 +675,11 @@ function Landing() {
           className="relative scroll-mt-24 py-16 sm:py-20 lg:py-24"
         >
           <div className="mx-auto grid max-w-7xl grid-cols-1 items-start gap-x-14 gap-y-8 px-4 sm:px-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-y-6">
-            {/* 1. About label & shortened heading */}
+            {/* 1. About label & shortened heading — smooth slow reveal on scroll down or back up */}
             <div
-              className={`max-w-[62ch] transition-[opacity,transform] duration-500 ease-out lg:col-start-1 lg:row-start-1 ${
+              className={`max-w-[62ch] transition-[opacity,transform] duration-[850ms] ease-[cubic-bezier(0.22,1,0.36,1)] lg:col-start-1 lg:row-start-1 ${
                 aboutArmed && !aboutVisible
-                  ? "translate-y-4 opacity-0"
+                  ? "translate-y-7 opacity-0"
                   : "translate-y-0 opacity-100"
               }`}
             >
@@ -623,12 +698,12 @@ function Landing() {
               </h2>
             </div>
 
-            {/* 2. Portrait (HERO.png) + clean left-aligned identity block (2nd on phones, Right column on desktop) */}
+            {/* 2. Portrait (HERO.png) + clean left-aligned identity block — slow cinematic glide & subtle scale */}
             <aside
-              className={`mx-auto w-full max-w-sm transition-[opacity,transform] delay-100 duration-500 ease-out sm:max-w-md lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:mx-0 lg:max-w-none ${
+              className={`mx-auto w-full max-w-sm transition-[opacity,transform] delay-200 duration-[1000ms] ease-[cubic-bezier(0.22,1,0.36,1)] sm:max-w-md lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:mx-0 lg:max-w-none ${
                 aboutArmed && !aboutVisible
-                  ? "translate-y-4 opacity-0"
-                  : "translate-y-0 opacity-100"
+                  ? "translate-y-9 scale-[0.96] opacity-0"
+                  : "translate-y-0 scale-100 opacity-100"
               }`}
             >
               <div
@@ -691,9 +766,9 @@ function Landing() {
 
             {/* 3. Teaching description + Personal quote at the end with simple amber rule */}
             <div
-              className={`max-w-[62ch] transition-[opacity,transform] delay-75 duration-500 ease-out lg:col-start-1 lg:row-start-2 ${
+              className={`max-w-[62ch] transition-[opacity,transform] delay-150 duration-[900ms] ease-[cubic-bezier(0.22,1,0.36,1)] lg:col-start-1 lg:row-start-2 ${
                 aboutArmed && !aboutVisible
-                  ? "translate-y-4 opacity-0"
+                  ? "translate-y-7 opacity-0"
                   : "translate-y-0 opacity-100"
               }`}
             >
@@ -719,12 +794,16 @@ function Landing() {
                 })}
               </div>
 
-              {/* Personal quote at the end of the description with a simple amber rule */}
+              {/* Personal quote at the end of the description with a simple amber rule — distinct editorial serif font in Sinhala */}
               <blockquote
-                className={`mt-8 border-l-2 border-[#B45309] pl-4 text-base text-foreground/92 dark:border-[#F5A623] sm:text-[17.5px] ${
+                className={`mt-8 border-l-2 border-[#B45309] pl-4 text-foreground/94 transition-[opacity,transform] delay-300 duration-[900ms] ease-[cubic-bezier(0.22,1,0.36,1)] dark:border-[#F5A623] ${
+                  aboutArmed && !aboutVisible
+                    ? "translate-y-5 opacity-0"
+                    : "translate-y-0 opacity-100"
+                } ${
                   lang === "en"
-                    ? "font-display italic leading-[1.75]"
-                    : "font-sans leading-[1.9]"
+                    ? "font-display text-base italic leading-[1.75] sm:text-[18px]"
+                    : "font-[family-name:var(--font-si-quote)] text-[18.5px] font-medium leading-[1.95] sm:text-[20px]"
                 }`}
               >
                 “{teacherQuote}”
@@ -854,14 +933,16 @@ function Landing() {
           </section>
         )}
 
-        {/* CLASS TIMETABLE — Replaces the old public Classes showcase with the exact 4-group Sri Lanka schedule */}
-        <ClassTimetableSection />
-
-        {/* QUESTION OF THE DAY — Teacher-selected published public question for Asia/Colombo date, or concise bilingual empty state */}
-        <QuestionOfTheDaySection
-          question={publicData?.daily_question ?? null}
-          dateStr={publicData?.daily_question_date}
+        {/* QUESTION OF THE DAY — Dedicated interactive daily challenge band directly before Class Timetable */}
+        <HomepageDailyQuestionBand
+          question={activeDailyChallenge}
+          dateStr={publicData?.daily_challenge_date || publicData?.daily_question_date}
+          viewerRole={publicData?.viewer_role}
+          onProgressUpdated={(updated) => setDailyOverride(updated)}
         />
+
+        {/* CLASS TIMETABLE — Exact 4-group Sri Lanka schedule with high-contrast highlighted Date & Time boxes */}
+        <ClassTimetableSection />
 
         {/* WHATSAPP / BATCH UPDATES BAND */}
         <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
@@ -1005,6 +1086,39 @@ function Landing() {
           </p>
         </div>
       </footer>
+
+      {/* FLOATING WHATSAPP BUSINESS BUTTON — Bottom-right throughout the front page (075 200 2072) */}
+      <a
+        href={`https://wa.me/${WHATSAPP_BUSINESS_NUMBER}?text=${encodeURIComponent(
+          lang === "si"
+            ? "ආයුබෝවන් Integral Academy, උසස් පෙළ සංයුක්ත ගණිත පන්ති පිළිබඳව විස්තර දැනගැනීමට අවශ්‍යයි."
+            : "Hello Integral Academy, I would like to know more about A/L Combined Mathematics classes.",
+        )}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={
+          lang === "si"
+            ? "WhatsApp හරහා කතාබහ කරන්න (075 200 2072)"
+            : "Chat on WhatsApp (075 200 2072)"
+        }
+        title={lang === "si" ? "WhatsApp · 075 200 2072" : "WhatsApp · 075 200 2072"}
+        className="group fixed bottom-5 right-5 z-50 inline-flex items-center gap-2.5 rounded-full bg-[#25D366] p-3.5 text-white shadow-[0_10px_30px_rgba(37,211,102,0.42)] ring-2 ring-white/80 transition duration-300 hover:-translate-y-0.5 hover:bg-[#1ebe5d] hover:shadow-[0_14px_36px_rgba(37,211,102,0.55)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#25D366] sm:bottom-6 sm:right-6 sm:px-4 sm:py-3 dark:ring-[#010528]/80"
+      >
+        <span
+          aria-hidden="true"
+          className="animate-wa-pulse pointer-events-none absolute inset-0 -z-10 rounded-full bg-[#25D366]"
+        />
+        <svg
+          viewBox="0 0 32 32"
+          className="size-6 shrink-0 fill-current"
+          aria-hidden="true"
+        >
+          <path d="M16.01 3.2c-7.07 0-12.8 5.73-12.8 12.8 0 2.26.59 4.46 1.71 6.4L3.1 28.8l6.58-1.72a12.75 12.75 0 0 0 6.33 1.67h.01c7.06 0 12.8-5.73 12.8-12.8 0-3.42-1.33-6.64-3.75-9.06A12.72 12.72 0 0 0 16.01 3.2Zm0 23.38h-.01a10.6 10.6 0 0 1-5.41-1.48l-.39-.23-3.9 1.02 1.04-3.8-.25-.39a10.58 10.58 0 0 1-1.63-5.67c0-5.86 4.77-10.63 10.64-10.63 2.84 0 5.51 1.11 7.51 3.12a10.55 10.55 0 0 1 3.11 7.52c0 5.86-4.77 10.63-10.71 10.54Zm5.83-7.95c-.32-.16-1.89-.93-2.18-1.04-.29-.11-.5-.16-.72.16-.21.32-.82 1.04-1.01 1.25-.19.21-.37.24-.69.08-.32-.16-1.35-.5-2.57-1.59-.95-.85-1.59-1.9-1.78-2.22-.19-.32-.02-.49.14-.65.14-.14.32-.37.48-.56.16-.19.21-.32.32-.53.11-.21.05-.4-.03-.56-.08-.16-.72-1.73-.98-2.37-.26-.62-.52-.54-.72-.55h-.61c-.21 0-.56.08-.85.4-.29.32-1.12 1.09-1.12 2.66 0 1.57 1.14 3.09 1.3 3.3.16.21 2.25 3.43 5.45 4.81.76.33 1.36.53 1.82.68.76.24 1.46.21 2.01.13.61-.09 1.89-.77 2.16-1.52.27-.75.27-1.39.19-1.52-.08-.13-.29-.21-.61-.37Z" />
+        </svg>
+        <span className="hidden text-sm font-bold tracking-wide sm:inline">
+          {lang === "si" ? "WhatsApp" : "WhatsApp"}
+        </span>
+      </a>
     </div>
   );
 }

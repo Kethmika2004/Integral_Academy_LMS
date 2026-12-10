@@ -56,37 +56,44 @@ export function ClassTimetableSection() {
           const groupTitle = lang === "si" ? group.nameSi : group.nameEn;
           const badgeLabel = lang === "si" ? group.badgeSi : group.badgeEn;
           const imageAlt = lang === "si" ? group.imageAltSi : group.imageAltEn;
+          const isPaper = group.category === "paper";
           const isMultiSlot = group.slots.length > 1;
           const delayCls = CARD_STAGGER_DELAYS[idx] ?? "delay-0";
 
           return (
             <article
               key={group.id}
-              className={`group relative isolate flex min-h-[256px] flex-col justify-between overflow-hidden rounded-3xl border border-[#010528]/15 bg-[#010528] p-6 text-[#FAF6EE] shadow-lg transition-[opacity,transform,box-shadow] duration-500 ease-out hover:shadow-xl sm:p-7 dark:border-[#FAF6EE]/14 ${delayCls} ${
+              className={`group relative isolate flex min-h-[268px] flex-col justify-between overflow-hidden rounded-3xl border border-[#010528]/18 bg-[#010528] p-6 text-[#FAF6EE] shadow-lg transition-[opacity,transform,box-shadow,border-color] duration-500 ease-out hover:-translate-y-1.5 hover:border-[#F5A623]/60 hover:shadow-[0_24px_54px_-18px_rgba(1,5,40,0.72)] sm:p-7 dark:border-[#FAF6EE]/16 ${delayCls} ${
                 armed && !visible ? "translate-y-4 opacity-0" : "translate-y-0 opacity-100"
               }`}
             >
-              {/* Photorealistic classroom background image */}
+              {/* Photorealistic classroom background image with gentle interactive zoom */}
               <img
                 src={group.imageSrc}
                 alt={imageAlt}
                 loading="lazy"
-                className="pointer-events-none absolute inset-0 -z-20 size-full select-none object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                className="pointer-events-none absolute inset-0 -z-20 size-full select-none object-cover object-center contrast-[1.04] saturate-[1.06] transition-transform duration-700 ease-out group-hover:scale-[1.05]"
               />
 
-              {/* Theme-consistent deep navy scrim keeping every schedule label sharply readable while revealing imagery on the right */}
+              {/* Balanced navy scrim keeping group title crisp while letting imagery shine on right */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-r from-[#010528]/95 via-[#010528]/82 to-[#010528]/48"
+                className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-r from-[#010528]/92 via-[#010528]/74 to-[#010528]/35"
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-t from-[#010528]/88 via-transparent to-[#010528]/35"
+                className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-t from-[#010528]/82 via-transparent to-[#010528]/25"
               />
 
-              {/* Top: Category badge + selectable HTML group name */}
+              {/* Top: Category pill + selectable HTML group name */}
               <div className="relative z-10">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F5A623]/35 bg-[#010528]/65 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#F5A623] backdrop-blur-sm">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] backdrop-blur-sm ${
+                    isPaper
+                      ? "border-[#60A5FA]/45 bg-[#1D4ED8]/35 text-[#BFDBFE]"
+                      : "border-[#F5A623]/45 bg-[#010528]/65 text-[#F5A623]"
+                  }`}
+                >
                   <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>{badgeLabel}</span>
                 </span>
@@ -94,15 +101,15 @@ export function ClassTimetableSection() {
                 <h3
                   className={
                     lang === "en"
-                      ? "mt-3.5 font-[family-name:var(--font-nav)] text-[28px] font-bold uppercase leading-[1.06] tracking-[0.03em] text-[#FAF6EE] sm:text-[32px]"
-                      : "mt-3.5 font-sans text-[22px] font-bold leading-[1.4] tracking-normal text-[#FAF6EE] sm:text-[25px]"
+                      ? "mt-3.5 font-[family-name:var(--font-nav)] text-[29px] font-bold uppercase leading-[1.05] tracking-[0.03em] text-[#FAF6EE] drop-shadow-[0_2px_10px_rgba(1,5,40,0.45)] sm:text-[33px]"
+                      : "mt-3.5 font-sans text-[22px] font-bold leading-[1.4] tracking-normal text-[#FAF6EE] drop-shadow-[0_2px_10px_rgba(1,5,40,0.45)] sm:text-[25px]"
                   }
                 >
                   {groupTitle}
                 </h3>
               </div>
 
-              {/* Bottom: Structured aligned schedule slots (1 slot for theory, 3 slots on same card for paper writing) */}
+              {/* Bottom: High-contrast highlighted Date & Time boxes so students spot schedule instantly */}
               <ul
                 className={`relative z-10 mt-6 ${
                   isMultiSlot ? "space-y-2.5" : "space-y-2"
@@ -111,26 +118,39 @@ export function ClassTimetableSection() {
                 {group.slots.map((slot) => (
                   <li
                     key={slot.id}
-                    className="grid grid-cols-[minmax(4.35rem,auto)_1fr] items-center gap-2.5 rounded-2xl border border-[#FAF6EE]/14 bg-[#010528]/72 px-3.5 py-2.5 backdrop-blur-md sm:grid-cols-[minmax(6.5rem,auto)_1fr] sm:gap-3 sm:px-4"
+                    className={`flex items-center justify-between gap-2.5 rounded-2xl border p-1.5 pr-3.5 shadow-[0_8px_22px_rgba(1,5,40,0.36)] transition-[transform,box-shadow,border-color] duration-300 group-hover:shadow-[0_10px_26px_rgba(1,5,40,0.48)] sm:gap-3 sm:pr-4 ${
+                      isPaper
+                        ? "border-[#60A5FA]/65 bg-[#FAF6EE]/[0.96] text-[#010528] group-hover:border-[#93C5FD]"
+                        : "border-[#F5A623]/70 bg-[#FAF6EE]/[0.96] text-[#010528] group-hover:border-[#F5A623]"
+                    }`}
                   >
+                    {/* Distinct colored Day highlight badge */}
                     <span
-                      className={
+                      className={`inline-flex min-w-[5.25rem] shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-3 py-1.5 text-center shadow-xs sm:min-w-[6.25rem] sm:px-3.5 ${
+                        isPaper
+                          ? "bg-[#1D4ED8] text-[#FAF6EE]"
+                          : "bg-[#F5A623] text-[#010528]"
+                      } ${
                         lang === "en"
-                          ? "whitespace-nowrap text-sm font-semibold tracking-wide text-[#F5A623] sm:text-[15px]"
-                          : "whitespace-nowrap text-[13.5px] font-semibold leading-[1.5] text-[#F5A623] sm:text-[15px]"
-                      }
+                          ? "text-[13px] font-extrabold tracking-wide sm:text-sm"
+                          : "text-[13px] font-extrabold leading-[1.45] sm:text-sm"
+                      }`}
                     >
                       {formatWeekday(slot.day, lang)}
                     </span>
+
+                    {/* Crisp dark-navy bold time range on luminous warm-ivory surface */}
                     <span
-                      className={
+                      className={`flex min-w-0 flex-1 items-center justify-end gap-1.5 whitespace-nowrap text-right font-bold tabular-nums text-[#010528] ${
                         lang === "en"
-                          ? "flex items-center justify-end gap-2 whitespace-nowrap border-l border-[#FAF6EE]/18 pl-2.5 text-right font-mono text-[12.5px] font-medium tabular-nums text-[#FAF6EE] sm:pl-3 sm:text-sm"
-                          : "flex items-center justify-end gap-2 whitespace-nowrap border-l border-[#FAF6EE]/18 pl-2.5 text-right font-sans text-[12.5px] font-medium tabular-nums tracking-tight text-[#FAF6EE] sm:pl-3 sm:text-sm"
-                      }
+                          ? "font-mono text-[12.5px] sm:text-[14px]"
+                          : "font-sans text-[12.5px] tracking-tight sm:text-[14px]"
+                      }`}
                     >
                       <Clock
-                        className="hidden size-3.5 shrink-0 text-[#FAF6EE]/65 sm:inline-block"
+                        className={`hidden size-3.5 shrink-0 sm:inline-block ${
+                          isPaper ? "text-[#1D4ED8]" : "text-[#B45309]"
+                        }`}
                         aria-hidden="true"
                       />
                       <span>{formatSlotTimeRange(slot, lang)}</span>

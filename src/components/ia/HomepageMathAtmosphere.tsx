@@ -5,7 +5,7 @@ const SINE_WAVE_PATH =
 
 /**
  * One-shot viewport reveal that works when scrolling down OR back up to a section.
- * - Defaults to visible so SSR, no-JS, reduced-motion, and failed observers stay 100% readable.
+ * - Defaults to visible so SSR, no-JS, reduced-motion, and missing observers stay 100% readable.
  * - Once revealed, stays visible permanently.
  */
 export function useRevealOnce(ref: RefObject<HTMLElement | null>) {
@@ -36,14 +36,53 @@ export function useRevealOnce(ref: RefObject<HTMLElement | null>) {
     );
 
     observer.observe(el);
-    const fallbackTimer = window.setTimeout(() => {
-      setVisible(true);
-      observer.disconnect();
-    }, 3500);
-
     return () => {
       observer.disconnect();
-      window.clearTimeout(fallbackTimer);
+    };
+  }, [ref]);
+
+  return { armed, visible };
+}
+
+/**
+ * Smooth bidirectional scroll reveal for the About showcase:
+ * gently reveals the section and portrait whenever the visitor scrolls down OR scrolls back up into it.
+ * Defaults to visible under SSR, no-JS, missing IntersectionObserver, or prefers-reduced-motion.
+ */
+export function useScrollReveal(ref: RefObject<HTMLElement | null>) {
+  const [armed, setArmed] = useState(false);
+  const [visible, setVisible] = useState(true);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (typeof window === "undefined" || !el) return;
+    if (typeof window.IntersectionObserver === "undefined") return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const rect = el.getBoundingClientRect();
+    const inViewportNow =
+      rect.top < window.innerHeight * 0.72 && rect.bottom > window.innerHeight * 0.15;
+    setArmed(true);
+    setVisible(inViewportNow);
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.isIntersecting) {
+          setVisible(true);
+        } else {
+          // Reset cleanly once the section leaves the active viewing zone
+          // so scrolling down OR scrolling back up smoothly replays the slow entrance.
+          setVisible(false);
+        }
+      },
+      { threshold: 0.05, rootMargin: "-14% 0px -14% 0px" },
+    );
+
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
     };
   }, [ref]);
 
