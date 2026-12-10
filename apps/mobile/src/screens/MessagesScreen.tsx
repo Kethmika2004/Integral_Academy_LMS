@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { apiCall } from "../api";
+import { AcademyAvatar } from "../components/BrandMark";
 import { explainError, makeWords, type Lang } from "../i18n";
 import { registerForMobileBatchPush } from "../pushClient";
 import type { Palette } from "../theme";
@@ -319,8 +320,13 @@ export function MessagesScreen({
                 },
               ]}
             >
-              <Text style={{ color: palette.text, fontWeight: "700", fontSize: 14 }}>{n.title}</Text>
-              <Text style={{ color: palette.muted, fontSize: 13, marginTop: 4 }}>{n.body}</Text>
+              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+                <AcademyAvatar size={28} borderColor={palette.border} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: palette.text, fontWeight: "700", fontSize: 14 }}>{n.title}</Text>
+                  <Text style={{ color: palette.muted, fontSize: 13, marginTop: 4 }}>{n.body}</Text>
+                </View>
+              </View>
               {n.group_id ? (
                 <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700", marginTop: 6 }}>
                   {w("Open batch group (rechecks membership) →", "කණ්ඩායම විවෘත කරන්න →")}
@@ -342,16 +348,21 @@ export function MessagesScreen({
 
           <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
             <View style={styles.rowBetween}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: palette.text, fontWeight: "800", fontSize: 17 }}>
-                  {activeGroup.group.name}
-                </Text>
-                <Text style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}>
-                  {activeGroup.group.batch_title} ·{" "}
-                  {activeGroup.group.mode === "announcement"
-                    ? w("Announcement only", "නිවේදන පමණයි")
-                    : w("Discussion", "සාකච්ඡා")}
-                </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+                {activeGroup.group.mode === "announcement" ? (
+                  <AcademyAvatar size={34} borderColor={palette.border} />
+                ) : null}
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: palette.text, fontWeight: "800", fontSize: 17 }}>
+                    {activeGroup.group.name}
+                  </Text>
+                  <Text style={{ color: palette.muted, fontSize: 12, marginTop: 2 }}>
+                    {activeGroup.group.batch_title} ·{" "}
+                    {activeGroup.group.mode === "announcement"
+                      ? w("Announcement only", "නිවේදන පමණයි")
+                      : w("Discussion", "සාකච්ඡා")}
+                  </Text>
+                </View>
               </View>
               <Pressable
                 onPress={toggleMuteActiveGroup}
@@ -378,10 +389,13 @@ export function MessagesScreen({
                   },
                 ]}
               >
-                <Text style={{ color: focused ? palette.primary : palette.warm, fontSize: 11, fontWeight: "800" }}>
-                  {focused ? w("OPENED PINNED NOTICE", "විවෘත කළ විශේෂ නිවේදනය") : w("PINNED NOTICE", "විශේෂ නිවේදනය")} ·{" "}
-                  {p.author_name}
-                </Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <AcademyAvatar size={22} borderColor={palette.border} />
+                  <Text style={{ color: focused ? palette.primary : palette.warm, fontSize: 11, fontWeight: "800", flex: 1 }}>
+                    {focused ? w("OPENED PINNED NOTICE", "විවෘත කළ විශේෂ නිවේදනය") : w("PINNED NOTICE", "විශේෂ නිවේදනය")} ·{" "}
+                    {p.author_name}
+                  </Text>
+                </View>
                 <Text style={{ color: palette.text, fontSize: 14, marginTop: 4 }}>{p.body}</Text>
               </View>
             );
@@ -432,7 +446,10 @@ export function MessagesScreen({
               style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}
             >
               <View style={styles.rowBetween}>
-                <Text style={{ color: palette.text, fontWeight: "800", fontSize: 15, flex: 1 }}>{g.name}</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                  {g.mode === "announcement" ? <AcademyAvatar size={26} borderColor={palette.border} /> : null}
+                  <Text style={{ color: palette.text, fontWeight: "800", fontSize: 15, flex: 1 }}>{g.name}</Text>
+                </View>
                 {g.unread_count > 0 && (
                   <View style={[styles.badge, { backgroundColor: palette.primary }]}>
                     <Text style={{ color: palette.primaryText, fontWeight: "800", fontSize: 11 }}>

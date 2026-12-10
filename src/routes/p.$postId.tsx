@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { CheckCircle2, Lightbulb, Lock } from "lucide-react";
+import { AcademyAvatar } from "@/components/ia/bits";
 import { DemoLayout } from "@/components/ia/DemoLayout";
 import { RichTex } from "@/components/ia/Tex";
 import { useWords } from "@/components/ia/Forms";
@@ -92,7 +93,14 @@ function SharedPostPage() {
               </span>
             )}
           </div>
-          <h1>{result.post.title}</h1>
+          <div className="flex items-start gap-3">
+            {result.post.kind === "curated" && (
+              <AcademyAvatar size="md" alt="Integral Academy" className="mt-1" />
+            )}
+            <div className="min-w-0 flex-1">
+              <h1 className="!my-0">{result.post.title}</h1>
+            </div>
+          </div>
           <div className="whitespace-pre-wrap text-base leading-relaxed text-foreground">
             <RichTex text={result.post.body} />
           </div>

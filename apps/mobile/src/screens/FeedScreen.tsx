@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { apiCall } from "../api";
+import { AcademyAvatar } from "../components/BrandMark";
 import { CommunityComposerModal } from "../components/CommunityComposerModal";
 import { VelocitySvg } from "../components/MathSvg";
 import { PostMediaView } from "../components/PostMediaView";
@@ -297,10 +298,17 @@ export function FeedScreen({
           {post.why_recommended ? (
             <Text style={{ color: palette.primary, fontSize: 11, marginTop: 4 }}>{post.why_recommended}</Text>
           ) : null}
-          <Text style={[styles.cardTitle, { color: palette.text, marginTop: 6 }]}>
-            {formatMathPreview(post.title)}
-          </Text>
-          <Text style={{ color: palette.muted, fontSize: 11.5 }}>{post.author_name}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
+            {post.kind === "curated" ? <AcademyAvatar size={26} borderColor={palette.border} /> : null}
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>
+                {formatMathPreview(post.title)}
+              </Text>
+              <Text style={{ color: palette.muted, fontSize: 11.5 }}>
+                {post.kind === "curated" ? `Integral Academy · ${post.author_name}` : post.author_name}
+              </Text>
+            </View>
+          </View>
           <Text style={{ color: palette.text, fontSize: 13.5, lineHeight: 20, marginTop: 8 }}>
             {formatMathPreview(post.body)}
           </Text>

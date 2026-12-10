@@ -474,6 +474,38 @@ export type VerifiedResultItem = {
   exam_year: number;
   context: string;
 };
+export type StudentStoryItem = {
+  student_name: string;
+  batch: string;
+  quote_en: string;
+  quote_si: string;
+};
+export type PublicClassSummary = {
+  id: number;
+  course_name: string;
+  batch_name: string;
+  month_count: number;
+};
+export type DailyQuestionScheduleItem = {
+  date: string;
+  post_id: number | null;
+  topic: string;
+  title_en: string;
+  title_si: string;
+  question_en: string;
+  question_si: string;
+  hint_en: string;
+  hint_si: string;
+  solution_en: string;
+  solution_si: string;
+  solution_released: boolean;
+};
+export type PublicChallengeOption = {
+  id: number;
+  topic: string;
+  title: string;
+  created: string;
+};
 export type PublicAcademyContent = {
   class_name: string;
   motto_en: string;
@@ -481,20 +513,50 @@ export type PublicAcademyContent = {
   teacher_name: string;
   teacher_title: string;
   portrait_asset_id: number | null;
+  hall_asset_id?: number | null;
+  hall_focal_desktop?: string;
+  hall_focal_mobile?: string;
+  hero_subject_en?: string;
+  hero_subject_si?: string;
+  hero_headline_en?: string;
+  hero_headline_si?: string;
+  hero_sub_en?: string;
+  hero_sub_si?: string;
+  hero_byline_en?: string;
+  hero_byline_si?: string;
+  about_label_en?: string;
+  about_label_si?: string;
+  about_headline_en?: string;
+  about_headline_si?: string;
+  about_body_en?: string;
+  about_body_si?: string;
+  teacher_name_en?: string;
+  teacher_name_si?: string;
+  teacher_credential_1?: string;
+  teacher_credential_2?: string;
+  teacher_quote_en?: string;
+  teacher_quote_si?: string;
   class_photos: ClassPhotoItem[];
   verified_results: VerifiedResultItem[];
+  student_stories?: StudentStoryItem[];
+  daily_questions?: DailyQuestionScheduleItem[];
   whatsapp_group_url: string;
   whatsapp_channel_url: string;
 };
 export type PublicContentResponse = {
   mode: "published" | "preview";
   content: PublicAcademyContent;
+  daily_question?: DailyQuestionScheduleItem | null;
+  daily_question_date?: string;
+  classes?: PublicClassSummary[];
   published_at: string | null;
   has_unpublished_draft: boolean;
 };
 export type AdminPublicContentData = {
   published: PublicAcademyContent;
   draft: PublicAcademyContent;
+  public_challenges?: PublicChallengeOption[];
+  today_colombo?: string;
   has_unpublished_draft: boolean;
   published_at: string | null;
   updated_at: string | null;

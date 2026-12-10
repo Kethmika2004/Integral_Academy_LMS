@@ -115,20 +115,29 @@ describe("Academy Public Content Settings — draft, preview, publish, asset gat
     expect(initialVisitor.json.content.class_name).toBe("Integral Academy");
     expect(initialVisitor.json.content.motto_en).toBe("Learn Maths with Passion");
     expect(initialVisitor.json.content.portrait_asset_id).toBeNull();
+    expect(initialVisitor.json.content.hall_asset_id).toBeNull();
     expect(initialVisitor.json.content.class_photos).toEqual([]);
     expect(initialVisitor.json.content.verified_results).toEqual([]);
+    expect(initialVisitor.json.content.student_stories).toEqual([]);
     expect(initialVisitor.json.content.whatsapp_group_url).toBe("");
     expect(initialVisitor.json.content.whatsapp_channel_url).toBe("");
 
-    // Owner uploads synthetic portrait & class photo PNGs
+    // Owner uploads synthetic portrait, hall_photo & class photo PNGs
     const portraitBytes = makeSyntheticPng(26, 94, 178);
+    const hallBytes = makeSyntheticPng(1, 5, 40);
     const classPhotoBytes = makeSyntheticPng(215, 138, 42);
     const portraitSha = createHash("sha256").update(portraitBytes).digest("hex");
+    const hallSha = createHash("sha256").update(hallBytes).digest("hex");
     const classPhotoSha = createHash("sha256").update(classPhotoBytes).digest("hex");
 
     const upPortrait = await webPost(
       "public-content-asset",
       { slot: "portrait", image: portraitBytes.toString("base64"), mime: "image/png" },
+      ownerCookie,
+    );
+    const upHall = await webPost(
+      "public-content-asset",
+      { slot: "hall_photo", image: hallBytes.toString("base64"), mime: "image/png" },
       ownerCookie,
     );
     const upClassPhoto = await webPost(
@@ -137,11 +146,13 @@ describe("Academy Public Content Settings — draft, preview, publish, asset gat
       ownerCookie,
     );
     expect(upPortrait.status).toBe(200);
+    expect(upHall.status).toBe(200);
     expect(upClassPhoto.status).toBe(200);
     const portraitId = Number(upPortrait.json.id);
+    const hallId = Number(upHall.json.id);
     const classPhotoId = Number(upClassPhoto.json.id);
 
-    // Owner edits motto, WhatsApp channel/group, portrait, class photo, and verified results in a DRAFT
+    // Owner edits motto, WhatsApp channel/group, portrait, hall photo, class photo, and verified results in a DRAFT
     const draftPayload = {
       class_name: "Integral Academy · Combined Maths",
       motto_en: "Master Combined Mathematics with Clarity",
@@ -149,6 +160,9 @@ describe("Academy Public Content Settings — draft, preview, publish, asset gat
       teacher_name: "Kethmika Wijesinghe",
       teacher_title: "A/L Combined Mathematics Lecturer",
       portrait_asset_id: portraitId,
+      hall_asset_id: hallId,
+      hall_focal_desktop: "70% 35%",
+      hall_focal_mobile: "60% 30%",
       class_photos: [
         {
           asset_id: classPhotoId,
@@ -181,6 +195,7 @@ describe("Academy Public Content Settings — draft, preview, publish, asset gat
     expect(visitorBeforePublish.json.content.class_photos).toEqual([]);
     expect((await webGet("public-content?preview=1")).status).toBe(401);
     expect((await webGet(`public-asset/${portraitId}`)).status).toBe(401);
+    expect((await webGet(`public-asset/${hallId}`)).status).toBe(401);
     expect((await webGet(`public-asset/${classPhotoId}`)).status).toBe(401);
 
     // ACCEPTANCE CHECK 2: Owner previews draft (?preview=1) and can inspect draft images
@@ -224,6 +239,11 @@ describe("Academy Public Content Settings — draft, preview, publish, asset gat
     const pubPortrait = await webGet(`public-asset/${portraitId}`);
     expect(pubPortrait.status).toBe(200);
     expect(createHash("sha256").update(pubPortrait.bytes!).digest("hex")).toBe(portraitSha);
+
+    const pubHall = await webGet(`public-asset/${hallId}`);
+    expect(pubHall.status).toBe(200);
+    expect(createHash("sha256").update(pubHall.bytes!).digest("hex")).toBe(hallSha);
+    expect(visitorAfterPublish.json.content.hall_focal_desktop).toBe("70% 35%");
 
     const pubClassPhoto = await webGet(`public-asset/${classPhotoId}`);
     expect(pubClassPhoto.status).toBe(200);
@@ -277,5 +297,115 @@ describe("Academy Public Content Settings — draft, preview, publish, asset gat
     );
     expect(draftOnlyAsset.status).toBe(200);
     expect((await webGet(`public-asset/${draftOnlyAsset.json.id}`, studentCookie)).status).toBe(403);
+  });
+
+  it("3. Resolves public Question of the Day for Asia/Colombo date while hiding unreleased solutions and restricted posts", async () => {
+    const adminState = await webGet("admin-public-content", ownerCookie);
+    expect(adminState.status).toBe(200);
+    const todayColombo: string = adminState.json.today_colombo;
+    expect(todayColombo).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    // Initially no daily question is scheduled for today
+    const emptyRes = await webGet("public-content");
+    expect(emptyRes.status).toBe(200);
+    expect(emptyRes.json.daily_question).toBeNull();
+    expect(emptyRes.json.daily_question_date).toBe(todayColombo);
+
+    // Schedule today's question with an UNRELEASED solution + a future date question
+    const draftWithQotd = {
+      ...adminState.json.published,
+      daily_questions: [
+        {
+          date: todayColombo,
+          post_id: null,
+          topic: "Integration",
+          title_en: "Definite Integral Practice",
+          title_si: "නිශ්චිත අනුකලන අභ්‍යාසය",
+          question_en: "Evaluate $\\int_0^1 x^2\\,dx$.",
+          question_si: "$\\int_0^1 x^2\\,dx$ හි අගය සොයන්න.",
+          hint_en: "Use the power rule.",
+          hint_si: "බල නියමය භාවිත කරන්න.",
+          solution_en: "SECRET_UNRELEASED_SOLUTION",
+          solution_si: "රහස්_විසඳුම",
+          solution_released: false,
+        },
+        {
+          date: "2099-01-01",
+          post_id: null,
+          topic: "Future",
+          title_en: "FUTURE_SECRET_TITLE",
+          title_si: "",
+          question_en: "FUTURE_SECRET_QUESTION",
+          question_si: "",
+          hint_en: "",
+          hint_si: "",
+          solution_en: "FUTURE_SECRET_SOLUTION",
+          solution_si: "",
+          solution_released: true,
+        },
+      ],
+    };
+
+    expect((await webPost("public-content-draft", draftWithQotd, ownerCookie)).status).toBe(200);
+    expect((await webPost("public-content-publish", {}, ownerCookie)).status).toBe(200);
+
+    // Public visitor receives today's question, but NOT the unreleased solution or future scheduled questions
+    const pubRes = await webGet("public-content");
+    expect(pubRes.status).toBe(200);
+    expect(pubRes.json.daily_question).not.toBeNull();
+    expect(pubRes.json.daily_question.title_en).toBe("Definite Integral Practice");
+    expect(pubRes.json.daily_question.solution_released).toBe(false);
+    expect(pubRes.json.daily_question.solution_en).toBe("");
+    expect(pubRes.json.daily_question.solution_si).toBe("");
+    expect(JSON.stringify(pubRes.json)).not.toContain("SECRET_UNRELEASED_SOLUTION");
+    expect(JSON.stringify(pubRes.json)).not.toContain("FUTURE_SECRET_QUESTION");
+
+    // Once teacher explicitly releases the solution and publishes, it becomes available
+    draftWithQotd.daily_questions[0].solution_released = true;
+    expect((await webPost("public-content-draft", draftWithQotd, ownerCookie)).status).toBe(200);
+    expect((await webPost("public-content-publish", {}, ownerCookie)).status).toBe(200);
+
+    const releasedRes = await webGet("public-content");
+    expect(releasedRes.status).toBe(200);
+    expect(releasedRes.json.daily_question.solution_released).toBe(true);
+    expect(releasedRes.json.daily_question.solution_en).toBe("SECRET_UNRELEASED_SOLUTION");
+
+    // Restricted (academy-only) challenge post linked as today's post_id MUST NOT be exposed publicly
+    const [ownerRow] = await sql`select id from account where login = 'OWNER'`;
+    expect(ownerRow).toBeDefined();
+    const ownerId = ownerRow!["id"];
+    const [restrictedPost] = await sql`
+      insert into community_post(author, kind, audience, topic, language, title, body, status)
+      values(${ownerId}, 'challenge', 'academy', 'Private', 'en', 'PRIVATE_ACADEMY_ONLY', 'PRIVATE_BODY', 'published')
+      returning id
+    `;
+    expect(restrictedPost).toBeDefined();
+    const restrictedPostId = Number(restrictedPost!["id"]);
+    const draftRestricted = {
+      ...adminState.json.published,
+      daily_questions: [
+        {
+          date: todayColombo,
+          post_id: restrictedPostId,
+          topic: "",
+          title_en: "",
+          title_si: "",
+          question_en: "",
+          question_si: "",
+          hint_en: "",
+          hint_si: "",
+          solution_en: "",
+          solution_si: "",
+          solution_released: false,
+        },
+      ],
+    };
+    expect((await webPost("public-content-draft", draftRestricted, ownerCookie)).status).toBe(200);
+    expect((await webPost("public-content-publish", {}, ownerCookie)).status).toBe(200);
+
+    const restrictedRes = await webGet("public-content");
+    expect(restrictedRes.status).toBe(200);
+    expect(restrictedRes.json.daily_question).toBeNull();
+    expect(JSON.stringify(restrictedRes.json)).not.toContain("PRIVATE_ACADEMY_ONLY");
   });
 });

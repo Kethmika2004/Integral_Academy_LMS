@@ -1,36 +1,113 @@
-import { MathBackdrop } from "@/components/ia/MathBackdrop";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowRight,
   CalendarDays,
-  Lightbulb,
   MapPin,
   Megaphone,
+  Menu,
   MessageCircle,
+  Quote,
   Trophy,
+  X,
 } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
-import { Avatar, LangSwitch, Logo, SectionTitle, ThemeToggle } from "@/components/ia/bits";
-import { RichTex, Tex } from "@/components/ia/Tex";
+import { Avatar, LangSwitch, SectionTitle, ThemeToggle } from "@/components/ia/bits";
+import { ClassTimetableSection } from "@/components/ia/ClassTimetableSection";
+import { HeroIntegralGraph } from "@/components/ia/HeroIntegralGraph";
+import {
+  HomepageMathAtmosphere,
+  SubtleSineWaveDivider,
+  useRevealOnce,
+} from "@/components/ia/HomepageMathAtmosphere";
+import { QuestionOfTheDaySection } from "@/components/ia/QuestionOfTheDaySection";
 import { call, type PublicAcademyContent, type PublicContentResponse } from "@/lib/client";
 import { useAcademy } from "@/lib/demo";
-import { usePrefs } from "@/lib/prefs";
-import { faqs, potd } from "@/lib/mock";
+import { usePrefs, type Lang } from "@/lib/prefs";
+
+const DEFAULT_HERO_SUBJECT_EN = "G.C.E. Advanced Level Combined Mathematics";
+const DEFAULT_HERO_SUBJECT_SI = "අ.පො.ස. උසස් පෙළ සංයුක්ත ගණිතය";
+const DEFAULT_HERO_QUESTION_EN = "How is the formula derived?";
+const DEFAULT_HERO_QUESTION_SI = "සූත්‍රය හැදෙන්නේ කොහොමද?";
+const DEFAULT_HERO_SUB_EN =
+  "Sketch the problem, find the pattern, and learn to derive the result yourself.";
+const DEFAULT_HERO_SUB_SI =
+  "රූපයක් ඇඳලා, රටාවක් හොයලා, සූත්‍රය ඔබම ගොඩනඟන්න ඉගෙන ගන්න.";
+const DEFAULT_HERO_BYLINE_EN = "with Yasandu Kethmika";
+const DEFAULT_HERO_BYLINE_SI = "යසඳු කෙත්මික සමඟ";
+
+const DEFAULT_ABOUT_LABEL_EN = "About Integral Academy";
+const DEFAULT_ABOUT_LABEL_SI = "Integral Academy ගැන";
+const DEFAULT_ABOUT_HEADLINE_EN = "What makes our approach different?";
+const DEFAULT_ABOUT_HEADLINE_SI = "අපේ ක්‍රමය සුවිශේෂී වන්නේ ඇයි?";
+const DEFAULT_ABOUT_BODY_EN = [
+  "I developed this approach by bringing together three years of teaching experience and my own experience of learning Combined Mathematics as a student. My aim is to help you think independently from the concepts you understand, without relying on memorisation. With that understanding, you can approach even an unfamiliar problem with confidence.",
+  "From the first few months, we work on how you think through a problem. I encourage you to go beyond the example we solve in class and ask, “Why does this method work here? Could I solve this another way?” Learning to ask those questions and explore your own solutions is central to how we learn at Integral Academy.",
+  "Over the past three years, more than 75% of our students have earned an A or B in Combined Mathematics through this approach.",
+  "I keep the programme small enough to give every student individual attention. When I look at your working, I can see how you approached the problem, understand where you got stuck, and suggest a method or a next step that makes sense to you.",
+  "That is why I feel confident about what our students can achieve in the years ahead.",
+].join("\n\n");
+
+const DEFAULT_ABOUT_BODY_SI = [
+  "වසර තුනක් පුරා ගුරුවරයෙකු ලෙස මා ලැබූ අත්දැකීම් සහ ශිෂ්‍යයෙකු ලෙස සංයුක්ත ගණිතය ඉගෙන ගනිද්දී මා ලැබූ අත්දැකීම් එක් කරමින් මම මේ ඉගැන්වීමේ ක්‍රමය ගොඩනැඟුවෙමි. මගේ මූලික අරමුණ වන්නේ කටපාඩමෙන් තොරව, ගණිත සංකල්ප ඇසුරින් ස්වාධීනව සිතීමේ හැකියාව ඔබ තුළ වර්ධනය කිරීමයි. ඒ අවබෝධය ඇති විට, නුහුරු ගැටලුවකට වුවත් නොබියව මුහුණ දීමට ඔබට හැකි වේ.",
+  "අපේ පන්තියේ සුවිශේෂත්වයක් වන්නේ මුල් මාස කිහිපයේ සිටම ඔබ ගැටලුවක් දෙස බලන ආකාරය ගොඩනැඟීමයි. පන්තියේදී විසඳන ගැටලුවෙන් ඔබ්බට ගොස්, “මේ ක්‍රමය මෙතැනට ගැළපෙන්නේ ඇයි? වෙනත් විදිහකින් මෙය විසඳන්න පුළුවන්ද?” යනුවෙන් ප්‍රශ්න කිරීමටත්, ඔබේම විසඳුම් සෙවීමටත් ඔබ හුරු වේ.",
+  "මට ආවේණික වූ මේ ඉගැන්වීමේ ක්‍රමය තුළින් පසුගිය වසර තුන පුරා අපේ සිසුන්ගෙන් 75%කට වැඩි පිරිසක් සංයුක්ත ගණිතය සඳහා A හෝ B සාමාර්ථයක් ලබාගෙන ඇත.",
+  "මේ වැඩපිළිවෙළට මා සම්බන්ධ කරගන්නේ සීමිත සිසුන් පිරිසකි. ඒ නිසා සෑම සිසුවෙකුගේම විසඳුමක් දෙස බලා, ඔහු හෝ ඇය සිතූ ආකාරය තේරුම් ගෙන, ඒ සිසුවාට ගැළපෙන උපදෙස් සහ විසඳුම් ක්‍රම ලබා දීමට මට හැකි වේ.",
+  "අපේ සිසුන් ඉදිරියේදී අත්කර ගන්නා ප්‍රතිඵල ගැන මට විශ්වාසයක් ඇත්තේ ඒ නිසාය.",
+].join("\n\n");
+
+const DEFAULT_TEACHER_NAME_EN = "Yasandu Kethmika";
+const DEFAULT_TEACHER_NAME_SI = "යසඳු කෙත්මික";
+const DEFAULT_CREDENTIAL_1 = "B.Sc (Hons) Engineering (UG) | University of Moratuwa";
+const DEFAULT_CREDENTIAL_2 = "National award - IYMC’25";
+const DEFAULT_QUOTE_EN =
+  "Bring your own way of thinking to mathematics. A question only you thought to ask could be the start of a new idea.";
+const DEFAULT_QUOTE_SI =
+  "ගණිතය දිහා ඔයාගේම විදිහට බලන්න. ඔයාට විතරක් හිතුණු ප්‍රශ්නයක් අලුත් අදහසක ආරම්භය වෙන්න පුළුවන්.";
+
+const APPROVED_HERO_BACKDROP_SRC = "/images/integral-academy-backdrop.jpg";
+const APPROVED_ABOUT_PORTRAIT_SRC = "/images/yasandu-portrait.png";
+
+const HOMEPAGE_FAQS: { qEn: string; aEn: string; qSi: string; aSi: string }[] = [
+  {
+    qEn: "Which A/L Combined Mathematics batches are running?",
+    aEn: "2027 A/L Theory, 2028 A/L Theory, 2029 A/L Theory, and 2027 A/L Paper Writing classes run weekly. See the Class Timetable above for exact Sri Lanka times.",
+    qSi: "දැනට පැවැත්වෙන උසස් පෙළ සංයුක්ත ගණිත කණ්ඩායම් මොනවාද?",
+    aSi: "2027, 2028, 2029 උසස් පෙළ සිද්ධාන්ත පන්ති සහ 2027 උසස් පෙළ ප්‍රශ්න පත්‍ර ලිවීමේ පන්ති සතිපතා පැවැත්වේ. නියමිත වේලාවන් ඉහත පන්ති කාලසටහනේ දැක්වේ.",
+  },
+  {
+    qEn: "How do I enroll and submit class fees?",
+    aEn: "Create a student account, log in to the portal, and open Enrollments to view bank details and upload your bank slip for approval.",
+    qSi: "පන්ති සඳහා ලියාපදිංචි වී ගාස්තු ගෙවන්නේ කෙසේද?",
+    aSi: "ශිෂ්‍ය ගිණුමක් සාදා පද්ධතියට පිවිස, ලියාපදිංචි අංශයෙන් බැංකු විස්තර බලා ඔබේ රිසිට්පත උඩුගත කරන්න.",
+  },
+  {
+    qEn: "Are lesson recordings and papers available inside the portal?",
+    aEn: "Yes. Enrolled students can access class lessons, recordings, paper batches, and progress tracking inside My Classes and Papers.",
+    qSi: "පාඩම් පටිගත කිරීම් සහ ප්‍රශ්න පත්‍ර පද්ධතිය තුළින් ලබාගත හැකිද?",
+    aSi: "ඔව්. ලියාපදිංචි සිසුන්ට මගේ පන්ති සහ ප්‍රශ්න පත්‍ර අංශ හරහා පාඩම්, පටිගත කිරීම් සහ ප්‍රගති විශ්ලේෂණ වෙත පිවිසිය හැකිය.",
+  },
+  {
+    qEn: "What medium are classes taught in?",
+    aEn: "Classes support Sri Lankan G.C.E. A/L Combined Mathematics students in Sinhala and English terminology.",
+    qSi: "පන්ති පැවැත්වෙන්නේ කුමන මාධ්‍යයෙන්ද?",
+    aSi: "ශ්‍රී ලංකා අ.පො.ස. උසස් පෙළ සංයුක්ත ගණිත සිසුන් සඳහා සිංහල සහ ඉංග්‍රීසි පාරිභාෂික වචන සහිතව පැහැදිලිව ඉගැන්වේ.",
+  },
+];
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Integral Academy · A/L Combined Maths in Sri Lanka" },
+      { title: "Integral Academy · G.C.E. Advanced Level Combined Mathematics" },
       {
         name: "description",
         content:
-          "Learn A/L Combined Mathematics with passion. Verified results, class photos, Problem of the Day, and official academy portal.",
+          "G.C.E. Advanced Level Combined Mathematics with Yasandu Kethmika. Sketch the problem, find the pattern, and learn to derive the result yourself.",
       },
       { property: "og:title", content: "Integral Academy · Learn Maths with Passion" },
       {
         property: "og:description",
-        content: "A/L Combined Mathematics classes in Sri Lanka, run by one passionate tutor.",
+        content: "G.C.E. Advanced Level Combined Mathematics in Sri Lanka with Yasandu Kethmika.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -39,21 +116,46 @@ export const Route = createFileRoute("/")({
   component: Landing,
 });
 
-function initialsFor(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "IA";
-  return parts
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() || "")
-    .join("");
+function splitParagraphs(text: string) {
+  return text
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
+function isResultHighlightParagraph(p: string) {
+  return p.includes("75%") && (p.includes("A or B") || p.includes("A හෝ B"));
+}
+
+function splitHeroSubjectHeading(fullText: string, lang: Lang): {
+  qualification: string;
+  subject: string;
+} {
+  const clean = fullText.trim();
+  const prefixes =
+    lang === "si"
+      ? ["අ.පො.ස. උසස් පෙළ ", "උසස් පෙළ "]
+      : ["G.C.E. Advanced Level ", "G.C.E. A/L "];
+  for (const prefix of prefixes) {
+    if (clean.startsWith(prefix) && clean.length > prefix.length) {
+      return {
+        qualification: prefix.trim(),
+        subject: clean.slice(prefix.length).trim(),
+      };
+    }
+  }
+  return { qualification: "", subject: clean };
 }
 
 function Landing() {
   const { t, lang } = usePrefs();
   const { brand, motto: fallbackMotto } = useAcademy();
   const [publicData, setPublicData] = useState<PublicContentResponse | null>(null);
-  const [showHint, setShowHint] = useState(false);
-  const [showAns, setShowAns] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const aboutRef = useRef<HTMLElement | null>(null);
+  const { armed: aboutArmed, visible: aboutVisible } = useRevealOnce(aboutRef);
 
   useEffect(() => {
     let active = true;
@@ -67,7 +169,6 @@ function Landing() {
       })
       .catch(() => {
         if (isPreview) {
-          // If signed-out visitor or student visits ?preview=1, fall back strictly to published content
           call<PublicContentResponse>("public-content")
             .then((res) => {
               if (active) setPublicData(res);
@@ -80,6 +181,19 @@ function Landing() {
     };
   }, []);
 
+  // Close mobile navigation drawer on Escape and restore keyboard focus to toggle button
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
+
   const content: PublicAcademyContent = publicData?.content ?? {
     class_name: brand.name,
     motto_en: brand.tagline,
@@ -87,28 +201,124 @@ function Landing() {
     teacher_name: "",
     teacher_title: "",
     portrait_asset_id: null,
+    hall_asset_id: null,
+    hall_focal_desktop: "53% 34%",
+    hall_focal_mobile: "54% 24%",
+    hero_subject_en: DEFAULT_HERO_SUBJECT_EN,
+    hero_subject_si: DEFAULT_HERO_SUBJECT_SI,
+    hero_headline_en: DEFAULT_HERO_QUESTION_EN,
+    hero_headline_si: DEFAULT_HERO_QUESTION_SI,
+    hero_sub_en: DEFAULT_HERO_SUB_EN,
+    hero_sub_si: DEFAULT_HERO_SUB_SI,
+    hero_byline_en: DEFAULT_HERO_BYLINE_EN,
+    hero_byline_si: DEFAULT_HERO_BYLINE_SI,
+    about_label_en: DEFAULT_ABOUT_LABEL_EN,
+    about_label_si: DEFAULT_ABOUT_LABEL_SI,
+    about_headline_en: DEFAULT_ABOUT_HEADLINE_EN,
+    about_headline_si: DEFAULT_ABOUT_HEADLINE_SI,
+    about_body_en: DEFAULT_ABOUT_BODY_EN,
+    about_body_si: DEFAULT_ABOUT_BODY_SI,
+    teacher_name_en: DEFAULT_TEACHER_NAME_EN,
+    teacher_name_si: DEFAULT_TEACHER_NAME_SI,
+    teacher_credential_1: DEFAULT_CREDENTIAL_1,
+    teacher_credential_2: DEFAULT_CREDENTIAL_2,
+    teacher_quote_en: DEFAULT_QUOTE_EN,
+    teacher_quote_si: DEFAULT_QUOTE_SI,
     class_photos: [],
     verified_results: [],
+    student_stories: [],
     whatsapp_group_url: "",
     whatsapp_channel_url: "",
   };
 
   const displayName = content.class_name || brand.name;
   const displayMotto =
+    lang === "si" ? content.motto_si || fallbackMotto : content.motto_en || fallbackMotto;
+
+  const heroSubjectFull =
     lang === "si"
-      ? content.motto_si || fallbackMotto
-      : content.motto_en || fallbackMotto;
+      ? content.hero_subject_si || DEFAULT_HERO_SUBJECT_SI
+      : content.hero_subject_en || DEFAULT_HERO_SUBJECT_EN;
+  const { qualification: heroQualification, subject: heroMainSubject } = splitHeroSubjectHeading(
+    heroSubjectFull,
+    lang,
+  );
+  const heroQuestion =
+    lang === "si"
+      ? content.hero_headline_si || DEFAULT_HERO_QUESTION_SI
+      : content.hero_headline_en || DEFAULT_HERO_QUESTION_EN;
+  const heroSub =
+    lang === "si"
+      ? content.hero_sub_si || DEFAULT_HERO_SUB_SI
+      : content.hero_sub_en || DEFAULT_HERO_SUB_EN;
+  const heroByline =
+    lang === "si"
+      ? content.hero_byline_si || DEFAULT_HERO_BYLINE_SI
+      : content.hero_byline_en || DEFAULT_HERO_BYLINE_EN;
+
+  const aboutLabel =
+    lang === "si"
+      ? content.about_label_si || DEFAULT_ABOUT_LABEL_SI
+      : content.about_label_en || DEFAULT_ABOUT_LABEL_EN;
+  const aboutHeadline =
+    lang === "si"
+      ? content.about_headline_si || DEFAULT_ABOUT_HEADLINE_SI
+      : content.about_headline_en || DEFAULT_ABOUT_HEADLINE_EN;
+  const aboutParagraphs = splitParagraphs(
+    lang === "si"
+      ? content.about_body_si || DEFAULT_ABOUT_BODY_SI
+      : content.about_body_en || DEFAULT_ABOUT_BODY_EN,
+  );
+
+  const teacherNameEn = content.teacher_name_en || DEFAULT_TEACHER_NAME_EN;
+  const teacherNameSi = content.teacher_name_si || DEFAULT_TEACHER_NAME_SI;
+  const credential1 = content.teacher_credential_1 || DEFAULT_CREDENTIAL_1;
+  const credential2 = content.teacher_credential_2 || DEFAULT_CREDENTIAL_2;
+  const teacherQuote =
+    lang === "si"
+      ? content.teacher_quote_si || DEFAULT_QUOTE_SI
+      : content.teacher_quote_en || DEFAULT_QUOTE_EN;
+
+  const stories = content.student_stories || [];
   const hasResults = content.verified_results.length > 0;
+  const hasStories = stories.length > 0;
   const hasPhotos = content.class_photos.length > 0;
   const hasWhatsapp = Boolean(content.whatsapp_group_url || content.whatsapp_channel_url);
   const isDraftPreview = publicData?.mode === "preview";
 
+  const hasCustomHall = Boolean(content.hall_asset_id);
+  const heroBackdropSrc = content.hall_asset_id
+    ? `/api/public-asset/${content.hall_asset_id}`
+    : APPROVED_HERO_BACKDROP_SRC;
+
+  const hasCustomPortrait = Boolean(content.portrait_asset_id);
+  const aboutPortraitSrc = content.portrait_asset_id
+    ? `/api/public-asset/${content.portrait_asset_id}`
+    : APPROVED_ABOUT_PORTRAIT_SRC;
+
+  const navItems: { label: string; href: string }[] = [
+    { label: lang === "en" ? "Home" : "මුල් පිටුව", href: "#top" },
+    { label: lang === "en" ? "About" : "අප ගැන", href: "#about" },
+    {
+      label: lang === "en" ? "Question of the Day" : "අද දවසේ ගැටලුව",
+      href: "#question-of-the-day",
+    },
+    { label: lang === "en" ? "Class Timetable" : "පන්ති කාලසටහන", href: "#timetable" },
+  ];
+
+  // For the approved classroom photograph, keep Yasandu at the whiteboard in the open center-right zone on desktop
+  // and cleanly framed in the top showcase band above the H1 on phones.
+  const hallStyle = {
+    "--hall-pos-desktop": hasCustomHall ? content.hall_focal_desktop || "53% 34%" : "53% 34%",
+    "--hall-pos-mobile": hasCustomHall ? content.hall_focal_mobile || "53% 30%" : "53% 30%",
+  } as CSSProperties;
+
   return (
-    <div className="relative overflow-x-clip">
+    <div id="top" className="relative overflow-x-clip bg-background text-foreground">
       {isDraftPreview && (
         <div
           role="status"
-          className="border-b border-warm/40 bg-warm/15 px-4 py-2 text-center text-xs font-semibold text-foreground"
+          className="border-b border-[#F5A623]/40 bg-[#F5A623]/15 px-4 py-2 text-center text-xs font-semibold text-foreground"
         >
           {lang === "en"
             ? "DRAFT PREVIEW — Only visible to signed-in admins. Visitors still see the published homepage until you publish."
@@ -116,381 +326,684 @@ function Landing() {
         </div>
       )}
 
-      <header className="glass sticky top-0 z-40 border-x-0 border-t-0">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
-          <Logo />
-          <nav className="hidden items-center gap-6 text-sm text-muted-foreground lg:flex">
-            {hasResults && (
-              <a href="#results" className="hover:text-foreground">
-                {t("results").split(" ")[0]}
-              </a>
-            )}
-            {hasPhotos && (
-              <a href="#photos" className="hover:text-foreground">
-                {lang === "en" ? "Class photos" : "පන්ති ඡායාරූප"}
-              </a>
-            )}
-            <a href="#potd" className="hover:text-foreground">
-              {t("potd")}
-            </a>
-            <a href="#faq" className="hover:text-foreground">
-              FAQ
-            </a>
-            <a href="#contact" className="hover:text-foreground">
-              {t("contact")}
-            </a>
+      {/* PUBLIC HEADER — Integral Academy wordmark, condensed English / comfortable Sinhala nav, controls */}
+      <header className="sticky top-0 z-40 border-b border-border/70 bg-background/92 backdrop-blur-md dark:border-[#FAF6EE]/10 dark:bg-[#010528]/92">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
+          {/* Desktop: Horizontal Wordmark */}
+          <a
+            href="#top"
+            aria-label={displayName}
+            className="hidden shrink-0 items-center lg:inline-flex"
+          >
+            <span className="inline-flex items-center rounded-xl transition dark:bg-[#FAF6EE] dark:px-2.5 dark:py-1 dark:shadow-sm">
+              <img
+                src="/icons/wordmark-horizontal.png"
+                alt={displayName}
+                width={174}
+                height={58}
+                className="h-8 w-auto object-contain xl:h-9"
+              />
+            </span>
+          </a>
+
+          {/* Mobile / Tablet: Compact Square ∫A Mark */}
+          <a
+            href="#top"
+            aria-label={displayName}
+            className="inline-flex shrink-0 items-center gap-2.5 lg:hidden"
+          >
+            <span className="size-9 overflow-hidden rounded-xl bg-[#010528] shadow-sm ring-1 ring-border/70 dark:ring-[#FAF6EE]/20">
+              <img
+                src="/icons/logo-128.png"
+                alt={displayName}
+                width={36}
+                height={36}
+                className="size-full object-cover"
+              />
+            </span>
+          </a>
+
+          {/* Desktop Navigation — Condensed English lettering; comfortable Sinhala sizing & line-height */}
+          <nav
+            aria-label={lang === "en" ? "Primary navigation" : "ප්‍රධාන සැරිසැරීම"}
+            className={
+              lang === "en"
+                ? "hidden items-center gap-5 lg:flex xl:gap-7"
+                : "hidden items-center gap-4 lg:flex xl:gap-6"
+            }
+          >
+            {navItems.map((item) => {
+              const cls =
+                lang === "en"
+                  ? "whitespace-nowrap font-[family-name:var(--font-nav)] text-[21px] xl:text-[23px] font-bold uppercase leading-none tracking-[0.04em] text-foreground/85 transition hover:text-[#B45309] dark:text-[#FAF6EE]/90 dark:hover:text-[#F5A623]"
+                  : "whitespace-nowrap font-sans text-[14px] xl:text-[15px] font-bold leading-[1.6] tracking-normal text-foreground/90 transition hover:text-[#B45309] dark:text-[#FAF6EE]/90 dark:hover:text-[#F5A623]";
+              return (
+                <a key={item.href} href={item.href} className={cls}>
+                  {item.label}
+                </a>
+              );
+            })}
           </nav>
-          <div className="flex items-center gap-2">
-            <LangSwitch />
-            <ThemeToggle />
+
+          {/* Right Action Controls */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div className="hidden items-center gap-1.5 sm:flex sm:gap-2">
+              <LangSwitch />
+              <ThemeToggle />
+            </div>
+            <Link
+              to="/signup"
+              className="hidden whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-semibold text-muted-foreground transition hover:text-foreground xl:inline-flex"
+            >
+              {lang === "en" ? "Create account" : "ලියාපදිංචි"}
+            </Link>
             <Link
               to="/login"
-              className="hidden rounded-full bg-brand px-4 py-2 text-sm font-semibold text-primary-foreground shadow-glow transition hover:scale-[1.03] sm:inline-flex"
+              className="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[#010528]/15 bg-[#FAF6EE] px-4 py-1.5 text-xs font-bold tracking-wide text-[#010528] shadow-sm transition hover:bg-white sm:px-5 sm:py-2 sm:text-sm dark:border-[#FAF6EE]/20"
             >
               {t("login")}
             </Link>
+            <button
+              ref={menuButtonRef}
+              type="button"
+              aria-expanded={menuOpen}
+              aria-controls="mobile-nav"
+              aria-label={
+                menuOpen
+                  ? lang === "en"
+                    ? "Close navigation menu"
+                    : "මෙනුව වසන්න"
+                  : lang === "en"
+                    ? "Open navigation menu"
+                    : "මෙනුව විවෘත කරන්න"
+              }
+              onClick={() => setMenuOpen((o) => !o)}
+              className="grid size-9 place-items-center rounded-full border border-border bg-card/70 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary lg:hidden"
+            >
+              {menuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+            </button>
           </div>
         </div>
-      </header>
 
-      {/* HERO */}
-      <section className="relative">
-        <MathBackdrop />
-        <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 pb-20 pt-14 md:pt-24 lg:grid-cols-[1.15fr_1fr]">
-          <div className="animate-rise">
-            <span className="glass inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium">
-              <span className="size-2 animate-pulse rounded-full bg-success" /> {displayName}
-            </span>
-            <h1 className="mt-6 font-display text-5xl font-semibold leading-[1.02] tracking-tight md:text-7xl">
-              <span className="text-brand italic">{displayMotto}</span>
-            </h1>
-            <p className="mt-5 max-w-xl text-xl font-medium md:text-2xl">{t("heroTitle")}</p>
-            <p className="mt-3 max-w-xl text-muted-foreground">{t("heroSub")}</p>
-            <div className="mt-8 flex flex-wrap gap-3">
+        {/* Keyboard-accessible Mobile Menu */}
+        {menuOpen && (
+          <div
+            id="mobile-nav"
+            className="border-t border-border/70 bg-background px-4 pb-5 pt-4 shadow-lg lg:hidden dark:border-[#FAF6EE]/10 dark:bg-[#010528]"
+          >
+            <nav
+              aria-label={lang === "en" ? "Mobile navigation" : "ජංගම සැරිසැරීම"}
+              className="flex flex-col gap-1.5"
+            >
+              {navItems.map((item) => {
+                const cls =
+                  lang === "en"
+                    ? "rounded-xl px-3 py-2.5 font-[family-name:var(--font-nav)] text-2xl font-bold uppercase tracking-[0.04em] text-foreground transition hover:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-primary"
+                    : "rounded-xl px-3 py-2.5 font-sans text-base font-bold leading-[1.65] text-foreground transition hover:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-primary";
+                return (
+                  <a
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMenuOpen(false)}
+                    className={cls}
+                  >
+                    {item.label}
+                  </a>
+                );
+              })}
               <Link
                 to="/signup"
-                className="inline-flex items-center gap-2 rounded-full bg-brand px-5 py-3 font-semibold text-primary-foreground shadow-glow transition hover:scale-[1.03]"
+                onClick={() => setMenuOpen(false)}
+                className="mt-2 rounded-xl border border-border px-3 py-2.5 text-sm font-semibold text-foreground transition hover:border-primary"
               >
-                {lang === "en" ? "Create student account" : "ශිෂ්‍ය ගිණුමක් සාදන්න"}{" "}
-                <ArrowRight className="size-4" />
+                {lang === "en" ? "Create account" : "ගිණුමක් සාදන්න"}
               </Link>
+            </nav>
+            <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-3 sm:hidden">
+              <LangSwitch />
+              <ThemeToggle />
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* OPENING HERO — Subject-first single H1 over approved classroom photograph + animated y = x² graph */}
+      <section className="relative isolate flex min-h-[78vh] items-center overflow-hidden bg-[#010528] text-[#FAF6EE] lg:min-h-[84vh]">
+        {/* Approved classroom photograph (preserved untouched; CSS handles framing & dark-mode bottom mask) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 -z-20 h-[360px] overflow-hidden sm:h-[460px] lg:inset-0 lg:h-full"
+        >
+          <img
+            src={heroBackdropSrc}
+            alt=""
+            style={hallStyle}
+            className="hero-hall-img hero-backdrop-mask size-full select-none object-cover"
+          />
+          {/* Mobile vertical scrim: keeps teacher clearly recognizable in the upper frame while fading smoothly into deep navy before H1 starts */}
+          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(1,5,40,0.18)_0%,rgba(1,5,40,0.16)_42%,rgba(1,5,40,0.78)_74%,#010528_100%)] lg:hidden" />
+        </div>
+
+        {/* Desktop horizontal & edge scrim: deep navy on left for crisp text, clear window over Yasandu at the whiteboard, gentle shading on right for the parabola */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 -z-10 hidden lg:block bg-[linear-gradient(90deg,rgba(1,5,40,0.93)_0%,rgba(1,5,40,0.82)_34%,rgba(1,5,40,0.20)_54%,rgba(1,5,40,0.24)_68%,rgba(1,5,40,0.72)_100%)]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-24 bg-gradient-to-b from-[#010528]/55 to-transparent"
+        />
+
+        {/* Theme-aware lower edge transition into the About section (light blends into pale background; dark blends into deep background with zero bright stripe) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-28 bg-gradient-to-t from-background via-background/70 to-transparent dark:h-40 dark:via-background/85"
+        />
+
+        <div className="relative z-20 mx-auto grid w-full max-w-7xl items-center gap-10 px-4 pb-24 pt-[252px] sm:px-6 sm:pt-72 lg:grid-cols-[minmax(0,1.08fr)_minmax(150px,0.46fr)_minmax(285px,0.74fr)] lg:gap-6 lg:pb-28 lg:pt-20">
+          {/* Left Hero Copy — Single accessible HTML H1 with subject dominant */}
+          <div className="max-w-xl">
+            <h1 className="text-[#FAF6EE]">
+              {heroQualification && (
+                <span
+                  className={
+                    lang === "en"
+                      ? "block font-sans text-sm font-semibold uppercase tracking-[0.18em] text-[#F5A623] sm:text-base"
+                      : "block font-sans text-base font-semibold leading-[1.6] tracking-normal text-[#F5A623] sm:text-lg"
+                  }
+                >
+                  {heroQualification}
+                </span>
+              )}
+              <span
+                className={
+                  lang === "en"
+                    ? "mt-2 block font-display text-[clamp(2.55rem,5vw,4.55rem)] font-bold leading-[1.03] tracking-tight text-[#FAF6EE]"
+                    : "mt-2 block font-sans text-[clamp(2.25rem,4.4vw,4.1rem)] font-extrabold leading-[1.24] tracking-normal text-[#FAF6EE]"
+                }
+              >
+                {heroMainSubject}
+              </span>
+            </h1>
+
+            {/* Smaller supporting question beneath the dominant subject H1 */}
+            <p
+              className={
+                lang === "en"
+                  ? "mt-5 font-display text-xl font-medium leading-snug text-[#FAF6EE]/95 sm:text-2xl lg:text-[26px]"
+                  : "mt-5 font-sans text-xl font-bold leading-[1.5] text-[#FAF6EE]/95 sm:text-2xl"
+              }
+            >
+              {heroQuestion}
+            </p>
+
+            {/* Existing teaching sentence */}
+            <p
+              className={
+                lang === "en"
+                  ? "mt-3.5 max-w-lg text-base leading-[1.7] text-[#FAF6EE]/84 sm:text-lg"
+                  : "mt-3.5 max-w-lg text-[15.5px] leading-[1.85] text-[#FAF6EE]/86 sm:text-[17.5px]"
+              }
+            >
+              {heroSub}
+            </p>
+
+            {/* Modest teacher byline */}
+            <p
+              className={
+                lang === "en"
+                  ? "mt-4 font-display text-sm italic tracking-wide text-[#F5A623]/95 sm:text-base"
+                  : "mt-4 font-sans text-sm font-semibold tracking-normal text-[#F5A623]/95 sm:text-base"
+              }
+            >
+              {heroByline}
+            </p>
+
+            {/* Accessible Primary & Secondary Actions */}
+            <div className="mt-7 flex flex-wrap items-center gap-3.5">
+              <a
+                href="#timetable"
+                className="inline-flex items-center gap-2 rounded-full bg-[#F5A623] px-6 py-3.5 text-sm font-bold text-[#010528] shadow-lg transition hover:scale-[1.02] hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FAF6EE] sm:text-base"
+              >
+                <span>{lang === "en" ? "View timetable" : "කාලසටහන බලන්න"}</span>
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </a>
               <Link
-                to="/login"
-                className="glass inline-flex items-center gap-2 rounded-full px-5 py-3 font-semibold transition hover:scale-[1.03]"
+                to="/signup"
+                className="inline-flex items-center gap-2 rounded-full border border-[#FAF6EE]/30 bg-[#010528]/55 px-5 py-3.5 text-sm font-semibold text-[#FAF6EE] backdrop-blur-sm transition hover:border-[#FAF6EE]/55 hover:bg-[#FAF6EE]/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5A623] sm:text-base"
               >
-                {t("login")} <ArrowRight className="size-4" />
+                {lang === "en" ? "Create account" : "ගිණුමක් සාදන්න"}
               </Link>
-              {content.whatsapp_group_url && (
-                <a
-                  href={content.whatsapp_group_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-full border border-success/40 bg-card/70 px-4 py-3 text-sm font-semibold text-foreground transition hover:border-success"
-                >
-                  <MessageCircle className="size-4 text-success" />
-                  {lang === "en" ? "WhatsApp Group" : "WhatsApp සමූහය"}
-                </a>
-              )}
-              {content.whatsapp_channel_url && (
-                <a
-                  href={content.whatsapp_channel_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-full border border-primary/40 bg-card/70 px-4 py-3 text-sm font-semibold text-foreground transition hover:border-primary"
-                >
-                  <Megaphone className="size-4 text-primary" />
-                  {lang === "en" ? "WhatsApp Channel" : "WhatsApp නාලිකාව"}
-                </a>
-              )}
             </div>
           </div>
 
-          {/* Tutor card */}
-          <div className="relative mx-auto w-full max-w-md animate-rise [animation-delay:150ms]">
-            <div className="absolute -inset-6 rounded-[2.5rem] bg-brand opacity-30 blur-2xl" />
-            <div className="glass relative overflow-hidden rounded-[2rem] p-6">
-              <div className="relative grid aspect-[4/4.2] place-items-center overflow-hidden rounded-3xl bg-secondary">
-                {content.portrait_asset_id ? (
-                  <img
-                    src={`/api/public-asset/${content.portrait_asset_id}`}
-                    alt={content.teacher_name || displayName}
-                    className="size-full object-cover"
-                  />
-                ) : (
-                  <>
-                    <div className="bg-grid absolute inset-0 opacity-60" />
-                    <svg viewBox="0 0 300 300" className="absolute inset-0 size-full">
-                      <path
-                        d="M0 220 C 60 220, 80 60, 150 120 S 240 40, 300 60"
-                        fill="none"
-                        stroke="var(--warm)"
-                        strokeWidth="3"
-                        strokeDasharray="1200"
-                        className="animate-draw"
-                      />
-                      <path
-                        d="M0 260 Q 150 -20 300 260"
-                        fill="none"
-                        stroke="var(--primary)"
-                        strokeWidth="2"
-                        strokeDasharray="1200"
-                        className="animate-draw [animation-delay:0.6s]"
-                      />
-                    </svg>
-                    <div className="relative text-center">
-                      <div className="mx-auto grid size-36 place-items-center rounded-full border-4 border-background bg-brand font-display text-5xl italic text-primary-foreground shadow-glow">
-                        {initialsFor(content.teacher_name || displayName)}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-              <div className="mt-5">
-                <p className="font-display text-2xl font-semibold">
-                  {content.teacher_name || displayName}
-                </p>
-                {content.teacher_title && (
-                  <p className="text-sm text-muted-foreground">{content.teacher_title}</p>
-                )}
-                <p className="mt-3 border-l-2 border-warm pl-3 font-display italic">
-                  “{displayMotto}”
-                </p>
-              </div>
-              <div className="glass absolute right-4 top-4 rounded-2xl px-3 py-2 text-sm">
-                <Tex>{"\\int_a^b f(x)\\,dx"}</Tex>
-              </div>
-            </div>
+          {/* Center Window (desktop only): keeps Yasandu at the whiteboard clearly visible between copy and graph */}
+          <div aria-hidden="true" className="hidden lg:block" />
+
+          {/* Right Column on desktop / Below main copy on phones: Animated y = x² integral graph */}
+          <div className="mx-auto w-full max-w-[330px] rounded-3xl border border-[#FAF6EE]/14 bg-[#010528]/60 p-4 shadow-2xl backdrop-blur-[3px] sm:max-w-[360px] lg:ml-auto lg:mr-0 lg:max-w-[365px]">
+            <HeroIntegralGraph />
           </div>
         </div>
       </section>
 
-      {/* VERIFIED RESULTS (Optional — hidden completely when no published results exist) */}
-      {hasResults && (
-        <section id="results" className="mx-auto max-w-7xl scroll-mt-20 px-4 py-16">
-          <SectionTitle
-            eyebrow={lang === "en" ? "Verified academy results" : "සත්‍යාපිත ඇකඩමි ප්‍රතිඵල"}
-            title={t("results")}
-          />
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {content.verified_results.map((r, i) => (
-              <div
-                key={`${r.student_name}-${r.exam_year}-${i}`}
-                className="group relative overflow-hidden rounded-3xl border border-border bg-card p-6 transition hover:-translate-y-1 hover:shadow-glow"
+      {/* BELOW-HERO CONTENT WITH SUBTLE MATHEMATICAL ATMOSPHERE */}
+      <div className="relative isolate">
+        <HomepageMathAtmosphere />
+
+        {/* ABOUT INTEGRAL ACADEMY
+            Desktop: Left = heading + description + quote; Right = HERO.png portrait + identity block
+            Phone reading order: About heading -> Portrait & identity -> Teaching description -> Quote */}
+        <section
+          id="about"
+          ref={aboutRef}
+          className="relative scroll-mt-24 py-16 sm:py-20 lg:py-24"
+        >
+          <div className="mx-auto grid max-w-7xl grid-cols-1 items-start gap-x-14 gap-y-8 px-4 sm:px-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-y-6">
+            {/* 1. About label & shortened heading */}
+            <div
+              className={`max-w-[62ch] transition-[opacity,transform] duration-500 ease-out lg:col-start-1 lg:row-start-1 ${
+                aboutArmed && !aboutVisible
+                  ? "translate-y-4 opacity-0"
+                  : "translate-y-0 opacity-100"
+              }`}
+            >
+              <p className="text-xs font-bold uppercase tracking-[0.22em] text-muted-foreground sm:text-sm">
+                {aboutLabel}
+              </p>
+
+              <h2
+                className={
+                  lang === "en"
+                    ? "mt-3.5 font-display text-[clamp(2rem,3.6vw,3.25rem)] font-semibold leading-[1.12] tracking-tight text-[#9A4B06] dark:text-[#F5A623]"
+                    : "mt-3.5 font-sans text-[clamp(1.75rem,3vw,2.75rem)] font-bold leading-[1.36] tracking-normal text-[#9A4B06] dark:text-[#F5A623]"
+                }
               >
-                <span className="absolute -right-4 -top-8 font-display text-[9rem] italic leading-none text-primary/10 transition group-hover:text-warm/20">
-                  {r.result}
-                </span>
-                <div className="flex items-center gap-3">
-                  <Avatar name={r.student_name} hue={200 + i * 35} size="lg" />
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold">{r.student_name}</p>
-                    <p className="truncate text-sm text-muted-foreground">{r.context}</p>
+                {aboutHeadline}
+              </h2>
+            </div>
+
+            {/* 2. Portrait (HERO.png) + clean left-aligned identity block (2nd on phones, Right column on desktop) */}
+            <aside
+              className={`mx-auto w-full max-w-sm transition-[opacity,transform] delay-100 duration-500 ease-out sm:max-w-md lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:mx-0 lg:max-w-none ${
+                aboutArmed && !aboutVisible
+                  ? "translate-y-4 opacity-0"
+                  : "translate-y-0 opacity-100"
+              }`}
+            >
+              <div
+                className={
+                  hasCustomPortrait
+                    ? "relative aspect-[4/5] overflow-hidden rounded-2xl border border-border/80 bg-card shadow-lg dark:border-[#FAF6EE]/12 dark:bg-[#050B38]"
+                    : "relative flex aspect-[10/11] items-end justify-center overflow-hidden rounded-2xl border border-border/80 bg-[radial-gradient(ellipse_at_50%_22%,rgba(245,166,35,0.14),transparent_62%),linear-gradient(180deg,oklch(0.95_0.015_255)_0%,oklch(0.90_0.025_255)_100%)] px-3 pt-4 shadow-lg dark:border-[#FAF6EE]/14 dark:bg-[radial-gradient(ellipse_at_50%_24%,rgba(245,166,35,0.16),transparent_58%),linear-gradient(180deg,#081244_0%,#010528_100%)]"
+                }
+              >
+                {!hasCustomPortrait && (
+                  <div
+                    aria-hidden="true"
+                    className="bg-grid pointer-events-none absolute inset-0 opacity-35"
+                  />
+                )}
+                <img
+                  src={aboutPortraitSrc}
+                  alt={
+                    lang === "si"
+                      ? `${teacherNameSi} (${teacherNameEn})`
+                      : `${teacherNameEn} (${teacherNameSi})`
+                  }
+                  className={
+                    hasCustomPortrait
+                      ? "block size-full object-cover object-[50%_15%]"
+                      : "relative z-10 block h-full w-auto max-w-full object-contain object-bottom drop-shadow-[0_14px_24px_rgba(1,5,40,0.28)]"
+                  }
+                />
+              </div>
+
+              {/* Clean left-aligned identity block beneath portrait */}
+              <div className="mt-5 text-left">
+                <p
+                  className={
+                    lang === "si"
+                      ? "font-sans text-[23px] font-bold leading-snug text-foreground sm:text-[26px]"
+                      : "font-display text-2xl font-semibold leading-tight text-foreground sm:text-[27px]"
+                  }
+                >
+                  {lang === "si" ? teacherNameSi : teacherNameEn}
+                </p>
+                <p
+                  className={
+                    lang === "si"
+                      ? "mt-0.5 font-display text-base font-medium leading-snug text-muted-foreground sm:text-[17px]"
+                      : "mt-1 font-sans text-base font-medium leading-snug text-muted-foreground sm:text-[17px]"
+                  }
+                >
+                  {lang === "si" ? teacherNameEn : teacherNameSi}
+                </p>
+
+                <div className="mt-3 space-y-1 text-sm leading-relaxed text-muted-foreground">
+                  <p className="break-words text-[13.5px] sm:text-sm">{credential1}</p>
+                  <p className="break-words text-[13.5px] font-semibold text-[#9A4B06] sm:text-sm dark:text-[#F5A623]">
+                    {credential2}
+                  </p>
+                </div>
+              </div>
+            </aside>
+
+            {/* 3. Teaching description + Personal quote at the end with simple amber rule */}
+            <div
+              className={`max-w-[62ch] transition-[opacity,transform] delay-75 duration-500 ease-out lg:col-start-1 lg:row-start-2 ${
+                aboutArmed && !aboutVisible
+                  ? "translate-y-4 opacity-0"
+                  : "translate-y-0 opacity-100"
+              }`}
+            >
+              <div
+                className={
+                  lang === "en"
+                    ? "space-y-5 text-[16.5px] leading-[1.78] text-foreground/88 sm:text-[18px]"
+                    : "space-y-6 text-[16px] leading-[1.9] text-foreground/90 sm:text-[17.5px]"
+                }
+              >
+                {aboutParagraphs.map((paragraph, idx) => {
+                  const highlight = isResultHighlightParagraph(paragraph);
+                  return highlight ? (
+                    <p
+                      key={idx}
+                      className="border-l-2 border-[#B45309] pl-4 font-medium text-foreground dark:border-[#F5A623]"
+                    >
+                      {paragraph}
+                    </p>
+                  ) : (
+                    <p key={idx}>{paragraph}</p>
+                  );
+                })}
+              </div>
+
+              {/* Personal quote at the end of the description with a simple amber rule */}
+              <blockquote
+                className={`mt-8 border-l-2 border-[#B45309] pl-4 text-base text-foreground/92 dark:border-[#F5A623] sm:text-[17.5px] ${
+                  lang === "en"
+                    ? "font-display italic leading-[1.75]"
+                    : "font-sans leading-[1.9]"
+                }`}
+              >
+                “{teacherQuote}”
+              </blockquote>
+            </div>
+          </div>
+        </section>
+
+        {/* Single subtle sine-wave trace in open room between About and Timetable */}
+        <SubtleSineWaveDivider />
+
+        {/* VERIFIED RESULTS (Optional — hidden completely when no published results exist) */}
+        {hasResults && (
+          <section id="results" className="mx-auto max-w-7xl scroll-mt-24 px-4 py-16 sm:px-6">
+            <SectionTitle
+              eyebrow={lang === "en" ? "Verified academy results" : "සත්‍යාපිත ඇකඩමි ප්‍රතිඵල"}
+              title={t("results")}
+            />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {content.verified_results.map((r, i) => (
+                <div
+                  key={`${r.student_name}-${r.exam_year}-${i}`}
+                  className="group relative overflow-hidden rounded-3xl border border-border bg-card p-6 transition hover:-translate-y-1 hover:shadow-glow"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-4 -top-8 select-none font-display text-[9rem] italic leading-none text-primary/10 transition group-hover:text-warm/20"
+                  >
+                    {r.result}
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <Avatar name={r.student_name} hue={200 + i * 35} size="lg" />
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold">{r.student_name}</p>
+                      <p className="truncate text-sm text-muted-foreground">{r.context}</p>
+                    </div>
+                  </div>
+                  <div className="mt-6 flex items-end justify-between">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-warm/15 px-3 py-1 text-sm font-semibold text-[#9A4B06] dark:text-[#F5A623]">
+                      <Trophy className="size-3.5" aria-hidden="true" /> {r.result}
+                    </span>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      A/L {r.exam_year}
+                    </span>
                   </div>
                 </div>
-                <div className="mt-6 flex items-end justify-between">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-warm/15 px-3 py-1 text-sm font-semibold text-warm">
-                    <Trophy className="size-3.5" /> {r.result}
-                  </span>
-                  <span className="font-mono text-xs text-muted-foreground">A/L {r.exam_year}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* CLASS PHOTOS GALLERY (Optional — hidden completely when no published photos exist) */}
-      {hasPhotos && (
-        <section id="photos" className="mx-auto max-w-7xl scroll-mt-20 px-4 py-16">
-          <SectionTitle
-            eyebrow={lang === "en" ? "Inside the classroom" : "පන්ති කාමරයෙන්"}
-            title={lang === "en" ? "Class photos" : "පන්ති ඡායාරූප"}
-          />
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {content.class_photos.map((photo, idx) => {
-              const caption =
-                lang === "si"
-                  ? photo.caption_si || photo.caption_en
-                  : photo.caption_en || photo.caption_si;
-              return (
-                <figure
-                  key={`${photo.asset_id}-${idx}`}
-                  className="overflow-hidden rounded-3xl border border-border bg-card"
-                >
-                  <img
-                    src={`/api/public-asset/${photo.asset_id}`}
-                    alt={caption || `${displayName} class photo`}
-                    className="aspect-[16/10] w-full object-cover"
-                  />
-                  {caption && (
-                    <figcaption className="p-4 text-sm text-muted-foreground">{caption}</figcaption>
-                  )}
-                </figure>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* PROBLEM OF THE DAY */}
-      <section className="mx-auto max-w-4xl px-4 py-12">
-        <div id="potd" className="scroll-mt-20">
-          <SectionTitle eyebrow={displayName} title={t("potd")} />
-          <div className="glass relative overflow-hidden rounded-3xl p-6">
-            <div className="absolute -right-10 -top-10 size-40 rounded-full bg-warm/30 blur-2xl" />
-            <p className="text-xs font-semibold uppercase tracking-widest text-electric">
-              Definite integrals · ★★★
-            </p>
-            <div className="mt-4 text-lg">
-              <RichTex text={potd.q} />
+              ))}
             </div>
-            {showHint && (
-              <div className="mt-4 rounded-xl bg-secondary p-3 text-sm">
-                <Lightbulb className="mr-1 inline size-4 text-warm" />
-                <RichTex text={potd.hint} />
-              </div>
-            )}
-            {showAns && (
-              <div className="mt-3 rounded-xl border border-success/40 bg-success/10 p-3 text-center text-lg">
-                <Tex>{`I = ${potd.answer}`}</Tex>
-              </div>
-            )}
-            <div className="mt-5 flex flex-wrap gap-2">
-              <button
-                onClick={() => setShowHint(true)}
-                className="rounded-full border border-border px-4 py-2 text-sm font-medium hover:border-warm"
-              >
-                Show hint
-              </button>
-              <button
-                onClick={() => setShowAns(true)}
-                className="rounded-full bg-warm-gradient px-4 py-2 text-sm font-semibold text-warm-foreground"
-              >
-                Reveal answer
-              </button>
+          </section>
+        )}
+
+        {/* STUDENT STORIES (Optional — hidden completely when no genuine published stories exist) */}
+        {hasStories && (
+          <section id="stories" className="mx-auto max-w-7xl scroll-mt-24 px-4 py-16 sm:px-6">
+            <SectionTitle
+              eyebrow={lang === "en" ? "Student stories" : "ශිෂ්‍ය අදහස්"}
+              title={lang === "en" ? "In our students’ own words" : "අපේ සිසුන්ගේ අත්දැකීම්"}
+            />
+            <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {stories.map((story, idx) => {
+                const quoteText =
+                  lang === "si"
+                    ? story.quote_si || story.quote_en
+                    : story.quote_en || story.quote_si;
+                return (
+                  <article
+                    key={`${story.student_name}-${idx}`}
+                    className="flex flex-col justify-between rounded-3xl border border-border bg-card p-6"
+                  >
+                    <div>
+                      <Quote
+                        className="size-6 text-[#B45309] dark:text-[#F5A623]"
+                        aria-hidden="true"
+                      />
+                      <p className="mt-3 text-base leading-relaxed text-foreground/90">
+                        “{quoteText}”
+                      </p>
+                    </div>
+                    <div className="mt-5 flex items-center gap-3 border-t border-border/60 pt-4">
+                      <Avatar name={story.student_name} hue={215 + idx * 25} size="sm" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{story.student_name}</p>
+                        {story.batch && (
+                          <p className="truncate text-xs text-muted-foreground">{story.batch}</p>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
-          </div>
-        </div>
-      </section>
+          </section>
+        )}
 
-      {/* WHATSAPP / BATCH UPDATES BAND */}
-      <section className="mx-auto max-w-7xl px-4 py-10">
-        <div className="relative overflow-hidden rounded-[2rem] bg-brand p-8 text-primary-foreground md:p-12">
-          <span
-            aria-hidden
-            className="absolute -right-6 -top-16 font-display text-[16rem] italic leading-none opacity-15"
-          >
-            ∫
-          </span>
-          <h3 className="max-w-xl font-display text-3xl font-semibold md:text-4xl">
-            {lang === "en"
-              ? `Get daily problems, batch notices and revision lessons inside ${displayName}.`
-              : `දිනපතා ගැටලු, කණ්ඩායම් නිවේදන සහ පාඩම් ${displayName} තුළින් ලබාගන්න.`}
-          </h3>
-          <div className="mt-6 flex flex-wrap gap-3">
-            {hasWhatsapp ? (
-              <>
-                {content.whatsapp_group_url && (
-                  <a
-                    href={content.whatsapp_group_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 rounded-full bg-background px-5 py-3 font-semibold text-foreground"
+        {/* CLASS PHOTOS GALLERY (Optional — hidden completely when no published photos exist) */}
+        {hasPhotos && (
+          <section id="photos" className="mx-auto max-w-7xl scroll-mt-24 px-4 py-16 sm:px-6">
+            <SectionTitle
+              eyebrow={lang === "en" ? "Inside the classroom" : "පන්ති කාමරයෙන්"}
+              title={lang === "en" ? "Class photos" : "පන්ති ඡායාරූප"}
+            />
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {content.class_photos.map((photo, idx) => {
+                const caption =
+                  lang === "si"
+                    ? photo.caption_si || photo.caption_en
+                    : photo.caption_en || photo.caption_si;
+                return (
+                  <figure
+                    key={`${photo.asset_id}-${idx}`}
+                    className="overflow-hidden rounded-3xl border border-border bg-card"
                   >
-                    <MessageCircle className="size-4 text-success" />
-                    {lang === "en" ? "Join WhatsApp Group" : "WhatsApp සමූහයට එක්වන්න"}
-                  </a>
-                )}
-                {content.whatsapp_channel_url && (
-                  <a
-                    href={content.whatsapp_channel_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 rounded-full border border-primary-foreground/40 px-5 py-3 font-semibold"
-                  >
-                    <Megaphone className="size-4" />
-                    {lang === "en" ? "Follow WhatsApp Channel" : "WhatsApp නාලිකාව අනුගමනය කරන්න"}
-                  </a>
-                )}
-              </>
-            ) : (
-              <>
-                <Link
-                  to="/signup"
-                  className="inline-flex items-center gap-2 rounded-full bg-background px-5 py-3 font-semibold text-foreground"
-                >
-                  <MessageCircle className="size-4 text-success" />
-                  {lang === "en" ? "Create student account" : "ශිෂ්‍ය ගිණුමක් සාදන්න"}
-                </Link>
-                <Link
-                  to="/login"
-                  className="inline-flex items-center gap-2 rounded-full border border-primary-foreground/40 px-5 py-3 font-semibold"
-                >
-                  <Megaphone className="size-4" />
-                  {t("login")}
-                </Link>
-              </>
-            )}
-          </div>
-        </div>
-      </section>
+                    <img
+                      src={`/api/public-asset/${photo.asset_id}`}
+                      alt={caption || `${displayName} class photo`}
+                      className="aspect-[16/10] w-full object-cover"
+                    />
+                    {caption && (
+                      <figcaption className="p-4 text-sm text-muted-foreground">
+                        {caption}
+                      </figcaption>
+                    )}
+                  </figure>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
-      {/* FAQ + PORTAL ACCESS */}
-      <section className="mx-auto grid max-w-7xl gap-10 px-4 py-16 lg:grid-cols-2">
-        <div id="faq" className="scroll-mt-20">
-          <SectionTitle eyebrow="FAQ" title={t("faq")} />
-          <Accordion type="single" collapsible className="space-y-2">
-            {faqs.map((f, i) => (
-              <AccordionItem
-                key={f.q}
-                value={`f${i}`}
-                className="rounded-2xl border border-border bg-card px-4"
-              >
-                <AccordionTrigger className="text-left font-semibold">{f.q}</AccordionTrigger>
-                <AccordionContent className="text-muted-foreground">{f.a}</AccordionContent>
-              </AccordionItem>
-            ))}
-          </Accordion>
-        </div>
-        <div id="contact" className="scroll-mt-20">
-          <SectionTitle eyebrow={displayName} title={t("contact")} />
-          <div className="glass space-y-4 rounded-3xl p-6">
-            {[
-              {
-                i: MapPin,
-                l:
-                  lang === "en"
-                    ? "Sri Lanka · Online & Physical A/L Combined Mathematics"
-                    : "ශ්‍රී ලංකාව · මාර්ගගත සහ භෞතික උ/පෙළ සංයුක්ත ගණිතය",
-              },
-              {
-                i: CalendarDays,
-                l:
-                  lang === "en"
-                    ? "Student portal open 24/7 for lessons, papers & batch notices"
-                    : "පාඩම්, ප්‍රශ්න පත්‍ර සහ නිවේදන සඳහා ශිෂ්‍ය පද්ධතිය පැය 24 පුරා විවෘතයි",
-              },
-            ].map(({ i: I, l }) => (
-              <p key={l} className="flex items-center gap-3">
-                <span className="grid size-10 place-items-center rounded-xl bg-secondary">
-                  <I className="size-4 text-primary" />
-                </span>
-                {l}
-              </p>
-            ))}
-            <Link
-              to="/login"
-              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-full bg-brand py-3 font-semibold text-primary-foreground"
+        {/* CLASS TIMETABLE — Replaces the old public Classes showcase with the exact 4-group Sri Lanka schedule */}
+        <ClassTimetableSection />
+
+        {/* QUESTION OF THE DAY — Teacher-selected published public question for Asia/Colombo date, or concise bilingual empty state */}
+        <QuestionOfTheDaySection
+          question={publicData?.daily_question ?? null}
+          dateStr={publicData?.daily_question_date}
+        />
+
+        {/* WHATSAPP / BATCH UPDATES BAND */}
+        <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
+          <div className="relative overflow-hidden rounded-[2rem] bg-[#010528] p-8 text-[#FAF6EE] md:p-12">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-6 -top-16 select-none font-display text-[16rem] italic leading-none text-[#F5A623]/12"
             >
-              <MessageCircle className="size-4" />{" "}
-              {lang === "en" ? "Sign in for batch notices & support" : "නිවේදන සහ සහාය සඳහා පිවිසෙන්න"}
-            </Link>
+              ∫
+            </span>
+            <h3 className="relative z-10 max-w-xl font-display text-3xl font-semibold md:text-4xl">
+              {lang === "en"
+                ? `Get daily problems, batch notices and revision lessons inside ${displayName}.`
+                : `දිනපතා ගැටලු, කණ්ඩායම් නිවේදන සහ පාඩම් ${displayName} තුළින් ලබාගන්න.`}
+            </h3>
+            <div className="relative z-10 mt-6 flex flex-wrap gap-3">
+              {hasWhatsapp ? (
+                <>
+                  {content.whatsapp_group_url && (
+                    <a
+                      href={content.whatsapp_group_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 rounded-full bg-[#FAF6EE] px-5 py-3 font-semibold text-[#010528]"
+                    >
+                      <MessageCircle className="size-4 text-success" aria-hidden="true" />
+                      {lang === "en" ? "Join WhatsApp Group" : "WhatsApp සමූහයට එක්වන්න"}
+                    </a>
+                  )}
+                  {content.whatsapp_channel_url && (
+                    <a
+                      href={content.whatsapp_channel_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 rounded-full border border-[#FAF6EE]/35 px-5 py-3 font-semibold text-[#FAF6EE]"
+                    >
+                      <Megaphone className="size-4 text-[#F5A623]" aria-hidden="true" />
+                      {lang === "en"
+                        ? "Follow WhatsApp Channel"
+                        : "WhatsApp නාලිකාව අනුගමනය කරන්න"}
+                    </a>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Link
+                    to="/signup"
+                    className="inline-flex items-center gap-2 rounded-full bg-[#F5A623] px-5 py-3 font-bold text-[#010528]"
+                  >
+                    <MessageCircle className="size-4" aria-hidden="true" />
+                    {lang === "en" ? "Create student account" : "ශිෂ්‍ය ගිණුමක් සාදන්න"}
+                  </Link>
+                  <Link
+                    to="/login"
+                    className="inline-flex items-center gap-2 rounded-full border border-[#FAF6EE]/35 px-5 py-3 font-semibold text-[#FAF6EE]"
+                  >
+                    <Megaphone className="size-4 text-[#F5A623]" aria-hidden="true" />
+                    {t("login")}
+                  </Link>
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <footer className="border-t border-border py-8 text-center text-sm text-muted-foreground">
-        © 2026 {displayName} · {displayMotto}
+        {/* FAQ + PORTAL ACCESS */}
+        <section className="mx-auto grid max-w-7xl gap-10 px-4 py-16 sm:px-6 lg:grid-cols-2">
+          <div id="faq" className="scroll-mt-24">
+            <SectionTitle eyebrow="FAQ" title={t("faq")} />
+            <Accordion type="single" collapsible className="space-y-2">
+              {HOMEPAGE_FAQS.map((f, i) => (
+                <AccordionItem
+                  key={f.qEn}
+                  value={`f${i}`}
+                  className="rounded-2xl border border-border bg-card px-4"
+                >
+                  <AccordionTrigger className="text-left font-semibold">
+                    {lang === "si" ? f.qSi : f.qEn}
+                  </AccordionTrigger>
+                  <AccordionContent className="text-muted-foreground">
+                    {lang === "si" ? f.aSi : f.aEn}
+                  </AccordionContent>
+                </AccordionItem>
+              ))}
+            </Accordion>
+          </div>
+          <div id="contact" className="scroll-mt-24">
+            <SectionTitle eyebrow={displayName} title={t("contact")} />
+            <div className="glass space-y-4 rounded-3xl p-6">
+              {[
+                {
+                  i: MapPin,
+                  l:
+                    lang === "en"
+                      ? "Sri Lanka · Online & Physical A/L Combined Mathematics"
+                      : "ශ්‍රී ලංකාව · මාර්ගගත සහ භෞතික උ/පෙළ සංයුක්ත ගණිතය",
+                },
+                {
+                  i: CalendarDays,
+                  l:
+                    lang === "en"
+                      ? "Student portal open 24/7 for lessons, papers & batch notices"
+                      : "පාඩම්, ප්‍රශ්න පත්‍ර සහ නිවේදන සඳහා ශිෂ්‍ය පද්ධතිය පැය 24 පුරා විවෘතයි",
+                },
+              ].map(({ i: I, l }) => (
+                <p key={l} className="flex items-center gap-3">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary">
+                    <I className="size-4 text-primary" aria-hidden="true" />
+                  </span>
+                  {l}
+                </p>
+              ))}
+              <Link
+                to="/login"
+                className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#010528] py-3 font-semibold text-[#FAF6EE] transition hover:bg-[#091147] dark:bg-[#F5A623] dark:text-[#010528]"
+              >
+                <MessageCircle className="size-4" aria-hidden="true" />{" "}
+                {lang === "en"
+                  ? "Sign in for batch notices & support"
+                  : "නිවේදන සහ සහාය සඳහා පිවිසෙන්න"}
+              </Link>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* FOOTER — Preserves "Learn Maths with Passion" tagline & square ∫A mark */}
+      <footer className="border-t border-border py-10">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 text-center text-sm text-muted-foreground sm:flex-row sm:px-6 sm:text-left">
+          <div className="flex items-center gap-3">
+            <span className="size-8 overflow-hidden rounded-lg bg-[#010528] ring-1 ring-border/70 dark:ring-[#FAF6EE]/15">
+              <img src="/icons/logo-128.png" alt={displayName} className="size-full object-cover" />
+            </span>
+            <div>
+              <p className="font-display text-base font-semibold text-foreground">{displayName}</p>
+              <p className="text-xs italic text-[#9A4B06] dark:text-[#F5A623]">{displayMotto}</p>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            © 2026 {displayName} · {displayMotto}
+          </p>
+        </div>
       </footer>
     </div>
   );

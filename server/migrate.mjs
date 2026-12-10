@@ -522,6 +522,15 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(14)`;
       }
+      if (!(await tx`select version from academy_migration where version=15`).length) {
+        await tx.unsafe(`
+          ALTER TABLE academy_content_asset DROP CONSTRAINT IF EXISTS academy_content_asset_slot_check;
+          ALTER TABLE academy_content_asset
+            ADD CONSTRAINT academy_content_asset_slot_check
+            CHECK(slot IN ('portrait','class_photo','hall_photo'));
+        `);
+        await tx`insert into academy_migration(version) values(15)`;
+      }
     });
   } finally {
     await sql.end();

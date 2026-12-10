@@ -4,6 +4,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as Linking from "expo-linking";
 import { apiCall, defaultApiBaseUrl } from "./src/api";
+import { BrandLogoBadge } from "./src/components/BrandMark";
 import { TutorModal } from "./src/components/TutorModal";
 import { makeWords, type Lang } from "./src/i18n";
 import { subscribeMobileNotificationTaps, subscribeMobilePushTokenChanges } from "./src/pushClient";
@@ -278,9 +279,7 @@ export default function App() {
       {/* Top Header with Brand + Notification Bell + Language */}
       <View style={[styles.header, { backgroundColor: palette.card, borderBottomColor: palette.border }]}>
         <View style={styles.brandRow}>
-          <View style={[styles.logoBadge, { backgroundColor: palette.primary }]}>
-            <Text style={{ color: palette.primaryText, fontWeight: "900", fontSize: 16 }}>∫</Text>
-          </View>
+          <BrandLogoBadge size={34} borderColor={palette.border} />
           <View>
             <Text style={{ color: palette.text, fontWeight: "800", fontSize: 15 }}>{brand.name}</Text>
             <Text style={{ color: palette.muted, fontSize: 10.5 }}>{account.login}</Text>
@@ -433,7 +432,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  logoBadge: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   headerActions: { flexDirection: "row", gap: 8 },
   pillBtn: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   fab: {

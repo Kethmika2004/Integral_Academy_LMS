@@ -7,9 +7,12 @@
     "newArchEnabled": true,
     "scheme": "integralacademy",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#091224",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#010528",
     "splash": {
-      "backgroundColor": "#091224"
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#010528"
     },
     "ios": {
       "supportsTablet": true,
@@ -23,6 +26,10 @@
     "plugins": ["expo-notifications"],
     "android": {
       "package": "lk.integralacademy.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#010528"
+      },
       "usesCleartextTraffic": true,
       "intentFilters": [
         {
@@ -47,7 +54,8 @@
       ]
     },
     "web": {
-      "bundler": "metro"
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png"
     },
     "extra": {
       "paymentsEnabled": false,

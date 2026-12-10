@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bell, CheckCheck } from "lucide-react";
 import { call, type NotificationsData } from "@/lib/client";
+import { AcademyAvatar } from "./bits";
 import { useWords } from "./Forms";
 
 type PushConfig = {
@@ -217,12 +218,15 @@ export function NotificationBell() {
                     }
                     setOpen(false);
                   }}
-                  className={`block rounded-xl border p-2.5 text-xs transition hover:border-primary ${
+                  className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-xs transition hover:border-primary ${
                     n.read ? "border-border bg-card/50" : "border-primary/40 bg-primary/10"
                   }`}
                 >
-                  <p className="font-semibold text-foreground">{n.title}</p>
-                  <p className="mt-0.5 text-muted-foreground">{n.body}</p>
+                  <AcademyAvatar size="xs" alt="Integral Academy" className="mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-foreground">{n.title}</p>
+                    <p className="mt-0.5 text-muted-foreground">{n.body}</p>
+                  </div>
                 </a>
               ))
             )}

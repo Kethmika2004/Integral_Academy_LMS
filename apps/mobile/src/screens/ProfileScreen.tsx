@@ -24,7 +24,7 @@ function initialsFor(name: string): string {
     .trim()
     .split(/\s+/)
     .filter(Boolean);
-  if (!parts.length) return "IA";
+  if (!parts.length) return "S";
   return parts
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase() || "")

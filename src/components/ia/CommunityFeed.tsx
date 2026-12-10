@@ -15,6 +15,7 @@ import {
   ThumbsUp,
   Wifi,
 } from "lucide-react";
+import { AcademyAvatar, Avatar } from "./bits";
 import { RichTex } from "./Tex";
 import { Field, Submit, Wait, useData, useWords } from "./Forms";
 import { openTutorProblem } from "./MathsTutor";
@@ -341,16 +342,23 @@ function PostCard({
         </p>
       )}
 
-      <div>
-        <h3 className="!my-1">{post.title}</h3>
-        <small>
-          {post.author_name} ·{" "}
-          {new Date(post.created).toLocaleString("en-GB", {
-            timeZone: "Asia/Colombo",
-            dateStyle: "medium",
-            timeStyle: "short",
-          })}
-        </small>
+      <div className="flex items-start gap-2.5">
+        {post.kind === "curated" ? (
+          <AcademyAvatar size="sm" alt="Integral Academy" className="mt-1" />
+        ) : (
+          <Avatar name={post.author_name} size="sm" />
+        )}
+        <div className="min-w-0 flex-1">
+          <h3 className="!my-1">{post.title}</h3>
+          <small>
+            {post.kind === "curated" ? `Integral Academy · ${post.author_name}` : post.author_name} ·{" "}
+            {new Date(post.created).toLocaleString("en-GB", {
+              timeZone: "Asia/Colombo",
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}
+          </small>
+        </div>
       </div>
 
       <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">

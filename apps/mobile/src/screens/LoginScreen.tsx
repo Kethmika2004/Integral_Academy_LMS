@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { apiCall, isPrivateDevUrl } from "../api";
+import { BrandLogoBadge } from "../components/BrandMark";
 import { explainError, makeWords, type Lang } from "../i18n";
 import type { Palette, ThemeMode } from "../theme";
 import type { Account, Brand } from "../types";
@@ -340,9 +341,7 @@ export function LoginScreen({
       >
         <View style={styles.topBar}>
           <View style={styles.brandRow}>
-            <View style={[styles.logoBadge, { backgroundColor: palette.primary }]}>
-              <Text style={[styles.logoSymbol, { color: palette.primaryText }]}>∫</Text>
-            </View>
+            <BrandLogoBadge size={40} borderColor={palette.border} />
             <View>
               <Text style={[styles.brandName, { color: palette.text }]}>{brand.name}</Text>
               <Text style={[styles.brandTag, { color: palette.muted }]}>{brand.tagline}</Text>
@@ -952,17 +951,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-  },
-  logoBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  logoSymbol: {
-    fontSize: 22,
-    fontWeight: "800",
   },
   brandName: {
     fontSize: 17,

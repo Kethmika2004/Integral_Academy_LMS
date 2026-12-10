@@ -8,8 +8,14 @@ export function Logo({ compact = false }: { compact?: boolean }) {
   const { brand } = useAcademy();
   return (
     <Link to="/" className="flex min-w-0 items-center gap-2.5">
-      <span className="grid size-9 place-items-center rounded-xl bg-brand text-primary-foreground shadow-glow">
-        <span className="font-display text-xl italic leading-none">∫</span>
+      <span className="size-9 shrink-0 overflow-hidden rounded-xl bg-[#010528] shadow-sm ring-1 ring-border/70 dark:ring-white/15">
+        <img
+          src="/icons/logo-128.png"
+          alt={brand.name}
+          width={36}
+          height={36}
+          className="size-full object-cover"
+        />
       </span>
       {!compact && (
         <span className="min-w-0 leading-tight">
@@ -18,6 +24,29 @@ export function Logo({ compact = false }: { compact?: boolean }) {
         </span>
       )}
     </Link>
+  );
+}
+
+export function AcademyAvatar({
+  size = "sm",
+  alt = "Integral Academy",
+  className,
+}: {
+  size?: "xs" | "sm" | "md" | "lg";
+  alt?: string;
+  className?: string;
+}) {
+  const sz = { xs: "size-6", sm: "size-8", md: "size-10", lg: "size-14" }[size];
+  return (
+    <span
+      className={cn(
+        "inline-block shrink-0 overflow-hidden rounded-full bg-[#010528] ring-1 ring-border/70 dark:ring-white/15",
+        sz,
+        className,
+      )}
+    >
+      <img src="/icons/logo-128.png" alt={alt} className="size-full object-cover" />
+    </span>
   );
 }
 

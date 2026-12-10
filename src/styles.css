@@ -8,6 +8,8 @@
 @import "tailwindcss" source(none);
 @source "../src";
 @import "tw-animate-css";
+@import "@fontsource/barlow-condensed/600.css";
+@import "@fontsource/barlow-condensed/700.css";
 @import "@fontsource-variable/fraunces/standard.css";
 @import "@fontsource-variable/fraunces/standard-italic.css";
 @import "@fontsource-variable/manrope";
@@ -38,6 +40,7 @@
 @theme inline {
   --font-sans: "Manrope Variable", "Noto Sans Sinhala Variable", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Fraunces Variable", "Noto Sans Sinhala Variable", Georgia, serif;
+  --font-nav: "Barlow Condensed", "Noto Sans Sinhala Variable", sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
   --color-warm: var(--warm);
   --color-warm-foreground: var(--warm-foreground);
@@ -202,12 +205,48 @@
   --animate-draw: draw 4s ease-out forwards;
   --animate-rise: rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-spin-slow: spin 14s linear infinite;
+  --animate-wave: wave-flow 12s linear infinite;
+  --animate-wave-slow: wave-flow-reverse 18s linear infinite;
+  --animate-integral-curve: integral-curve 1.7s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both;
+  --animate-integral-area: integral-fade 1s ease-out 1.25s both;
+  --animate-integral-label: integral-fade 0.8s ease-out 1.65s both;
   @keyframes float {
     0%, 100% { transform: translateY(0) rotate(0deg); }
     50% { transform: translateY(-22px) rotate(6deg); }
   }
   @keyframes draw { from { stroke-dashoffset: 1200; } to { stroke-dashoffset: 0; } }
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  @keyframes wave-flow {
+    0% { transform: translateX(0); }
+    100% { transform: translateX(-50%); }
+  }
+  @keyframes wave-flow-reverse {
+    0% { transform: translateX(-50%); }
+    100% { transform: translateX(0); }
+  }
+  @keyframes integral-curve {
+    from { stroke-dashoffset: 320; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes integral-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+
+.hero-hall-img {
+  object-position: var(--hall-pos-mobile, 54% 24%);
+}
+@media (min-width: 1024px) {
+  .hero-hall-img {
+    object-position: var(--hall-pos-desktop, 53% 34%);
+  }
+}
+
+/* Fade out the baked-in pale lower edge of the classroom hero photo in dark mode so there is never a bright stripe */
+.dark .hero-backdrop-mask {
+  -webkit-mask-image: linear-gradient(to bottom, black 0%, black 70%, transparent 91%);
+  mask-image: linear-gradient(to bottom, black 0%, black 70%, transparent 91%);
 }
 
 @layer base {

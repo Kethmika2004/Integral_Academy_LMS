@@ -13,6 +13,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || "Integral Academy", {
       body: data.body || "New batch announcement — open Integral Academy to read.",
+      icon: "/icons/logo-192.png",
+      badge: "/icons/logo-192.png",
       data: { url: data.link || data.url || "/messages" },
     }),
   );

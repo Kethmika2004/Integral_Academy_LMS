@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { BellOff, BellRing, Lock, MessageCircle, Pin, Send } from "lucide-react";
 import { protectAny } from "@/lib/access";
+import { AcademyAvatar } from "@/components/ia/bits";
 import { DemoLayout } from "@/components/ia/DemoLayout";
 import { Submit, Wait, useData, useWords } from "@/components/ia/Forms";
 import { RichTex } from "@/components/ia/Tex";
@@ -107,7 +108,10 @@ function MessagesPage() {
                 className={`queue ${selectedId === g.id ? "active" : ""}`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <strong>{g.name}</strong>
+                  <span className="flex min-w-0 items-center gap-2">
+                    {g.mode === "announcement" && <AcademyAvatar size="xs" alt="Integral Academy" />}
+                    <strong className="truncate">{g.name}</strong>
+                  </span>
                   {g.unread_count > 0 && (
                     <span className="rounded-full bg-warm px-2 py-0.5 text-xs font-bold text-warm-foreground">
                       {g.unread_count}
@@ -144,14 +148,19 @@ function MessagesPage() {
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                  <div>
-                    <p className="eyebrow">{thread.group.batch_title}</p>
-                    <h2 className="!my-0">{thread.group.name}</h2>
-                    <small>
-                      {thread.group.mode === "announcement"
-                        ? w("Announcement only · Staff posts notices", "දැනුම්දීම් පමණයි · ගුරුවරයා පණිවිඩ පළ කරයි")
-                        : w("Discussion mode · Approved batch members can reply", "සාකච්ඡා මාදිලිය · කණ්ඩායම් සිසුන්ට පිළිතුරු දිය හැක")}
-                    </small>
+                  <div className="flex items-center gap-3">
+                    {thread.group.mode === "announcement" && (
+                      <AcademyAvatar size="md" alt="Integral Academy" />
+                    )}
+                    <div>
+                      <p className="eyebrow">{thread.group.batch_title}</p>
+                      <h2 className="!my-0">{thread.group.name}</h2>
+                      <small>
+                        {thread.group.mode === "announcement"
+                          ? w("Announcement only · Staff posts notices", "දැනුම්දීම් පමණයි · ගුරුවරයා පණිවිඩ පළ කරයි")
+                          : w("Discussion mode · Approved batch members can reply", "සාකච්ඡා මාදිලිය · කණ්ඩායම් සිසුන්ට පිළිතුරු දිය හැක")}
+                      </small>
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -187,14 +196,17 @@ function MessagesPage() {
                     {thread.pinned.map((p) => (
                       <div
                         key={p.id}
-                        className={`rounded-xl p-2 text-sm text-foreground ${
+                        className={`flex items-start gap-2.5 rounded-xl p-2 text-sm text-foreground ${
                           thread.highlighted_notice_id === p.id
                             ? "border border-primary bg-primary/10"
                             : ""
                         }`}
                       >
-                        <strong>{p.author_name}: </strong>
-                        <RichTex text={p.body} />
+                        <AcademyAvatar size="xs" alt="Integral Academy" className="mt-0.5" />
+                        <div className="min-w-0 flex-1">
+                          <strong>{p.author_name}: </strong>
+                          <RichTex text={p.body} />
+                        </div>
                       </div>
                     ))}
                   </div>

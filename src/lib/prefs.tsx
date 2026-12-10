@@ -24,7 +24,7 @@ const dict = {
   joinGroup: ["Join WhatsApp group", "WhatsApp සමූහයට එක්වන්න"],
   channel: ["Follow channel", "නාලිකාව අනුගමනය කරන්න"],
   upcoming: ["Upcoming classes", "ඉදිරි පන්ති"],
-  potd: ["Problem of the Day", "අද දවසේ ගැටලුව"],
+  potd: ["Question of the Day", "අද දවසේ ගැටලුව"],
   faq: ["Questions, answered", "නිතර අසන ප්‍රශ්න"],
   contact: ["Contact", "සම්බන්ධ වන්න"],
   results: ["Results that speak", "කතා කරන ප්‍රතිඵල"],
