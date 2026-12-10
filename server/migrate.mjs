@@ -420,6 +420,30 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(10)`;
       }
+      if (!(await tx`select version from academy_migration where version=11`).length) {
+        await tx.unsafe(`
+          CREATE TABLE IF NOT EXISTS academy_content_asset (
+            id serial PRIMARY KEY,
+            slot text NOT NULL CHECK(slot IN ('portrait','class_photo')),
+            mime text NOT NULL,
+            bytes bytea NOT NULL,
+            uploaded_by bigint NOT NULL REFERENCES account,
+            created timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE TABLE IF NOT EXISTS academy_public_content (
+            id boolean PRIMARY KEY DEFAULT true CHECK(id),
+            published_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+            draft_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+            has_unpublished_draft boolean NOT NULL DEFAULT false,
+            published_at timestamptz,
+            published_by bigint REFERENCES account,
+            updated_at timestamptz NOT NULL DEFAULT now(),
+            updated_by bigint REFERENCES account
+          );
+          INSERT INTO academy_public_content(id) VALUES (true) ON CONFLICT DO NOTHING;
+        `);
+        await tx`insert into academy_migration(version) values(11)`;
+      }
     });
   } finally {
     await sql.end();

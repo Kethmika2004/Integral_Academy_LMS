@@ -5,6 +5,7 @@ import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
 import { communityAction, publicPostView, servePostMedia } from "./community.mjs";
 import { messagingAction } from "./messaging.mjs";
 import { tutorAction } from "./tutor.mjs";
+import { getPublicContent, publicContentAdminAction, servePublicAsset } from "./public-content.mjs";
 import { digest } from "./security.mjs";
 let connection;
 const db = () => (connection ??= database());
@@ -77,6 +78,13 @@ const messagingPostActions = [
   "group-mode",
   "group-pin",
 ];
+const publicContentGetActions = ["admin-public-content"];
+const publicContentPostActions = [
+  "public-content-draft",
+  "public-content-publish",
+  "public-content-discard",
+  "public-content-asset",
+];
 const tutorGetActions = ["tutor-threads", "tutor-thread", "tutor-source-open", "admin-tutor-data"];
 const tutorPostActions = [
   "tutor-ask",
@@ -134,6 +142,13 @@ export async function api(req) {
         return json(b);
       }
       const a = await viewer(sql, req);
+      if (action === "public-content") {
+        const preview = url.searchParams.get("preview") === "1";
+        return json(await getPublicContent(sql, { preview, user: a }));
+      }
+      if (action.startsWith("public-asset/")) {
+        return await servePublicAsset(sql, action.slice("public-asset/".length), a);
+      }
       if (action === "public-post") {
         return json(await publicPostView(sql, Object.fromEntries(url.searchParams), a));
       }
@@ -172,6 +187,8 @@ export async function api(req) {
         return json(await messagingAction(sql, action, Object.fromEntries(url.searchParams), a, req));
       if (tutorGetActions.includes(action))
         return json(await tutorAction(sql, action, Object.fromEntries(url.searchParams), a));
+      if (publicContentGetActions.includes(action))
+        return json(await publicContentAdminAction(sql, action, Object.fromEntries(url.searchParams), a));
       throw new Problem(404, "missing");
     }
     requireValue(req.method === "POST", 405);
@@ -198,9 +215,9 @@ export async function api(req) {
       ? 24000000
       : action === "post-create"
         ? 12000000
-        : ["enroll", "replace", "profile-image-upload"].includes(action)
+        : ["enroll", "replace", "profile-image-upload", "public-content-asset"].includes(action)
           ? 2850000
-          : ["marks-csv-preview", "marks-csv-commit"].includes(action)
+          : ["marks-csv-preview", "marks-csv-commit", "public-content-draft"].includes(action)
             ? 600000
             : 20000;
     const b = await payload(req, limit);
@@ -244,6 +261,8 @@ export async function api(req) {
     if (communityPostActions.includes(action)) return json(await communityAction(sql, action, b, a));
     if (messagingPostActions.includes(action)) return json(await messagingAction(sql, action, b, a, req));
     if (tutorPostActions.includes(action)) return json(await tutorAction(sql, action, b, a));
+    if (publicContentPostActions.includes(action))
+      return json(await publicContentAdminAction(sql, action, b, a));
     return json(await school(sql, action, b, a));
   } catch (e) {
     if (e instanceof Problem) return json({ error: e.message }, e.status);

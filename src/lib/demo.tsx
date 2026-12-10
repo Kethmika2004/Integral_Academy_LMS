@@ -4,20 +4,29 @@ import { defaults, translate, type Key } from "./demo-content";
 import { usePrefs } from "./prefs";
 
 type Brand = typeof defaults;
-type Academy = { brand: Brand; saveBrand: (brand: Brand) => Promise<void> };
+type Academy = {
+  brand: Brand;
+  saveBrand: (brand: Brand) => Promise<void>;
+  refreshBrand: () => Promise<void>;
+};
 const Demo = createContext<Academy | null>(null);
 export function DemoProvider({ children }: { children: ReactNode }) {
   const [brand, setBrand] = useState(defaults);
+  async function refreshBrand() {
+    try {
+      setBrand(await call<Brand>("brand"));
+    } catch {
+      // Keep current brand fallback
+    }
+  }
   useEffect(() => {
-    call<Brand>("brand")
-      .then(setBrand)
-      .catch(() => {});
+    void refreshBrand();
   }, []);
   async function saveBrand(value: Brand) {
     await call("brand-save", value);
     setBrand(value);
   }
-  return <Demo.Provider value={{ brand, saveBrand }}>{children}</Demo.Provider>;
+  return <Demo.Provider value={{ brand, saveBrand, refreshBrand }}>{children}</Demo.Provider>;
 }
 export function useAcademy() {
   const ctx = useContext(Demo);

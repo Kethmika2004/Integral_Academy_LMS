@@ -15,6 +15,8 @@ import { database, directory } from "../server/local.mjs";
 export const TABLE_ORDER = [
   "brand",
   "account",
+  "academy_content_asset",
+  "academy_public_content",
   "ticket",
   "session",
   "inbox",

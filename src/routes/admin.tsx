@@ -4,6 +4,7 @@ import { ClipboardList, PlayCircle } from "lucide-react";
 import { protect } from "@/lib/access";
 import { DemoLayout } from "@/components/ia/DemoLayout";
 import { AdminPapersDesk } from "@/components/ia/AdminPapersDesk";
+import { AdminPublicContentDesk } from "@/components/ia/AdminPublicContentDesk";
 import { useData, useWords, Field, Submit, Wait, statusName } from "@/components/ia/Forms";
 import { YouTubeLessonPlayer } from "@/components/ia/YouTubeLessonPlayer";
 import { call, type AdminData } from "@/lib/client";
@@ -12,8 +13,7 @@ import { extractYouTubeId } from "@/lib/youtube";
 export const Route = createFileRoute("/admin")({ beforeLoad: protect("admin"), component: Admin });
 function Admin() {
   const w = useWords(),
-    { account } = Route.useRouteContext(),
-    { brand, saveBrand } = useAcademy();
+    { account } = Route.useRouteContext();
   const { data, error, refresh } = useData<AdminData>("admin-data"),
     [message, setMessage] = useState(""),
     [staff, setStaff] = useState<{ login: string; password: string; secret: string }>(),
@@ -327,27 +327,7 @@ function Admin() {
             </details>
             <details>
               <summary>{w("Academy settings", "ඇකඩමි සැකසුම්")}</summary>
-              <Submit
-                label={w("Save brand", "වෙනස්කම් සුරකින්න")}
-                run={async (d) => {
-                  await saveBrand({
-                    name: String(d.get("name")),
-                    tagline: String(d.get("tagline")),
-                  });
-                  setMessage(saved);
-                }}
-              >
-                <Field
-                  label={w("Academy name", "ඇකඩමියේ නම")}
-                  name="name"
-                  defaultValue={brand.name}
-                />
-                <Field
-                  label={w("Motto", "ආදර්ශ පාඨය")}
-                  name="tagline"
-                  defaultValue={brand.tagline}
-                />
-              </Submit>
+              <AdminPublicContentDesk />
             </details>
             {account.role === "owner" && (
               <details>

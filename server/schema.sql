@@ -47,6 +47,25 @@ CREATE TABLE IF NOT EXISTS review_history (id serial PRIMARY KEY, enrollment int
 CREATE TABLE IF NOT EXISTS access_grant (student bigint NOT NULL REFERENCES account, month int NOT NULL REFERENCES month, revoked boolean NOT NULL DEFAULT false, PRIMARY KEY(student,month));
 CREATE TABLE IF NOT EXISTS brand (id boolean PRIMARY KEY DEFAULT true CHECK(id), name text NOT NULL, tagline text NOT NULL);
 INSERT INTO brand VALUES (true,'Integral Academy','Learn Maths with Passion') ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS academy_content_asset (
+ id serial PRIMARY KEY,
+ slot text NOT NULL CHECK(slot IN ('portrait','class_photo')),
+ mime text NOT NULL,
+ bytes bytea NOT NULL,
+ uploaded_by bigint NOT NULL REFERENCES account,
+ created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS academy_public_content (
+ id boolean PRIMARY KEY DEFAULT true CHECK(id),
+ published_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+ draft_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+ has_unpublished_draft boolean NOT NULL DEFAULT false,
+ published_at timestamptz,
+ published_by bigint REFERENCES account,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ updated_by bigint REFERENCES account
+);
+INSERT INTO academy_public_content(id) VALUES (true) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS attempt (bucket text PRIMARY KEY, count int NOT NULL, until_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS paper_batch (
  id serial PRIMARY KEY,
