@@ -386,6 +386,40 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(9)`;
       }
+      if (!(await tx`select version from academy_migration where version=10`).length) {
+        await tx.unsafe(`
+          ALTER TABLE notification ADD COLUMN IF NOT EXISTS message_id int REFERENCES group_message ON DELETE SET NULL;
+          ALTER TABLE push_subscription ADD COLUMN IF NOT EXISTS platform text NOT NULL DEFAULT 'web' CHECK(platform IN ('web','android','ios'));
+          ALTER TABLE push_subscription ADD COLUMN IF NOT EXISTS device_id text NOT NULL DEFAULT '';
+          ALTER TABLE push_subscription ADD COLUMN IF NOT EXISTS session_hash text NOT NULL DEFAULT '';
+          ALTER TABLE push_subscription ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+          ALTER TABLE push_subscription ADD COLUMN IF NOT EXISTS last_error text NOT NULL DEFAULT '';
+          ALTER TABLE push_subscription ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+          CREATE TABLE IF NOT EXISTS push_delivery_job (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            dedupe_key text NOT NULL UNIQUE,
+            notification_id int REFERENCES notification ON DELETE SET NULL,
+            subscription_id int REFERENCES push_subscription ON DELETE SET NULL,
+            recipient bigint NOT NULL REFERENCES account,
+            group_id int NOT NULL REFERENCES batch_group,
+            message_id int NOT NULL REFERENCES group_message,
+            platform text NOT NULL CHECK(platform IN ('web','android','ios')),
+            endpoint text NOT NULL,
+            neutral_title text NOT NULL,
+            neutral_body text NOT NULL,
+            target_link text NOT NULL,
+            status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','delivered','retry','failed','cancelled','expired')),
+            attempts int NOT NULL DEFAULT 0,
+            max_attempts int NOT NULL DEFAULT 3,
+            next_retry_at timestamptz NOT NULL DEFAULT now(),
+            last_error text NOT NULL DEFAULT '',
+            delivered_at timestamptz,
+            created timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+        `);
+        await tx`insert into academy_migration(version) values(10)`;
+      }
     });
   } finally {
     await sql.end();

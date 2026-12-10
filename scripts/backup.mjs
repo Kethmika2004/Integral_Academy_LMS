@@ -45,6 +45,7 @@ export const TABLE_ORDER = [
   "group_member_pref",
   "notification",
   "push_subscription",
+  "push_delivery_job",
   "tutor_config",
   "tutor_source",
   "tutor_source_history",

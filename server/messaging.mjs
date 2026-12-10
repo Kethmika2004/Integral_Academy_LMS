@@ -1,5 +1,12 @@
-import { Problem, requireValue, text } from "./accounts.mjs";
+import { Problem, cookieHash, requireValue, text } from "./accounts.mjs";
 import { hasPaperBatchAccess } from "./papers.mjs";
+import {
+  buildNoticeTargetLink,
+  cleanupPushForLogout,
+  enqueueBatchNoticeDeliveries,
+  maskEndpoint,
+  processPushDeliveryQueue,
+} from "./push-worker.mjs";
 
 const posId = (v) => {
   const n = Number(v);
@@ -12,7 +19,7 @@ async function canAccessGroup(sql, group, user) {
   return await hasPaperBatchAccess(sql, user.id, group.paper_batch);
 }
 
-export async function messagingAction(sql, action, b, user) {
+export async function messagingAction(sql, action, b, user, req = null) {
   const isAdmin = ["owner", "admin"].includes(user.role);
 
   if (action === "groups-data") {
@@ -114,6 +121,11 @@ export async function messagingAction(sql, action, b, user) {
       select muted from group_member_pref where group_id = ${groupId} and account = ${user.id}
     `;
 
+    const highlightedNoticeId =
+      b.notice && Number.isSafeInteger(Number(b.notice)) && Number(b.notice) > 0
+        ? Number(b.notice)
+        : null;
+
     return {
       group: {
         id: group.id,
@@ -124,6 +136,7 @@ export async function messagingAction(sql, action, b, user) {
         muted: Boolean(pref?.muted),
         can_post: isAdmin || group.mode === "discussion",
       },
+      highlighted_notice_id: highlightedNoticeId,
       pinned,
       messages,
     };
@@ -180,21 +193,33 @@ export async function messagingAction(sql, action, b, user) {
         )
     `;
 
+    const targetLink = buildNoticeTargetLink(groupId, created.id);
+    const notificationsByRecipient = new Map();
     for (const r of recipients) {
-      await sql`
-        insert into notification(recipient, kind, title, body, link, group_id)
+      const [notif] = await sql`
+        insert into notification(recipient, kind, title, body, link, group_id, message_id)
         values(
           ${r.id},
           'group_message',
           ${group.name + (pinned ? " · Pinned notice" : "")},
           ${body.slice(0, 140)},
-          ${"/messages?group=" + groupId},
-          ${groupId}
+          ${targetLink},
+          ${groupId},
+          ${created.id}
         )
+        returning id
       `;
+      notificationsByRecipient.set(String(r.id), notif.id);
     }
 
-    return { ok: true, id: created.id };
+    const pushQueued = await enqueueBatchNoticeDeliveries(sql, {
+      groupId,
+      messageId: created.id,
+      pinned,
+      notificationsByRecipient,
+    });
+
+    return { ok: true, id: created.id, link: targetLink, push_queued: pushQueued.enqueued };
   }
 
   if (action === "group-mute") {
@@ -216,14 +241,14 @@ export async function messagingAction(sql, action, b, user) {
     // Filter out any group_message notifications for groups the student is NO LONGER a member of!
     const rows = isAdmin
       ? await sql`
-          select id, kind, title, body, link, group_id, read, created
+          select id, kind, title, body, link, group_id, message_id, read, created
           from notification
           where recipient = ${user.id}
           order by id desc
           limit 40
         `
       : await sql`
-          select n.id, n.kind, n.title, n.body, n.link, n.group_id, n.read, n.created
+          select n.id, n.kind, n.title, n.body, n.link, n.group_id, n.message_id, n.read, n.created
           from notification n
           left join batch_group g on g.id = n.group_id
           left join paper_batch pb on pb.id = g.paper_batch
@@ -247,10 +272,21 @@ export async function messagingAction(sql, action, b, user) {
           order by n.id desc
           limit 40
         `;
-    const [push] = await sql`select count(*)::int as n from push_subscription where account = ${user.id}`;
+    const activeSubs = await sql`
+      select id, platform, device_id, updated_at
+      from push_subscription
+      where account = ${user.id} and active = true
+      order by updated_at desc
+    `;
     return {
       unread: rows.filter((r) => !r.read).length,
-      push_registered: Number(push?.n || 0) > 0,
+      push_registered: activeSubs.length > 0,
+      push_devices: activeSubs.map((s) => ({
+        id: s.id,
+        platform: s.platform,
+        device_id: s.device_id,
+        updated_at: s.updated_at,
+      })),
       items: rows,
     };
   }
@@ -268,16 +304,125 @@ export async function messagingAction(sql, action, b, user) {
     const endpoint = text(b.endpoint, 500);
     const p256dh = typeof b.p256dh === "string" ? b.p256dh.slice(0, 300) : "";
     const auth = typeof b.auth === "string" ? b.auth.slice(0, 300) : "";
-    await sql`
-      insert into push_subscription(account, endpoint, p256dh, auth)
-      values(${user.id}, ${endpoint}, ${p256dh}, ${auth})
-      on conflict (endpoint) do update set account = excluded.account, p256dh = excluded.p256dh, auth = excluded.auth
-    `;
-    return { ok: true };
+    const platformRaw = String(b.platform || "web").toLowerCase();
+    const platform = ["web", "android", "ios"].includes(platformRaw) ? platformRaw : "web";
+    const deviceId = typeof b.device_id === "string" ? b.device_id.trim().slice(0, 120) : "";
+    const sessionHash = req ? cookieHash(req) : "";
+
+    return sql.begin(async (tx) => {
+      // Shared phone / shared browser protection: if another account previously owned this device_id or endpoint,
+      // deactivate their subscription and cancel their pending push jobs immediately!
+      const reassignedIds = [];
+      if (deviceId) {
+        const oldByDevice = await tx`
+          update push_subscription
+          set active = false, session_hash = '', last_error = 'reassigned_device', updated_at = now()
+          where device_id = ${deviceId} and account <> ${user.id} and active = true
+          returning id
+        `;
+        for (const r of oldByDevice) reassignedIds.push(Number(r.id));
+      }
+      const oldByEndpoint = await tx`
+        select id, account from push_subscription where endpoint = ${endpoint}
+      `;
+      if (oldByEndpoint[0] && String(oldByEndpoint[0].account) !== String(user.id)) {
+        reassignedIds.push(Number(oldByEndpoint[0].id));
+      }
+      if (reassignedIds.length > 0) {
+        await tx`
+          update push_delivery_job
+          set status = 'cancelled', last_error = 'device_reassigned', updated_at = now()
+          where subscription_id = any(${reassignedIds})
+            and recipient <> ${user.id}
+            and status in ('pending', 'retry')
+        `;
+      }
+
+      const [sub] = await tx`
+        insert into push_subscription(account, endpoint, p256dh, auth, platform, device_id, session_hash, active, last_error, updated_at)
+        values(${user.id}, ${endpoint}, ${p256dh}, ${auth}, ${platform}, ${deviceId}, ${sessionHash}, true, '', now())
+        on conflict (endpoint) do update set
+          account = excluded.account,
+          p256dh = excluded.p256dh,
+          auth = excluded.auth,
+          platform = excluded.platform,
+          device_id = excluded.device_id,
+          session_hash = excluded.session_hash,
+          active = true,
+          last_error = '',
+          updated_at = now()
+        returning id, platform, device_id
+      `;
+      return { ok: true, id: sub.id, platform: sub.platform, device_id: sub.device_id };
+    });
   }
 
-  // Admin-only group management
+  if (action === "push-unsubscribe") {
+    const endpoint = typeof b.endpoint === "string" ? b.endpoint.trim().slice(0, 500) : "";
+    const deviceId = typeof b.device_id === "string" ? b.device_id.trim().slice(0, 120) : "";
+    const sessionHash = req && !endpoint && !deviceId ? cookieHash(req) : "";
+    const res = await cleanupPushForLogout(sql, {
+      accountId: user.id,
+      sessionHash,
+      deviceId,
+      endpoint,
+    });
+    return { ok: true, deactivated: res.deactivated };
+  }
+
+  // Admin-only group & push delivery management
   requireValue(isAdmin, 403, "denied");
+
+  if (action === "push-delivery-status") {
+    const counts = await sql`
+      select status, count(*)::int as n
+      from push_delivery_job
+      group by status
+    `;
+    const recent = await sql`
+      select
+        j.id, j.group_id, j.message_id, j.platform, j.endpoint,
+        j.neutral_title, j.neutral_body, j.target_link,
+        j.status, j.attempts, j.max_attempts, j.last_error,
+        j.next_retry_at, j.delivered_at, j.created,
+        a.login as recipient_login, g.name as group_name
+      from push_delivery_job j
+      join account a on a.id = j.recipient
+      join batch_group g on g.id = j.group_id
+      order by j.id desc
+      limit 50
+    `;
+    return {
+      mode: process.env.IA_PUSH_MODE || "local",
+      counts: Object.fromEntries(counts.map((r) => [r.status, Number(r.n)])),
+      jobs: recent.map((j) => ({
+        id: Number(j.id),
+        group_id: j.group_id,
+        group_name: j.group_name,
+        message_id: j.message_id,
+        recipient_login: j.recipient_login,
+        platform: j.platform,
+        endpoint_masked: maskEndpoint(j.endpoint),
+        neutral_title: j.neutral_title,
+        neutral_body: j.neutral_body,
+        target_link: j.target_link,
+        status: j.status,
+        attempts: Number(j.attempts),
+        max_attempts: Number(j.max_attempts),
+        last_error: j.last_error,
+        next_retry_at: j.next_retry_at,
+        delivered_at: j.delivered_at,
+        created: j.created,
+      })),
+    };
+  }
+
+  if (action === "push-delivery-run") {
+    const stats = await processPushDeliveryQueue(sql, {
+      ignoreBackoff: Boolean(b.force_retry),
+    });
+    return { ok: true, mode: process.env.IA_PUSH_MODE || "local", ...stats };
+  }
 
   if (action === "group-create") {
     const paperBatch = posId(b.paper_batch);

@@ -5,6 +5,7 @@ import {
   queueEmailJob,
   resolvePublicBaseUrl,
 } from "./mailer.mjs";
+import { cleanupPushForLogout } from "./push-worker.mjs";
 export class Problem extends Error {
   constructor(status, code) {
     super(code);
@@ -173,7 +174,17 @@ export async function accountAction(sql, action, b, req) {
     });
   if (action === "logout") {
     const isMobile = req.headers.get("x-ia-client") === "mobile";
-    await sql`delete from session where hash=${cookieHash(req)}`;
+    const hash = cookieHash(req);
+    const current = await viewer(sql, req, true);
+    const deviceId = typeof b?.device_id === "string" ? b.device_id.trim().slice(0, 120) : "";
+    const endpoint = typeof b?.endpoint === "string" ? b.endpoint.trim().slice(0, 500) : "";
+    await cleanupPushForLogout(sql, {
+      accountId: current?.id ?? null,
+      sessionHash: hash,
+      deviceId,
+      endpoint,
+    });
+    await sql`delete from session where hash=${hash}`;
     return isMobile
       ? { body: { next: "/login" } }
       : { body: { next: "/login" }, cookie: "", seconds: 0 };

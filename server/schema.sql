@@ -248,6 +248,7 @@ CREATE TABLE IF NOT EXISTS notification (
  body text NOT NULL,
  link text NOT NULL DEFAULT '/student',
  group_id int REFERENCES batch_group,
+ message_id int REFERENCES group_message ON DELETE SET NULL,
  read boolean NOT NULL DEFAULT false,
  created timestamptz NOT NULL DEFAULT now()
 );
@@ -257,7 +258,35 @@ CREATE TABLE IF NOT EXISTS push_subscription (
  endpoint text NOT NULL UNIQUE,
  p256dh text NOT NULL DEFAULT '',
  auth text NOT NULL DEFAULT '',
- created timestamptz NOT NULL DEFAULT now()
+ platform text NOT NULL DEFAULT 'web' CHECK(platform IN ('web','android','ios')),
+ device_id text NOT NULL DEFAULT '',
+ session_hash text NOT NULL DEFAULT '',
+ active boolean NOT NULL DEFAULT true,
+ last_error text NOT NULL DEFAULT '',
+ created timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS push_delivery_job (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ dedupe_key text NOT NULL UNIQUE,
+ notification_id int REFERENCES notification ON DELETE SET NULL,
+ subscription_id int REFERENCES push_subscription ON DELETE SET NULL,
+ recipient bigint NOT NULL REFERENCES account,
+ group_id int NOT NULL REFERENCES batch_group,
+ message_id int NOT NULL REFERENCES group_message,
+ platform text NOT NULL CHECK(platform IN ('web','android','ios')),
+ endpoint text NOT NULL,
+ neutral_title text NOT NULL,
+ neutral_body text NOT NULL,
+ target_link text NOT NULL,
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','delivered','retry','failed','cancelled','expired')),
+ attempts int NOT NULL DEFAULT 0,
+ max_attempts int NOT NULL DEFAULT 3,
+ next_retry_at timestamptz NOT NULL DEFAULT now(),
+ last_error text NOT NULL DEFAULT '',
+ delivered_at timestamptz,
+ created timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS tutor_config (
  id boolean PRIMARY KEY DEFAULT true CHECK(id),

@@ -60,12 +60,19 @@ const communityPostActions = [
   "report",
   "moderate",
 ];
-const messagingGetActions = ["groups-data", "group-messages", "notifications"];
+const messagingGetActions = [
+  "groups-data",
+  "group-messages",
+  "notifications",
+  "push-delivery-status",
+];
 const messagingPostActions = [
   "group-send",
   "group-mute",
   "notifications-read",
   "push-subscribe",
+  "push-unsubscribe",
+  "push-delivery-run",
   "group-create",
   "group-mode",
   "group-pin",
@@ -162,7 +169,7 @@ export async function api(req) {
       if (communityGetActions.includes(action))
         return json(await communityAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (messagingGetActions.includes(action))
-        return json(await messagingAction(sql, action, Object.fromEntries(url.searchParams), a));
+        return json(await messagingAction(sql, action, Object.fromEntries(url.searchParams), a, req));
       if (tutorGetActions.includes(action))
         return json(await tutorAction(sql, action, Object.fromEntries(url.searchParams), a));
       throw new Problem(404, "missing");
@@ -235,7 +242,7 @@ export async function api(req) {
     requireValue(a, 401, "credentials");
     if (paperPostActions.includes(action)) return json(await papersAction(sql, action, b, a));
     if (communityPostActions.includes(action)) return json(await communityAction(sql, action, b, a));
-    if (messagingPostActions.includes(action)) return json(await messagingAction(sql, action, b, a));
+    if (messagingPostActions.includes(action)) return json(await messagingAction(sql, action, b, a, req));
     if (tutorPostActions.includes(action)) return json(await tutorAction(sql, action, b, a));
     return json(await school(sql, action, b, a));
   } catch (e) {
