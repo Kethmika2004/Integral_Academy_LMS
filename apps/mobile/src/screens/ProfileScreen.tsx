@@ -17,7 +17,7 @@ import { apiCall, fetchProfileImageDataUri } from "../api";
 import { MarksTrendChart, TopicRadarSvg } from "../components/MathSvg";
 import { explainError, makeWords, type Lang } from "../i18n";
 import type { Palette, ThemeMode } from "../theme";
-import type { Account, ProfileData } from "../types";
+import type { Account, MobileSettingsBundle, MobileSocialStats, ProfileData } from "../types";
 
 function initialsFor(name: string): string {
   const parts = String(name || "")
@@ -58,6 +58,12 @@ export function ProfileScreen({
   const [coverUri, setCoverUri] = useState<string | null>(null);
   const [optIn, setOptIn] = useState(false);
   const [alias, setAlias] = useState("");
+  const [username, setUsername] = useState("");
+  const [bio, setBio] = useState("");
+  const [batchLabel, setBatchLabel] = useState("");
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [allowCompare, setAllowCompare] = useState(false);
+  const [socialStats, setSocialStats] = useState<MobileSocialStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState<"avatar" | "cover" | null>(null);
   const [saving, setSaving] = useState(false);
@@ -68,10 +74,22 @@ export function ProfileScreen({
     setError("");
     setLoading(true);
     try {
-      const res = await apiCall<ProfileData>(apiUrl, "profile-data", token);
+      const [res, settingsRes, socialRes] = await Promise.all([
+        apiCall<ProfileData>(apiUrl, "profile-data", token),
+        apiCall<MobileSettingsBundle>(apiUrl, "settings-get", token).catch(() => null),
+        apiCall<MobileSocialStats>(apiUrl, "student-profile", token).catch(() => null),
+      ]);
       setData(res);
       setOptIn(res.profile.leaderboard_opt_in);
       setAlias(res.profile.leaderboard_alias || "");
+      if (settingsRes) {
+        setUsername(settingsRes.account.username || "");
+        setBio(settingsRes.account.bio || "");
+        setBatchLabel(settingsRes.account.batch_label || "");
+        setIsPrivate(Boolean(settingsRes.settings.is_private_account));
+        setAllowCompare(Boolean(settingsRes.settings.allow_academic_comparison));
+      }
+      if (socialRes) setSocialStats(socialRes);
 
       const [av, cv] = await Promise.all([
         res.profile.has_avatar
@@ -182,11 +200,18 @@ export function ProfileScreen({
     setError("");
     setNotice("");
     try {
-      await apiCall(apiUrl, "profile-save", token, {
+      await apiCall(apiUrl, "settings-account-save", token, {
+        username: username.trim().toLowerCase(),
+        bio: bio.trim(),
+        batch_label: batchLabel.trim(),
+      });
+      await apiCall(apiUrl, "settings-privacy-save", token, {
+        is_private_account: isPrivate,
+        allow_academic_comparison: allowCompare,
         leaderboard_opt_in: optIn,
         leaderboard_alias: alias.trim(),
       });
-      setNotice(w("Profile preferences saved.", "පැතිකඩ සැකසුම් සුරැකුවා."));
+      setNotice(w("Profile & privacy settings synced across mobile & web.", "පැතිකඩ සහ පෞද්ගලිකත්ව සැකසුම් සුරැකුවා."));
       await load();
     } catch (e) {
       setError(explainError(e, lang));
@@ -234,9 +259,16 @@ export function ProfileScreen({
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.heading, { color: palette.text }]}>{account.name}</Text>
-              <Text style={{ color: palette.muted, fontSize: 13, marginTop: 2 }}>
-                {account.login} · {account.role}
+              <Text style={{ color: palette.muted, fontSize: 12.5, marginTop: 2 }}>
+                {username ? `@${username} · ` : ""}{batchLabel || account.login}
               </Text>
+              {socialStats && (
+                <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700", marginTop: 4 }}>
+                  {socialStats.stats.posts} {w("Posts", "සටහන්")} · {socialStats.stats.followers}{" "}
+                  {w("Followers", "අනුගාමික")} · {socialStats.stats.following} {w("Following", "අනුගමනය")}
+                  {socialStats.personal_bests ? ` · ${socialStats.personal_bests.total_study_hours}h` : ""}
+                </Text>
+              )}
             </View>
           </View>
 
@@ -276,7 +308,12 @@ export function ProfileScreen({
 
           <View style={styles.toggleRow}>
             <Pressable
-              onPress={onToggleLang}
+              onPress={() => {
+                onToggleLang();
+                void apiCall(apiUrl, "settings-appearance-save", token, {
+                  language: lang === "en" ? "si" : "en",
+                }).catch(() => {});
+              }}
               style={[styles.pill, { backgroundColor: palette.pillBg, borderColor: palette.border }]}
             >
               <Text style={{ color: palette.text, fontWeight: "700", fontSize: 12 }}>
@@ -284,7 +321,12 @@ export function ProfileScreen({
               </Text>
             </Pressable>
             <Pressable
-              onPress={onToggleTheme}
+              onPress={() => {
+                onToggleTheme();
+                void apiCall(apiUrl, "settings-appearance-save", token, {
+                  theme_mode: themeMode === "dark" ? "light" : "dark",
+                }).catch(() => {});
+              }}
               style={[styles.pill, { backgroundColor: palette.pillBg, borderColor: palette.border }]}
             >
               <Text style={{ color: palette.text, fontWeight: "700", fontSize: 12 }}>

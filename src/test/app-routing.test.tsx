@@ -21,6 +21,7 @@ describe("App routing", () => {
     "/papers",
     "/messages",
     "/profile",
+    "/settings",
     "/admin",
   ])("matches the exported route %s", (path) => {
     const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
@@ -30,9 +31,9 @@ describe("App routing", () => {
     expect(matches.at(-1)?.routeId).toBe(path);
   });
 
-  it("matches the shared post route /p/$postId", () => {
+  it("matches the shared post route /p/$postId and student profile route /u/$handle", () => {
     const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
-    const matches = router.matchRoutes("/p/1");
-    expect(matches.at(-1)?.routeId).toBe("/p/$postId");
+    expect(router.matchRoutes("/p/1").at(-1)?.routeId).toBe("/p/$postId");
+    expect(router.matchRoutes("/u/amaya.maths").at(-1)?.routeId).toBe("/u/$handle");
   });
 });

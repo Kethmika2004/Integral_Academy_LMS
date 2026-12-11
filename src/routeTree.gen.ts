@@ -20,11 +20,13 @@ import { Route as PapersRouteImport } from './routes/papers'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as RecoverRouteImport } from './routes/recover'
 import { Route as ResetRouteImport } from './routes/reset'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as StudentRouteImport } from './routes/student'
 import { Route as VerifyRouteImport } from './routes/verify'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
 import { Route as PPostIdRouteImport } from './routes/p.$postId'
+import { Route as UHandleRouteImport } from './routes/u.$handle'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -81,6 +83,11 @@ const ResetRoute = ResetRouteImport.update({
   path: '/reset',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
@@ -106,6 +113,11 @@ const PPostIdRoute = PPostIdRouteImport.update({
   path: '/p/$postId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const UHandleRoute = UHandleRouteImport.update({
+  id: '/u/$handle',
+  path: '/u/$handle',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -119,11 +131,13 @@ export interface FileRoutesByFullPath {
   '/profile': typeof ProfileRoute
   '/recover': typeof RecoverRoute
   '/reset': typeof ResetRoute
+  '/settings': typeof SettingsRoute
   '/signup': typeof SignupRoute
   '/student': typeof StudentRoute
   '/verify': typeof VerifyRoute
   '/api/$': typeof ApiSplatRoute
   '/p/$postId': typeof PPostIdRoute
+  '/u/$handle': typeof UHandleRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -137,11 +151,13 @@ export interface FileRoutesByTo {
   '/profile': typeof ProfileRoute
   '/recover': typeof RecoverRoute
   '/reset': typeof ResetRoute
+  '/settings': typeof SettingsRoute
   '/signup': typeof SignupRoute
   '/student': typeof StudentRoute
   '/verify': typeof VerifyRoute
   '/api/$': typeof ApiSplatRoute
   '/p/$postId': typeof PPostIdRoute
+  '/u/$handle': typeof UHandleRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -156,11 +172,13 @@ export interface FileRoutesById {
   '/profile': typeof ProfileRoute
   '/recover': typeof RecoverRoute
   '/reset': typeof ResetRoute
+  '/settings': typeof SettingsRoute
   '/signup': typeof SignupRoute
   '/student': typeof StudentRoute
   '/verify': typeof VerifyRoute
   '/api/$': typeof ApiSplatRoute
   '/p/$postId': typeof PPostIdRoute
+  '/u/$handle': typeof UHandleRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -176,11 +194,13 @@ export interface FileRouteTypes {
     | '/profile'
     | '/recover'
     | '/reset'
+    | '/settings'
     | '/signup'
     | '/student'
     | '/verify'
     | '/api/$'
     | '/p/$postId'
+    | '/u/$handle'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -194,11 +214,13 @@ export interface FileRouteTypes {
     | '/profile'
     | '/recover'
     | '/reset'
+    | '/settings'
     | '/signup'
     | '/student'
     | '/verify'
     | '/api/$'
     | '/p/$postId'
+    | '/u/$handle'
   id:
     | '__root__'
     | '/'
@@ -212,11 +234,13 @@ export interface FileRouteTypes {
     | '/profile'
     | '/recover'
     | '/reset'
+    | '/settings'
     | '/signup'
     | '/student'
     | '/verify'
     | '/api/$'
     | '/p/$postId'
+    | '/u/$handle'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -231,11 +255,13 @@ export interface RootRouteChildren {
   ProfileRoute: typeof ProfileRoute
   RecoverRoute: typeof RecoverRoute
   ResetRoute: typeof ResetRoute
+  SettingsRoute: typeof SettingsRoute
   SignupRoute: typeof SignupRoute
   StudentRoute: typeof StudentRoute
   VerifyRoute: typeof VerifyRoute
   ApiSplatRoute: typeof ApiSplatRoute
   PPostIdRoute: typeof PPostIdRoute
+  UHandleRoute: typeof UHandleRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -317,6 +343,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ResetRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/signup': {
       id: '/signup'
       path: '/signup'
@@ -352,6 +385,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PPostIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/u/$handle': {
+      id: '/u/$handle'
+      path: '/u/$handle'
+      fullPath: '/u/$handle'
+      preLoaderRoute: typeof UHandleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -367,11 +407,13 @@ const rootRouteChildren: RootRouteChildren = {
   ProfileRoute: ProfileRoute,
   RecoverRoute: RecoverRoute,
   ResetRoute: ResetRoute,
+  SettingsRoute: SettingsRoute,
   SignupRoute: SignupRoute,
   StudentRoute: StudentRoute,
   VerifyRoute: VerifyRoute,
   ApiSplatRoute: ApiSplatRoute,
   PPostIdRoute: PPostIdRoute,
+  UHandleRoute: UHandleRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

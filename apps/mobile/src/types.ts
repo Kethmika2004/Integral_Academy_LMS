@@ -356,6 +356,39 @@ export type DailyCalendarData = {
   selected_question: DailyChallengePublic | null;
 };
 
+export type MobileStudentSearchItem = {
+  id: string;
+  name: string;
+  username: string;
+  batch_label: string;
+  follow_status: "none" | "following" | "requested";
+};
+
+export type MobileSettingsBundle = {
+  account: {
+    id: string;
+    name: string;
+    username: string | null;
+    bio: string;
+    school: string;
+    batch_label: string;
+    leaderboard_opt_in: boolean;
+    leaderboard_alias: string;
+  };
+  settings: {
+    theme_mode: "light" | "dark" | "system";
+    language: "en" | "si";
+    is_private_account: boolean;
+    allow_search_discovery: boolean;
+    allow_academic_comparison: boolean;
+  };
+};
+
+export type MobileSocialStats = {
+  stats: { posts: number; followers: number; following: number };
+  personal_bests: { total_study_hours: number; longest_streak: number } | null;
+};
+
 export type DailySubmitResult = {
   ok: boolean;
   error?: string;

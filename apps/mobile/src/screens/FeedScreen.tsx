@@ -14,13 +14,12 @@ import { apiCall } from "../api";
 import { AcademyAvatar } from "../components/BrandMark";
 import { CommunityComposerModal } from "../components/CommunityComposerModal";
 import { MobileDailyCalendar } from "../components/MobileDailyCalendar";
-import { VelocitySvg } from "../components/MathSvg";
 import { PostMediaView } from "../components/PostMediaView";
 import { PostThreadModal } from "../components/PostThreadModal";
 import { explainError, makeWords, type Lang } from "../i18n";
 import { formatMathPreview } from "../mathPreview";
 import type { Palette } from "../theme";
-import type { CommunityPost, FeedData, LeaderboardData } from "../types";
+import type { CommunityPost, FeedData, LeaderboardData, MobileStudentSearchItem } from "../types";
 
 export function FeedScreen({
   apiUrl,
@@ -38,23 +37,24 @@ export function FeedScreen({
   onAskTutor: (ctx: { contextKey: string; postId?: number | null; title: string }) => void;
 }) {
   const w = makeWords(lang);
-  const [sort, setSort] = useState<"latest" | "recommended">("latest");
+  const [sort, setSort] = useState<"latest" | "recommended">("recommended");
+  const [filter, setFilter] = useState<"all" | "following" | "bookmarked">("all");
   const [feed, setFeed] = useState<FeedData | null>(null);
   const [boards, setBoards] = useState<LeaderboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [result, setResult] = useState<"right" | "turn" | "wrong" | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [activeThreadPostId, setActiveThreadPostId] = useState<number | null>(null);
   const [dataSaver, setDataSaver] = useState(true);
+  const [searchQ, setSearchQ] = useState("");
+  const [searchResults, setSearchResults] = useState<MobileStudentSearchItem[]>([]);
 
   const load = useCallback(async () => {
     setError("");
     setLoading(true);
     try {
       const [f, lb] = await Promise.all([
-        apiCall<FeedData>(apiUrl, `feed?sort=${sort}`, token),
+        apiCall<FeedData>(apiUrl, `feed?sort=${sort}&filter=${filter}`, token),
         apiCall<LeaderboardData>(apiUrl, "leaderboard", token),
       ]);
       setFeed(f);
@@ -64,11 +64,52 @@ export function FeedScreen({
     } finally {
       setLoading(false);
     }
-  }, [apiUrl, token, sort, lang]);
+  }, [apiUrl, token, sort, filter, lang]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Sync mobile active study heartbeat (anti-double-count server slots)
+  useEffect(() => {
+    void apiCall(apiUrl, "study-heartbeat", token, { active: true, source: "mobile" }).catch(() => {});
+    const id = setInterval(() => {
+      void apiCall(apiUrl, "study-heartbeat", token, { active: true, source: "mobile" }).catch(() => {});
+    }, 60_000);
+    return () => clearInterval(id);
+  }, [apiUrl, token]);
+
+  async function runStudentSearch(q: string) {
+    setSearchQ(q);
+    if (!q.trim()) {
+      setSearchResults([]);
+      return;
+    }
+    try {
+      const res = await apiCall<{ results: MobileStudentSearchItem[] }>(
+        apiUrl,
+        `student-search?q=${encodeURIComponent(q.trim())}&limit=5`,
+        token,
+      );
+      setSearchResults(res.results || []);
+    } catch {
+      setSearchResults([]);
+    }
+  }
+
+  async function toggleFollowStudent(item: MobileStudentSearchItem) {
+    try {
+      if (item.follow_status === "none") {
+        await apiCall(apiUrl, "social-follow", token, { target_id: Number(item.id) });
+      } else {
+        await apiCall(apiUrl, "social-unfollow", token, { target_id: Number(item.id) });
+      }
+      await runStudentSearch(searchQ);
+      await load();
+    } catch {
+      // ignore
+    }
+  }
 
   async function toggleReaction(post: CommunityPost, kind: "like" | "insightful" | "helpful") {
     try {
@@ -144,85 +185,96 @@ export function FeedScreen({
       {/* Question of the Day & LeetCode-Style Monthly Calendar */}
       <MobileDailyCalendar apiUrl={apiUrl} token={token} lang={lang} palette={palette} />
 
-      {/* Featured Velocity–Time Challenge */}
+      {/* Student Search & Social Discovery */}
       <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
-        <Text style={[styles.eyebrow, { color: palette.primary }]}>
-          {w("MECHANICS · PROBLEM OF THE WEEK", "යාන්ත්‍ර විද්‍යාව · සතියේ ගැටලුව")}
+        <Text style={[styles.sectionLabel, { color: palette.primary }]}>
+          {w("FIND STUDENTS", "සිසුන් සොයන්න")}
         </Text>
-        <Text style={[styles.heading, { color: palette.text, marginTop: 4 }]}>v(t) = 2 − t, 0 ≤ t ≤ 4</Text>
-        <Text style={{ color: palette.muted, fontSize: 13, marginTop: 4, lineHeight: 19 }}>
-          {w(
-            "When does the particle first return to its starting point after t = 0?",
-            "t = 0 න් පසු අංශුව මුල් වරට ආරම්භක ස්ථානයට පැමිණෙන්නේ කුමන කාලයේදීද?",
-          )}
-        </Text>
-
-        <View style={{ marginTop: 10 }}>
-          <VelocitySvg palette={palette} highlight="both" />
-        </View>
-
-        <View style={styles.checkRow}>
-          <TextInput
-            value={answer}
-            onChangeText={(v) => {
-              setAnswer(v);
-              setResult(null);
-            }}
-            keyboardType="decimal-pad"
-            placeholder={w("Seconds (0 to 4)", "තත්පර (0 සිට 4)")}
-            placeholderTextColor={palette.muted}
-            style={[
-              styles.input,
-              { backgroundColor: palette.inputBg, borderColor: palette.border, color: palette.text },
-            ]}
-          />
-          <Pressable
-            onPress={() => {
-              const n = Number(answer);
-              setResult(Math.abs(n - 4) < 1e-6 ? "right" : Math.abs(n - 2) < 1e-6 ? "turn" : "wrong");
-            }}
-            style={[styles.primaryPill, { backgroundColor: palette.primary }]}
-          >
-            <Text style={{ color: palette.primaryText, fontWeight: "800", fontSize: 13 }}>
-              {w("Check", "පරීක්ෂා")}
-            </Text>
-          </Pressable>
-        </View>
-
-        {result && (
-          <Text
+        <TextInput
+          value={searchQ}
+          onChangeText={(v) => void runStudentSearch(v)}
+          placeholder={w("Search by name or @username…", "නම හෝ @username අනුව සොයන්න…")}
+          placeholderTextColor={palette.muted}
+          style={[
+            styles.input,
+            { backgroundColor: palette.inputBg, borderColor: palette.border, color: palette.text, marginTop: 8 },
+          ]}
+        />
+        {searchResults.map((st) => (
+          <View
+            key={st.id}
             style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
               marginTop: 8,
-              fontSize: 12.5,
-              fontWeight: "700",
-              color: result === "right" ? palette.success : palette.warm,
+              paddingTop: 8,
+              borderTopWidth: 1,
+              borderTopColor: palette.border,
             }}
           >
-            {result === "right"
-              ? w("Correct! Signed areas +2 m and −2 m cancel at t = 4 s.", "නිවැරදියි! t = 4 s දී විස්ථාපනය 0 m වේ.")
-              : result === "turn"
-                ? w("At t = 2 s velocity is 0, but displacement is +2 m.", "t = 2 s දී ප්‍රවේගය 0 වුවද විස්ථාපනය +2 m වේ.")
-                : w("Compare the positive and negative signed areas.", "ධන සහ ඍණ සලකුණු වර්ගඵල සසඳන්න.")}
-          </Text>
-        )}
-
-        <Pressable
-          onPress={() =>
-            onAskTutor({
-              contextKey: "velocity-challenge",
-              title: w("Velocity challenge: v(t) = 2 − t", "ප්‍රවේග අභියෝගය: v(t) = 2 − t"),
-            })
-          }
-          style={[styles.outlineBtn, { borderColor: palette.primary, marginTop: 12 }]}
-        >
-          <Text style={{ color: palette.primary, fontWeight: "700", fontSize: 12.5 }}>
-            ✦ {w("Ask about this problem", "මෙම ගැටලුව ගැන අසන්න")}
-          </Text>
-        </Pressable>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: palette.text, fontWeight: "700", fontSize: 13 }}>{st.name}</Text>
+              <Text style={{ color: palette.muted, fontSize: 11.5 }}>
+                {st.username ? `@${st.username}` : st.batch_label}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => void toggleFollowStudent(st)}
+              style={[
+                styles.primaryPill,
+                {
+                  backgroundColor: st.follow_status === "none" ? palette.primary : palette.bgSoft,
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: st.follow_status === "none" ? palette.primaryText : palette.text,
+                  fontWeight: "700",
+                  fontSize: 11.5,
+                }}
+              >
+                {st.follow_status === "following"
+                  ? w("Following", "අනුගමනය")
+                  : st.follow_status === "requested"
+                    ? w("Requested", "ඉල්ලීම්")
+                    : w("Follow", "අනුගමනය")}
+              </Text>
+            </Pressable>
+          </View>
+        ))}
       </View>
 
-      {/* Feed sort & Data Saver */}
+      {/* Feed sort, Following filter & Data Saver */}
       <View style={styles.sortRow}>
+        {(
+          [
+            ["all", w("All", "සියල්ල")],
+            ["following", w("Following", "අනුගමනය")],
+            ["bookmarked", w("Saved", "සුරැකි")],
+          ] as const
+        ).map(([val, lbl]) => (
+          <Pressable
+            key={val}
+            onPress={() => setFilter(val)}
+            style={[
+              styles.outlineBtn,
+              {
+                borderColor: filter === val ? palette.primary : palette.border,
+                backgroundColor: filter === val ? palette.pillBg : "transparent",
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+              },
+            ]}
+          >
+            <Text style={{ color: filter === val ? palette.primary : palette.muted, fontSize: 11.5, fontWeight: "700" }}>
+              {lbl}
+            </Text>
+          </Pressable>
+        ))}
         {(["latest", "recommended"] as const).map((s) => (
           <Pressable
             key={s}

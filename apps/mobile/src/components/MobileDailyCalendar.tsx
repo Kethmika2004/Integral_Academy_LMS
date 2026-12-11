@@ -117,8 +117,8 @@ export function MobileDailyCalendar({
       setFeedback({
         kind: "format",
         text: w(
-          "Enter an exact answer (e.g. ln(2)/4). No attempt was consumed.",
-          "පිළිතුරක් ඇතුළත් කරන්න (උදා: ln(2)/4). උත්සාහය ගණන් ගෙන නැත.",
+          "Enter an exact mathematical expression. No attempt was consumed.",
+          "නිවැරදි ගණිත ප්‍රකාශනයක් ඇතුළත් කරන්න. උත්සාහය ගණන් ගෙන නැත.",
         ),
       });
       return;
@@ -267,7 +267,7 @@ export function MobileDailyCalendar({
                   }}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  placeholder={w("e.g. ln(2)/4", "උදා: ln(2)/4")}
+                  placeholder={w("Enter your exact answer", "ඔබගේ නිවැරදි පිළිතුර ඇතුළත් කරන්න")}
                   placeholderTextColor={palette.muted}
                   style={[
                     styles.input,
