@@ -485,7 +485,15 @@ export async function hasPaperBatchAccess(sql, studentId, batchId) {
           and pb.bundled_month is not null
           and g.student = ${studentId}
           and not g.revoked
-          and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends
+          and (now() at time zone 'Asia/Colombo')::date between m.starts and COALESCE(g.extended_until, m.ends)
+      )
+      or exists(
+        select 1 from access_grant g
+        join month m on m.id = g.month
+        where m.linked_paper_batch = ${batchId}
+          and g.student = ${studentId}
+          and not g.revoked
+          and (now() at time zone 'Asia/Colombo')::date between m.starts and COALESCE(g.extended_until, m.ends)
       )
     ) as allowed
   `;
@@ -684,18 +692,30 @@ export async function servePaperFile(sql, action, url, user, cacheHeaders) {
 
   const [p] = await sql`
     select
-      id, paper_batch, title,
-      paper_pdf, paper_filename, (paper_release_at <= now()) as paper_released,
-      scheme_pdf, scheme_filename, (scheme_pdf is not null and scheme_release_at is not null and scheme_release_at <= now()) as scheme_released
-    from paper
-    where id = ${paperId}
+      p.id, p.paper_batch, p.title, p.allow_download, p.included_month, pb.access_mode,
+      p.paper_pdf, p.paper_filename, (p.paper_release_at <= now()) as paper_released,
+      p.scheme_pdf, p.scheme_filename, (p.scheme_pdf is not null and p.scheme_release_at is not null and p.scheme_release_at <= now()) as scheme_released
+    from paper p
+    join paper_batch pb on pb.id = p.paper_batch
+    where p.id = ${paperId}
   `;
   requireValue(p, 404, "missing");
 
   const isAdmin = ["owner", "admin"].includes(user.role);
+  const isDownload = url.searchParams.get("download") === "1";
   if (!isAdmin) {
     const allowed = await hasPaperBatchAccess(sql, user.id, p.paper_batch);
     requireValue(allowed, 403, "denied");
+    if (p.access_mode === "monthly" && p.included_month) {
+      const mAccess = await sql`
+        select 1 from access_grant g join month m on m.id = g.month
+        where g.student = ${user.id} and g.month = ${p.included_month} and not g.revoked
+          and (now() at time zone 'Asia/Colombo')::date between m.starts and COALESCE(g.extended_until, m.ends)
+        limit 1
+      `;
+      requireValue(mAccess.length > 0, 403, "denied");
+    }
+    if (isDownload) requireValue(p.allow_download !== false, 403, "denied");
     if (kind === "paper") {
       requireValue(p.paper_released, 403, "denied");
     } else {
@@ -1442,20 +1462,34 @@ export async function papersAction(sql, action, b, user) {
       schemeReleaseAt = colomboTimestamp(b.scheme_release_at);
     }
 
+    const paperNumber = b.paper_number !== undefined && b.paper_number !== "" ? Number(b.paper_number) : null;
+    const paperType = typeof b.paper_type === "string" && b.paper_type.trim() ? b.paper_type.trim().slice(0, 80) : "Combined Mathematics";
+    const durationMinutes = b.duration_minutes ? Math.max(15, Math.min(600, Number(b.duration_minutes))) : 190;
+    const allowDownload = b.allow_download !== false;
+    const includedMonth = b.included_month ? posId(b.included_month) : null;
+
+    let nextNum = paperNumber;
+    if (!nextNum) {
+      const [cnt] = await sql`select coalesce(max(paper_number), 0)::int + 1 as next_num from paper where paper_batch = ${batchId}`;
+      nextNum = Number(cnt?.next_num || 1);
+    }
+
     const [created] = await sql`
       insert into paper(
-        paper_batch, title, topic, assessment_window, max_marks,
+        paper_batch, paper_number, paper_type, title, topic, assessment_window, max_marks,
+        duration_minutes, allow_download, included_month,
         paper_pdf, paper_filename, paper_release_at,
         scheme_pdf, scheme_filename, scheme_release_at
       )
       values(
-        ${batchId}, ${title}, ${topic}, ${assessmentWindow}, ${maxMarks},
+        ${batchId}, ${nextNum}, ${paperType}, ${title}, ${topic}, ${assessmentWindow}, ${maxMarks},
+        ${durationMinutes}, ${allowDownload}, ${includedMonth},
         ${paperPdf}, ${paperFilename}, ${paperReleaseAt},
         ${schemePdf}, ${schemeFilename}, ${schemeReleaseAt}
       )
-      returning id
+      returning id, paper_number
     `;
-    return { ok: true, id: created.id };
+    return { ok: true, id: created.id, paper_number: Number(created.paper_number) };
   }
 
   if (action === "paper-scheme") {

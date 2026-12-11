@@ -20,6 +20,8 @@ import {
 } from "./daily-question.mjs";
 import { studentSocialAction } from "./student-social.mjs";
 import { studyToolsAction } from "./study-tools.mjs";
+import { academicAction, serveClassForumMedia, serveClassResource } from "./academic.mjs";
+import { assessmentsAction, serveAssignmentFile } from "./assessments.mjs";
 import { digest } from "./security.mjs";
 let connection;
 const db = () => {
@@ -103,6 +105,37 @@ const socialPostActions = [
 ];
 const studyGetActions = ["study-dashboard"];
 const studyPostActions = ["study-timer-save", "study-heartbeat", "study-session-save"];
+const academicGetActions = ["enrollment-catalog", "my-classes", "classroom-data", "papers-overview"];
+const academicPostActions = [
+  "enrollment-submit",
+  "enrollment-replace",
+  "lesson-progress-save",
+  "class-forum-post-create",
+  "class-forum-reply-create",
+  "class-forum-react",
+  "class-forum-moderate",
+  "paper-bookmark-toggle",
+  "bank-config-save",
+  "month-save",
+  "enrollment-review-v2",
+  "class-resource-create",
+  "live-class-save",
+  "class-announcement-create",
+];
+const assessmentGetActions = ["assessments-dashboard", "quiz-attempt-get", "admin-assessments-data"];
+const assessmentPostActions = [
+  "quiz-verify-password",
+  "quiz-attempt-start",
+  "quiz-attempt-autosave",
+  "quiz-attempt-submit",
+  "assignment-submit",
+  "quiz-save-full",
+  "quiz-lifecycle",
+  "quiz-attempt-grade",
+  "assignment-save",
+  "assignment-grade",
+  "assignment-publish-results",
+];
 const communityGetActions = ["feed", "admin-community-data"];
 const communityPostActions = [
   "post-create",
@@ -232,18 +265,27 @@ export async function api(req) {
         const raw = action.slice(5);
         requireValue(/^\d{1,9}$/.test(raw));
         const [e] =
-          await sql`select slip from enrollment where id=${Number(raw)} and (student=${a.id} or ${a.role !== "student"})`;
+          await sql`select slip, slip_mime, slip_filename from enrollment where id=${Number(raw)} and (student=${a.id} or ${a.role !== "student"})`;
         requireValue(e, 403, "denied");
         return new Response(e.slip, {
           headers: {
             ...cache,
-            "content-type": "image/png",
-            "content-disposition": 'inline; filename="payment-slip.png"',
+            "content-type": e.slip_mime || "image/png",
+            "content-disposition": `inline; filename="${e.slip_filename || "payment-slip.png"}"`,
           },
         });
       }
       if (action.startsWith("paper-file/")) {
         return await servePaperFile(sql, action, url, a, cache);
+      }
+      if (action.startsWith("class-resource/")) {
+        return await serveClassResource(sql, action.slice("class-resource/".length), url, a, cache);
+      }
+      if (action.startsWith("class-forum-media/")) {
+        return await serveClassForumMedia(sql, action.slice("class-forum-media/".length), a, cache);
+      }
+      if (action.startsWith("assignment-file/")) {
+        return await serveAssignmentFile(sql, action.slice("assignment-file/".length), url, a, cache);
       }
       if (action.startsWith("profile-image/")) {
         return await serveProfileImage(sql, action.slice("profile-image/".length), a, cache);
@@ -251,6 +293,10 @@ export async function api(req) {
       if (action === "me") return json(a);
       if (["admin-data", "student-data", "lesson"].includes(action))
         return json(await school(sql, action, Object.fromEntries(url.searchParams), a));
+      if (academicGetActions.includes(action))
+        return json(await academicAction(sql, action, Object.fromEntries(url.searchParams), a));
+      if (assessmentGetActions.includes(action))
+        return json(await assessmentsAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (paperGetActions.includes(action))
         return json(await papersAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (socialGetActions.includes(action))
@@ -299,11 +345,11 @@ export async function api(req) {
           action,
         ));
     requireValue(originHeader === url.origin || isNativeMobile, 403, "denied");
-    const limit = ["paper-create", "paper-scheme"].includes(action)
+    const limit = ["paper-create", "paper-scheme", "class-resource-create", "assignment-save", "assignment-submit", "assignment-grade"].includes(action)
       ? 24000000
-      : action === "post-create"
+      : ["post-create", "enrollment-submit", "enrollment-replace", "class-forum-post-create"].includes(action)
         ? 12000000
-        : ["enroll", "replace", "profile-image-upload", "public-content-asset"].includes(action)
+        : ["enroll", "replace", "profile-image-upload", "public-content-asset", "quiz-save-full", "quiz-attempt-autosave", "quiz-attempt-submit"].includes(action)
           ? 2850000
           : ["marks-csv-preview", "marks-csv-commit", "public-content-draft"].includes(action)
             ? 600000
@@ -346,6 +392,8 @@ export async function api(req) {
     const a = await viewer(sql, req);
     requireValue(a, 401, "credentials");
     if (paperPostActions.includes(action)) return json(await papersAction(sql, action, b, a));
+    if (academicPostActions.includes(action)) return json(await academicAction(sql, action, b, a));
+    if (assessmentPostActions.includes(action)) return json(await assessmentsAction(sql, action, b, a));
     if (socialPostActions.includes(action))
       return json(await studentSocialAction(sql, action, b, a, req));
     if (studyPostActions.includes(action))

@@ -53,6 +53,15 @@ const SEQUENCE_TABLES = [
   "quiz",
   "quiz_submission",
   "study_session_log",
+  "class_resource",
+  "live_class",
+  "class_forum_post",
+  "class_forum_reply",
+  "class_announcement",
+  "quiz_attempt",
+  "quiz_audit_log",
+  "assignment",
+  "assignment_submission",
 ];
 
 function deserializeValue(val) {
@@ -101,6 +110,7 @@ export async function runRestore({ fromDir, dbName, force = false } = {}) {
       const reverseQuoted = [...TABLE_ORDER].reverse().map((t) => `"${t}"`).join(", ");
       await tx.unsafe(`TRUNCATE TABLE ${reverseQuoted} RESTART IDENTITY CASCADE`);
 
+      const deferredMonthLinks = [];
       for (const table of TABLE_ORDER) {
         const rows = snapshot.tables?.[table] || [];
         restoredCounts[table] = rows.length;
@@ -113,9 +123,18 @@ export async function runRestore({ fromDir, dbName, force = false } = {}) {
         const insertSql = `INSERT INTO "${table}" (${colSql})${override} VALUES (${placeholders})`;
 
         for (const row of rows) {
-          const params = cols.map((c) => deserializeValue(row[c]));
+          const params = cols.map((c) => {
+            if (table === "month" && c === "linked_paper_batch" && row[c] !== null && row[c] !== undefined) {
+              deferredMonthLinks.push({ id: row.id, linked_paper_batch: row[c] });
+              return null;
+            }
+            return deserializeValue(row[c]);
+          });
           await tx.unsafe(insertSql, params);
         }
+      }
+      for (const link of deferredMonthLinks) {
+        await tx`UPDATE month SET linked_paper_batch = ${link.linked_paper_batch} WHERE id = ${link.id}`;
       }
 
       // Advance every serial / identity sequence so future inserts never collide with restored IDs

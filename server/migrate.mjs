@@ -817,6 +817,323 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(17)`;
       }
+      if (!(await tx`select version from academy_migration where version=18`).length) {
+        await tx.unsafe(`
+          -- 1. Administrator-configured bank transfer details for Enrollments Step 2
+          CREATE TABLE IF NOT EXISTS academy_bank_config (
+            id boolean PRIMARY KEY DEFAULT true CHECK(id),
+            bank_name text NOT NULL DEFAULT 'Bank of Ceylon (BOC)',
+            account_holder text NOT NULL DEFAULT 'Integral Academy — Yasandu Kethmika',
+            account_number text NOT NULL DEFAULT '0089-4512-7731',
+            branch text NOT NULL DEFAULT 'Maharagama Branch',
+            instructions_en text NOT NULL DEFAULT 'Include your Permanent Student ID as the transfer remark and upload a clear receipt image or PDF.',
+            instructions_si text NOT NULL DEFAULT 'මුදල් ගෙවීමේ සටහන ලෙස ඔබගේ ස්ථිර ශිෂ්‍ය හැඳුනුම්පත් අංකය සඳහන් කර පැහැදිලි රිසිට්පතක් (ඡායාරූපය හෝ PDF) උඩුගත කරන්න.',
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+          INSERT INTO academy_bank_config(id) VALUES (true) ON CONFLICT DO NOTHING;
+
+          -- 2. Structured enrollment categories, independent exam/calendar years & synthetic separation
+          ALTER TABLE month
+            ADD COLUMN IF NOT EXISTS category_key text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS exam_year int CHECK (exam_year IS NULL OR exam_year BETWEEN 2020 AND 2040),
+            ADD COLUMN IF NOT EXISTS calendar_year int CHECK (calendar_year IS NULL OR calendar_year BETWEEN 2020 AND 2040),
+            ADD COLUMN IF NOT EXISTS month_number int CHECK (month_number IS NULL OR month_number BETWEEN 1 AND 12),
+            ADD COLUMN IF NOT EXISTS course_type text NOT NULL DEFAULT 'theory' CHECK(course_type IN ('theory','paper')),
+            ADD COLUMN IF NOT EXISTS linked_paper_batch int REFERENCES paper_batch(id) ON DELETE SET NULL,
+            ADD COLUMN IF NOT EXISTS cover_image_url text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS schedule_summary text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS enrollment_open boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS published boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS is_synthetic boolean NOT NULL DEFAULT false;
+
+          -- Classify existing synthetic fixture months cleanly without deleting historical data
+          UPDATE month
+          SET is_synthetic = true
+          WHERE name ~* '[0-9a-f]{5,6}$'
+             OR instructions ILIKE '%Synthetic transfer%';
+
+          -- Backfill calendar_year and month_number from starts date where unset
+          UPDATE month
+          SET
+            calendar_year = COALESCE(calendar_year, EXTRACT(YEAR FROM starts)::int),
+            month_number = COALESCE(month_number, EXTRACT(MONTH FROM starts)::int)
+          WHERE calendar_year IS NULL OR month_number IS NULL;
+
+          -- 3. Rich payment receipt workflow on enrollment (JPEG, PNG, PDF + metadata + duplicate hash flagging)
+          ALTER TABLE enrollment
+            ADD COLUMN IF NOT EXISTS slip_mime text NOT NULL DEFAULT 'image/png',
+            ADD COLUMN IF NOT EXISTS slip_filename text NOT NULL DEFAULT 'receipt.png',
+            ADD COLUMN IF NOT EXISTS slip_sha256 text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS payment_date date,
+            ADD COLUMN IF NOT EXISTS amount_paid int,
+            ADD COLUMN IF NOT EXISTS payment_method text NOT NULL DEFAULT 'bank_transfer',
+            ADD COLUMN IF NOT EXISTS bank_reference text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS depositor_name text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS student_note text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS reference_code text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS client_request_id text,
+            ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
+          ALTER TABLE enrollment DROP CONSTRAINT IF EXISTS enrollment_status_check;
+          ALTER TABLE enrollment
+            ADD CONSTRAINT enrollment_status_check
+            CHECK (status IN ('pending','approved','requested','more_info','rejected','revoked'));
+
+          CREATE UNIQUE INDEX IF NOT EXISTS enrollment_student_req_uidx
+            ON enrollment(student, client_request_id)
+            WHERE client_request_id IS NOT NULL AND client_request_id <> '';
+
+          ALTER TABLE access_grant
+            ADD COLUMN IF NOT EXISTS extended_until date;
+
+          -- 4. Classroom workspace tables: Tutes & Notes, Lesson Progress, Live Classes, Forum, Announcements
+          CREATE TABLE IF NOT EXISTS class_resource (
+            id serial PRIMARY KEY,
+            month int NOT NULL REFERENCES month(id) ON DELETE CASCADE,
+            kind text NOT NULL CHECK(kind IN ('tute','note')),
+            title text NOT NULL,
+            topic text NOT NULL DEFAULT '',
+            description text NOT NULL DEFAULT '',
+            file_bytes bytea NOT NULL,
+            file_mime text NOT NULL DEFAULT 'application/pdf',
+            file_filename text NOT NULL DEFAULT 'resource.pdf',
+            file_size int NOT NULL DEFAULT 0,
+            page_count int,
+            allow_download boolean NOT NULL DEFAULT true,
+            uploaded_by bigint REFERENCES account(id),
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS class_resource_month_kind_idx ON class_resource(month, kind, id desc);
+
+          CREATE TABLE IF NOT EXISTS lesson_progress (
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            lesson int NOT NULL REFERENCES lesson(id) ON DELETE CASCADE,
+            watched_seconds int NOT NULL DEFAULT 0 CHECK(watched_seconds >= 0),
+            duration_seconds int NOT NULL DEFAULT 0 CHECK(duration_seconds >= 0),
+            completed boolean NOT NULL DEFAULT false,
+            last_accessed_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (student, lesson)
+          );
+
+          CREATE TABLE IF NOT EXISTS live_class (
+            id serial PRIMARY KEY,
+            month int NOT NULL REFERENCES month(id) ON DELETE CASCADE,
+            title text NOT NULL,
+            description text NOT NULL DEFAULT '',
+            starts_at timestamptz NOT NULL,
+            duration_minutes int NOT NULL DEFAULT 120 CHECK(duration_minutes BETWEEN 10 AND 600),
+            platform text NOT NULL DEFAULT 'youtube' CHECK(platform IN ('youtube','zoom','meet')),
+            meeting_url text NOT NULL DEFAULT '',
+            joining_instructions text NOT NULL DEFAULT '',
+            recording_url text NOT NULL DEFAULT '',
+            created_by bigint REFERENCES account(id),
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS live_class_month_idx ON live_class(month, starts_at desc);
+
+          CREATE TABLE IF NOT EXISTS class_forum_post (
+            id serial PRIMARY KEY,
+            month int NOT NULL REFERENCES month(id) ON DELETE CASCADE,
+            author bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            title text NOT NULL,
+            body text NOT NULL,
+            topic text NOT NULL DEFAULT '',
+            media_bytes bytea,
+            media_mime text NOT NULL DEFAULT '',
+            pinned boolean NOT NULL DEFAULT false,
+            closed boolean NOT NULL DEFAULT false,
+            accepted_reply_id int,
+            status text NOT NULL DEFAULT 'published' CHECK(status IN ('published','hidden','removed')),
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS class_forum_post_month_idx ON class_forum_post(month, pinned desc, created_at desc);
+
+          CREATE TABLE IF NOT EXISTS class_forum_reply (
+            id serial PRIMARY KEY,
+            post_id int NOT NULL REFERENCES class_forum_post(id) ON DELETE CASCADE,
+            author bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            body text NOT NULL,
+            endorsed boolean NOT NULL DEFAULT false,
+            accepted boolean NOT NULL DEFAULT false,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+
+          CREATE TABLE IF NOT EXISTS class_forum_reaction (
+            post_id int NOT NULL REFERENCES class_forum_post(id) ON DELETE CASCADE,
+            account bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            kind text NOT NULL CHECK(kind IN ('like','bookmark')),
+            PRIMARY KEY (post_id, account, kind)
+          );
+
+          CREATE TABLE IF NOT EXISTS class_announcement (
+            id serial PRIMARY KEY,
+            month int NOT NULL REFERENCES month(id) ON DELETE CASCADE,
+            author bigint REFERENCES account(id),
+            title text NOT NULL,
+            body text NOT NULL,
+            pinned boolean NOT NULL DEFAULT false,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS class_announcement_month_idx ON class_announcement(month, pinned desc, created_at desc);
+
+          -- 5. Papers hierarchy & dynamic paper numbering
+          ALTER TABLE paper_batch
+            ADD COLUMN IF NOT EXISTS cover_image_url text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS is_synthetic boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS published boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS access_mode text NOT NULL DEFAULT 'batch' CHECK(access_mode IN ('batch','monthly'));
+
+          UPDATE paper_batch
+          SET is_synthetic = true
+          WHERE title ~* '(beta|paper class)\\s+[0-9a-f]{5,6}$'
+             OR class_name ~* '[0-9a-f]{5,6}$'
+             OR title ILIKE '%phone test%';
+
+          ALTER TABLE paper
+            ADD COLUMN IF NOT EXISTS paper_number int,
+            ADD COLUMN IF NOT EXISTS paper_type text NOT NULL DEFAULT 'Combined Mathematics',
+            ADD COLUMN IF NOT EXISTS duration_minutes int NOT NULL DEFAULT 190 CHECK(duration_minutes BETWEEN 15 AND 600),
+            ADD COLUMN IF NOT EXISTS allow_download boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS included_month int REFERENCES month(id) ON DELETE SET NULL;
+
+          WITH numbered AS (
+            SELECT id, ROW_NUMBER() OVER (PARTITION BY paper_batch ORDER BY id ASC) AS rn
+            FROM paper
+            WHERE paper_number IS NULL
+          )
+          UPDATE paper p
+          SET paper_number = n.rn
+          FROM numbered n
+          WHERE p.id = n.id;
+
+          CREATE TABLE IF NOT EXISTS paper_bookmark (
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            paper int NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (student, paper)
+          );
+
+          -- 6. Full Quiz lifecycle (password protection, manual start, server timer, autosave, auto-submit)
+          ALTER TABLE quiz ALTER COLUMN paper_batch DROP NOT NULL;
+          ALTER TABLE quiz
+            ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS instructions text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS month int REFERENCES month(id) ON DELETE SET NULL,
+            ADD COLUMN IF NOT EXISTS batch_label text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS difficulty text NOT NULL DEFAULT 'standard' CHECK(difficulty IN ('foundation','standard','challenge')),
+            ADD COLUMN IF NOT EXISTS pass_marks numeric(6,2) NOT NULL DEFAULT 40,
+            ADD COLUMN IF NOT EXISTS duration_minutes int NOT NULL DEFAULT 45 CHECK(duration_minutes BETWEEN 1 AND 360),
+            ADD COLUMN IF NOT EXISTS opens_at timestamptz,
+            ADD COLUMN IF NOT EXISTS closes_at timestamptz,
+            ADD COLUMN IF NOT EXISTS max_attempts int NOT NULL DEFAULT 1 CHECK(max_attempts BETWEEN 1 AND 20),
+            ADD COLUMN IF NOT EXISTS password_required boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS password_hash text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS manual_start boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS teacher_started boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS teacher_started_at timestamptz,
+            ADD COLUMN IF NOT EXISTS closed_manually boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS randomize_questions boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS randomize_options boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS negative_marking numeric(4,2) NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS show_results_immediately boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS show_correct_answers boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS allow_review boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS counts_for_leaderboard boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS accommodations jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+          CREATE TABLE IF NOT EXISTS quiz_attempt (
+            id serial PRIMARY KEY,
+            quiz_id int NOT NULL REFERENCES quiz(id) ON DELETE CASCADE,
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            attempt_number int NOT NULL DEFAULT 1,
+            status text NOT NULL DEFAULT 'in_progress' CHECK(status IN ('in_progress','submitted','auto_submitted','graded')),
+            question_order jsonb NOT NULL DEFAULT '[]'::jsonb,
+            answers jsonb NOT NULL DEFAULT '{}'::jsonb,
+            flagged jsonb NOT NULL DEFAULT '[]'::jsonb,
+            started_at timestamptz NOT NULL DEFAULT now(),
+            deadline_at timestamptz NOT NULL,
+            submitted_at timestamptz,
+            auto_score numeric(6,2),
+            final_score numeric(6,2),
+            needs_manual_grading boolean NOT NULL DEFAULT false,
+            receipt_code text NOT NULL DEFAULT '',
+            version int NOT NULL DEFAULT 1,
+            teacher_feedback text NOT NULL DEFAULT '',
+            graded_by bigint REFERENCES account(id),
+            graded_at timestamptz,
+            updated_at timestamptz NOT NULL DEFAULT now(),
+            UNIQUE(quiz_id, student, attempt_number)
+          );
+          CREATE INDEX IF NOT EXISTS quiz_attempt_student_idx ON quiz_attempt(student, quiz_id, id desc);
+
+          CREATE TABLE IF NOT EXISTS quiz_audit_log (
+            id serial PRIMARY KEY,
+            quiz_id int NOT NULL REFERENCES quiz(id) ON DELETE CASCADE,
+            attempt_id int,
+            actor bigint REFERENCES account(id),
+            event text NOT NULL,
+            details jsonb NOT NULL DEFAULT '{}'::jsonb,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+
+          -- 7. Assignments workflow (file submissions, drafts, resubmission, teacher grading & corrected PDF)
+          CREATE TABLE IF NOT EXISTS assignment (
+            id serial PRIMARY KEY,
+            month int REFERENCES month(id) ON DELETE SET NULL,
+            paper_batch int REFERENCES paper_batch(id) ON DELETE SET NULL,
+            batch_label text NOT NULL DEFAULT '',
+            title text NOT NULL,
+            description text NOT NULL DEFAULT '',
+            topic text NOT NULL DEFAULT '',
+            instructions text NOT NULL DEFAULT '',
+            marking_criteria text NOT NULL DEFAULT '',
+            attachment_bytes bytea,
+            attachment_mime text NOT NULL DEFAULT '',
+            attachment_filename text NOT NULL DEFAULT '',
+            deadline_at timestamptz,
+            max_marks numeric(6,2) NOT NULL DEFAULT 100 CHECK(max_marks > 0),
+            allowed_types text NOT NULL DEFAULT 'pdf,jpg,png',
+            max_file_mb int NOT NULL DEFAULT 10 CHECK(max_file_mb BETWEEN 1 AND 25),
+            allow_late boolean NOT NULL DEFAULT false,
+            allow_resubmit boolean NOT NULL DEFAULT true,
+            published boolean NOT NULL DEFAULT true,
+            results_published boolean NOT NULL DEFAULT false,
+            created_by bigint REFERENCES account(id),
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS assignment_scope_idx ON assignment(month, paper_batch, id desc);
+
+          CREATE TABLE IF NOT EXISTS assignment_submission (
+            id serial PRIMARY KEY,
+            assignment_id int NOT NULL REFERENCES assignment(id) ON DELETE CASCADE,
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            status text NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','submitted','resubmit_requested','graded')),
+            note text NOT NULL DEFAULT '',
+            file_bytes bytea,
+            file_mime text NOT NULL DEFAULT '',
+            file_filename text NOT NULL DEFAULT '',
+            file_size int NOT NULL DEFAULT 0,
+            submission_count int NOT NULL DEFAULT 1,
+            submitted_at timestamptz,
+            is_late boolean NOT NULL DEFAULT false,
+            receipt_code text NOT NULL DEFAULT '',
+            score numeric(6,2),
+            feedback text NOT NULL DEFAULT '',
+            corrected_bytes bytea,
+            corrected_mime text NOT NULL DEFAULT '',
+            corrected_filename text NOT NULL DEFAULT '',
+            graded_by bigint REFERENCES account(id),
+            graded_at timestamptz,
+            grade_history jsonb NOT NULL DEFAULT '[]'::jsonb,
+            updated_at timestamptz NOT NULL DEFAULT now(),
+            UNIQUE(assignment_id, student)
+          );
+          CREATE INDEX IF NOT EXISTS assignment_submission_student_idx ON assignment_submission(student, assignment_id);
+        `);
+        await tx`insert into academy_migration(version) values(18)`;
+      }
     });
   } finally {
     await sql.end();

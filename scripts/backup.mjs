@@ -73,6 +73,19 @@ export const TABLE_ORDER = [
   "study_heartbeat_slot",
   "study_timer_state",
   "study_session_log",
+  "academy_bank_config",
+  "class_resource",
+  "lesson_progress",
+  "live_class",
+  "class_forum_post",
+  "class_forum_reply",
+  "class_forum_reaction",
+  "class_announcement",
+  "paper_bookmark",
+  "quiz_attempt",
+  "quiz_audit_log",
+  "assignment",
+  "assignment_submission",
 ];
 
 function serializeValue(val) {
