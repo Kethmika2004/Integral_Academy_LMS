@@ -4,16 +4,20 @@ import {
   ArrowRight,
   CalendarDays,
   ChevronDown,
+  ExternalLink,
   MapPin,
   Megaphone,
   Menu,
   MessageCircle,
+  Navigation,
+  Phone,
   Quote,
   Trophy,
   X,
 } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Avatar, LangSwitch, SectionTitle, ThemeToggle } from "@/components/ia/bits";
+import { AboutSpeedometerStats } from "@/components/ia/AboutSpeedometerStats";
 import { ClassTimetableSection } from "@/components/ia/ClassTimetableSection";
 import { HomepageDailyQuestionBand } from "@/components/ia/HomepageDailyQuestionBand";
 import {
@@ -73,6 +77,16 @@ const DEFAULT_QUOTE_SI =
 const APPROVED_HERO_BACKDROP_SRC = "/images/integral-academy-backdrop.jpg";
 const APPROVED_ABOUT_PORTRAIT_SRC = "/images/yasandu-portrait.png";
 const WHATSAPP_BUSINESS_NUMBER = "94752002072";
+const CONTACT_LOCATION_EN = "SUHASRA Institute, Vidyala Junction, Pannipitiya";
+const CONTACT_LOCATION_SI = "SUHASRA ආයතනය, විද්‍යාල හන්දිය, පන්නිපිටිය";
+const CONTACT_PHONES = [
+  { display: "+94 74 211 7252", href: "tel:+94742117252" },
+  { display: "+94 75 200 2072", href: "tel:+94752002072" },
+] as const;
+const CONTACT_MAP_LAT = 6.86753;
+const CONTACT_MAP_LNG = 79.9585364;
+const CONTACT_MAP_EMBED_URL = `https://maps.google.com/maps?q=${CONTACT_MAP_LAT},${CONTACT_MAP_LNG}&ll=${CONTACT_MAP_LAT},${CONTACT_MAP_LNG}&z=17&ie=UTF8&iwloc=&output=embed`;
+const CONTACT_MAP_DIRECTIONS_URL = "https://maps.app.goo.gl/Nq5PnSbptuabBCiT9";
 
 const HOMEPAGE_FAQS: { qEn: string; aEn: string; qSi: string; aSi: string }[] = [
   {
@@ -762,6 +776,9 @@ function Landing() {
                   </p>
                 </div>
               </div>
+
+              {/* Interactive Speedometer Stat Boxes — 70% A Grades & 100% Pass Rate */}
+              <AboutSpeedometerStats lang={lang} />
             </aside>
 
             {/* 3. Teaching description + Personal quote at the end with simple amber rule */}
@@ -1008,62 +1025,146 @@ function Landing() {
           </div>
         </section>
 
-        {/* FAQ + PORTAL ACCESS */}
-        <section className="mx-auto grid max-w-7xl gap-10 px-4 py-16 sm:px-6 lg:grid-cols-2">
-          <div id="faq" className="scroll-mt-24">
-            <SectionTitle eyebrow="FAQ" title={t("faq")} />
-            <Accordion type="single" collapsible className="space-y-2">
-              {HOMEPAGE_FAQS.map((f, i) => (
-                <AccordionItem
-                  key={f.qEn}
-                  value={`f${i}`}
-                  className="rounded-2xl border border-border bg-card px-4"
-                >
-                  <AccordionTrigger className="text-left font-semibold">
-                    {lang === "si" ? f.qSi : f.qEn}
-                  </AccordionTrigger>
-                  <AccordionContent className="text-muted-foreground">
-                    {lang === "si" ? f.aSi : f.aEn}
-                  </AccordionContent>
-                </AccordionItem>
-              ))}
-            </Accordion>
-          </div>
-          <div id="contact" className="scroll-mt-24">
-            <SectionTitle eyebrow={displayName} title={t("contact")} />
-            <div className="glass space-y-4 rounded-3xl p-6">
-              {[
-                {
-                  i: MapPin,
-                  l:
-                    lang === "en"
-                      ? "Sri Lanka · Online & Physical A/L Combined Mathematics"
-                      : "ශ්‍රී ලංකාව · මාර්ගගත සහ භෞතික උ/පෙළ සංයුක්ත ගණිතය",
-                },
-                {
-                  i: CalendarDays,
-                  l:
-                    lang === "en"
-                      ? "Student portal open 24/7 for lessons, papers & batch notices"
-                      : "පාඩම්, ප්‍රශ්න පත්‍ර සහ නිවේදන සඳහා ශිෂ්‍ය පද්ධතිය පැය 24 පුරා විවෘතයි",
-                },
-              ].map(({ i: I, l }) => (
-                <p key={l} className="flex items-center gap-3">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary">
-                    <I className="size-4 text-primary" aria-hidden="true" />
-                  </span>
-                  {l}
-                </p>
-              ))}
-              <Link
-                to="/login"
-                className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#010528] py-3 font-semibold text-[#FAF6EE] transition hover:bg-[#091147] dark:bg-[#F5A623] dark:text-[#010528]"
+        {/* FAQ — Compact 2x2 grid so desktop has zero wasted vertical space */}
+        <section id="faq" className="mx-auto max-w-7xl scroll-mt-24 px-4 pb-6 pt-14 sm:px-6">
+          <SectionTitle eyebrow="FAQ" title={t("faq")} />
+          <Accordion
+            type="single"
+            collapsible
+            className="grid items-start gap-3 md:grid-cols-2"
+          >
+            {HOMEPAGE_FAQS.map((f, i) => (
+              <AccordionItem
+                key={f.qEn}
+                value={`f${i}`}
+                className="rounded-2xl border border-border bg-card px-4 last:border-b"
               >
-                <MessageCircle className="size-4" aria-hidden="true" />{" "}
-                {lang === "en"
-                  ? "Sign in for batch notices & support"
-                  : "නිවේදන සහ සහාය සඳහා පිවිසෙන්න"}
-              </Link>
+                <AccordionTrigger className="text-left font-semibold">
+                  {lang === "si" ? f.qSi : f.qEn}
+                </AccordionTrigger>
+                <AccordionContent className="text-muted-foreground">
+                  {lang === "si" ? f.aSi : f.aEn}
+                </AccordionContent>
+              </AccordionItem>
+            ))}
+          </Accordion>
+        </section>
+
+        {/* CONTACT + EXACT GOOGLE MAP — Balanced full-width split card */}
+        <section id="contact" className="mx-auto max-w-7xl scroll-mt-24 px-4 pb-16 pt-8 sm:px-6">
+          <SectionTitle eyebrow={displayName} title={t("contact")} />
+          <div className="glass grid overflow-hidden rounded-3xl shadow-sm lg:grid-cols-12">
+            {/* Left column: Location, Phone Numbers, Portal & Actions */}
+            <div className="flex flex-col justify-between gap-6 p-6 sm:p-8 lg:col-span-5">
+              <div className="space-y-5">
+                {/* Location Row */}
+                <div className="flex items-start gap-3.5">
+                  <span className="mt-0.5 grid size-10 shrink-0 place-items-center rounded-xl bg-[#F5A623]/15 text-[#9A4B06] dark:bg-[#F5A623]/18 dark:text-[#F5A623]">
+                    <MapPin className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">
+                      {lang === "en" ? "Location" : "ස්ථානය"}
+                    </p>
+                    <p className="mt-0.5 text-[15px] font-semibold leading-snug text-foreground">
+                      {lang === "en" ? CONTACT_LOCATION_EN : CONTACT_LOCATION_SI}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {lang === "en"
+                        ? "Physical & Online A/L Combined Mathematics"
+                        : "භෞතික සහ මාර්ගගත උ/පෙළ සංයුක්ත ගණිතය"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Phone Numbers Row */}
+                <div className="flex items-start gap-3.5">
+                  <span className="mt-0.5 grid size-10 shrink-0 place-items-center rounded-xl bg-primary/12 text-primary dark:bg-[#38BDF8]/16 dark:text-[#7DD3FC]">
+                    <Phone className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">
+                      {lang === "en" ? "Phone Numbers" : "දුරකථන අංක"}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-2">
+                      {CONTACT_PHONES.map((phone) => (
+                        <a
+                          key={phone.href}
+                          href={phone.href}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border/90 bg-card px-3.5 py-1.5 font-mono text-[13px] font-semibold text-foreground shadow-xs transition hover:-translate-y-0.5 hover:border-primary/60 hover:bg-primary/5 hover:text-primary dark:border-[#FAF6EE]/16 dark:bg-[#050C38] dark:hover:border-[#F5A623]/60 dark:hover:text-[#F5A623]"
+                        >
+                          <Phone className="size-3.5 opacity-75" aria-hidden="true" />
+                          {phone.display}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Portal Availability Row */}
+                <div className="flex items-start gap-3.5">
+                  <span className="mt-0.5 grid size-10 shrink-0 place-items-center rounded-xl bg-secondary text-primary">
+                    <CalendarDays className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">
+                      {lang === "en" ? "Student Portal" : "ශිෂ්‍ය පද්ධතිය"}
+                    </p>
+                    <p className="mt-0.5 text-sm leading-relaxed text-foreground/90">
+                      {lang === "en"
+                        ? "Open 24/7 for lessons, papers & batch notices"
+                        : "පාඩම්, ප්‍රශ්න පත්‍ර සහ නිවේදන සඳහා පැය 24 පුරා විවෘතයි"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="flex flex-col gap-2.5 border-t border-border/70 pt-5 sm:flex-row lg:flex-col xl:flex-row dark:border-[#FAF6EE]/10">
+                <Link
+                  to="/login"
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-[#010528] px-5 py-3 text-sm font-semibold text-[#FAF6EE] transition hover:bg-[#091147] dark:bg-[#F5A623] dark:text-[#010528] dark:hover:bg-[#fbbf54]"
+                >
+                  <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
+                  {lang === "en" ? "Student portal login" : "ශිෂ්‍ය පද්ධතියට පිවිසෙන්න"}
+                </Link>
+                <a
+                  href={CONTACT_MAP_DIRECTIONS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-border/90 bg-card px-4 py-3 text-sm font-semibold text-foreground transition hover:border-primary/60 hover:bg-primary/5 hover:text-primary dark:border-[#FAF6EE]/18 dark:bg-[#050C38] dark:hover:border-[#F5A623]/60 dark:hover:text-[#F5A623]"
+                >
+                  <Navigation className="size-4 shrink-0 text-[#D97706] dark:text-[#F5A623]" aria-hidden="true" />
+                  {lang === "en" ? "Directions" : "දිශාව බලන්න"}
+                  <ExternalLink className="size-3.5 opacity-70" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+
+            {/* Right column: Spacious full-height interactive Google Map pinned to exact location */}
+            <div className="relative min-h-[300px] border-t border-border/70 bg-secondary/35 lg:col-span-7 lg:min-h-[390px] lg:border-l lg:border-t-0 dark:border-[#FAF6EE]/12 dark:bg-[#04092E]">
+              <iframe
+                title={CONTACT_LOCATION_EN}
+                src={CONTACT_MAP_EMBED_URL}
+                loading="lazy"
+                referrerPolicy="no-referrer-when-downgrade"
+                allowFullScreen
+                className="block size-full min-h-[300px] border-0 lg:min-h-[390px] dark:brightness-[0.9] dark:contrast-[1.05]"
+              />
+              <a
+                href={CONTACT_MAP_DIRECTIONS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="absolute bottom-3 left-3 inline-flex items-center gap-2 rounded-full border border-border/80 bg-card/95 px-3.5 py-1.5 text-xs font-semibold text-foreground shadow-md backdrop-blur-md transition hover:border-primary/60 hover:text-primary dark:border-[#FAF6EE]/18 dark:bg-[#010528]/92 dark:text-[#FAF6EE] dark:hover:border-[#F5A623]/60 dark:hover:text-[#F5A623]"
+              >
+                <MapPin className="size-3.5 text-[#D97706] dark:text-[#F5A623]" aria-hidden="true" />
+                <span>
+                  {lang === "en"
+                    ? "SUHASRA Institute · Vidyala Junction"
+                    : "SUHASRA ආයතනය · විද්‍යාල හන්දිය"}
+                </span>
+                <ExternalLink className="size-3 opacity-70" aria-hidden="true" />
+              </a>
             </div>
           </div>
         </section>
