@@ -1,101 +1,139 @@
-import { Trophy, Sparkles } from "lucide-react";
+import { Crown, Sparkles, Trophy } from "lucide-react";
 import { Avatar } from "./bits";
 import { useData, useWords } from "./Forms";
-import type { LeaderboardData } from "@/lib/client";
+import type { LeaderboardData, LeaderboardEntry } from "@/lib/client";
 
-const rankHue = [60, 220, 30];
+const rankStyles = {
+  1: {
+    ring: "ring-[3px] ring-[#F5A623] shadow-[0_0_20px_-4px_rgba(245,166,35,0.55)]",
+    badge: "bg-[#F5A623] text-[#010528]",
+    hue: 48,
+  },
+  2: {
+    ring: "ring-[3px] ring-slate-300 dark:ring-slate-400 shadow-[0_0_14px_-4px_rgba(148,163,184,0.5)]",
+    badge: "bg-slate-200 text-slate-900 dark:bg-slate-400 dark:text-slate-950",
+    hue: 215,
+  },
+  3: {
+    ring: "ring-[3px] ring-[#CD7F32] shadow-[0_0_14px_-4px_rgba(205,127,50,0.45)]",
+    badge: "bg-[#CD7F32] text-white",
+    hue: 28,
+  },
+} as const;
+
+function PerformerStoryItem({ entry }: { entry: LeaderboardEntry }) {
+  const style = rankStyles[(entry.rank as 1 | 2 | 3) in rankStyles ? (entry.rank as 1 | 2 | 3) : 3];
+  const profileHref = entry.is_me
+    ? "/profile"
+    : `/u/${encodeURIComponent(entry.username || entry.student_id || "")}`;
+
+  return (
+    <a
+      href={profileHref}
+      className="group flex w-[92px] shrink-0 flex-col items-center rounded-2xl px-1.5 py-2 text-center transition hover:-translate-y-0.5 hover:bg-primary/6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:w-[100px]"
+    >
+      <div className="relative">
+        {entry.rank === 1 && (
+          <span
+            aria-hidden="true"
+            className="absolute -top-3.5 left-1/2 z-10 -translate-x-1/2 rounded-full bg-[#F5A623] p-1 text-[#010528] shadow-sm"
+          >
+            <Crown className="size-3" />
+          </span>
+        )}
+        <div
+          className={`overflow-hidden rounded-full bg-card p-[2px] transition duration-300 group-hover:scale-105 ${style.ring}`}
+        >
+          {entry.has_avatar && entry.student_id ? (
+            <img
+              src={`/api/profile-image/${entry.student_id}/avatar`}
+              alt={entry.label}
+              style={{ objectPosition: entry.avatar_position || "50% 50%" }}
+              className="size-14 rounded-full object-cover sm:size-[60px]"
+            />
+          ) : (
+            <Avatar name={entry.label} hue={style.hue} size="lg" />
+          )}
+        </div>
+        <span
+          className={`absolute -bottom-1 right-0 grid size-5 place-items-center rounded-full text-[10px] font-extrabold shadow-sm ${style.badge}`}
+        >
+          {entry.rank}
+        </span>
+      </div>
+
+      <p className="mt-2 flex max-w-full items-center justify-center gap-0.5 truncate text-xs font-bold text-foreground group-hover:text-primary">
+        <span className="truncate">{entry.label}</span>
+        {entry.is_me && <Sparkles className="size-3 shrink-0 text-primary" aria-hidden="true" />}
+      </p>
+      {entry.batch_label && (
+        <p className="max-w-full truncate text-[10.5px] font-medium text-muted-foreground">
+          {entry.batch_label}
+        </p>
+      )}
+      <p className="mt-0.5 font-mono text-[11px] font-bold text-primary">
+        {entry.avg_pct.toFixed(1)}%
+      </p>
+    </a>
+  );
+}
 
 export function TopThreeStrip() {
   const w = useWords();
   const { data } = useData<LeaderboardData>("leaderboard");
 
-  if (!data || data.boards.length === 0) return null;
+  const activeBoard =
+    data?.boards.find((b) => b.entries.length > 0) || data?.boards[0] || null;
 
   return (
     <section
-      aria-label={w("Top 3 strip", "ඉහළම 3 ලැයිස්තුව")}
-      className="card animate-rise mb-6 space-y-4"
+      aria-label={w("Top 3 Academic Performers", "ඉහළම 3 අධ්‍යයන දක්ෂතා")}
+      className="animate-rise rounded-3xl border border-border/80 bg-card/85 px-4 py-3 shadow-xs backdrop-blur-md"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="eyebrow flex items-center gap-1.5">
-            <Trophy className="size-3.5" />
-            {w("Top 3 this window", "මෙම වාරයේ ඉහළම 3")}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {w(
-              "Opted in batch members ranked on comparable published papers in the same window. Ties share a rank.",
-              "එකම කණ්ඩායමේ සහ කාල සීමාවේ ප්‍රකාශිත ප්‍රශ්න පත්‍ර මත කැමැත්තෙන් එක්වූ සිසුන්ගේ ශ්‍රේණිගත කිරීම. සමාන ලකුණු වලට එකම ස්ථානය හිමිවේ.",
-            )}
-          </p>
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Trophy className="size-3.5 text-[#D97706] dark:text-[#F5A623]" aria-hidden="true" />
+          <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-foreground">
+            {w("Top 3 Performers", "ඉහළම 3 දක්ෂයින්")}
+          </span>
+          {activeBoard && (
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+              {activeBoard.ranking_mode === "weighted"
+                ? w(
+                    `${activeBoard.paper_weight ?? 70}% Papers · ${activeBoard.quiz_weight ?? 30}% Quizzes`,
+                    `පත්‍ර ${activeBoard.paper_weight ?? 70}% · කෙටි පරීක්ෂණ ${activeBoard.quiz_weight ?? 30}%`,
+                  )
+                : w("Paper average", "ප්‍රශ්න පත්‍ර සාමාන්‍යය")}
+            </span>
+          )}
         </div>
-        <a href="/profile" className="text-xs font-semibold text-primary underline">
-          {data.opt_in
-            ? w("Manage leaderboard alias", "ශ්‍රේණිගත නම සකසන්න")
-            : w("Opt in from Profile", "පැතිකඩෙන් එක්වන්න")}
+        <a
+          href="/settings?section=privacy"
+          className="text-[11px] font-semibold text-primary hover:underline"
+        >
+          {data?.opt_in ? w("Privacy", "පෞද්ගලිකත්වය") : w("Opt in", "එක්වන්න")}
         </a>
       </div>
 
-      <div className="space-y-4">
-        {data.boards.map((board) => (
-          <div key={board.batch_id} className="rounded-2xl border border-border bg-secondary/40 p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <strong className="text-sm text-foreground">
-                {board.batch_title} · {board.active_window}
-              </strong>
-              <span>
-                {w("Minimum papers", "අවම ප්‍රශ්න පත්‍ර")}: {board.min_papers} ·{" "}
-                {w("Published in window", "නිකුත් කළ පත්‍ර")}: {board.comparable_paper_count}
-              </span>
-            </div>
-
-            {board.entries.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                {w(
-                  "No opted in students have reached the minimum paper count in this window yet.",
-                  "මෙම කාල සීමාවේ අවම ප්‍රශ්න පත්‍ර ගණන සම්පූර්ණ කළ සිසුන් තවම නැත.",
-                )}
-              </p>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-3">
-                {board.entries.map((entry, idx) => (
-                  <div
-                    key={`${board.batch_id}-${entry.rank}-${entry.label}-${idx}`}
-                    className={`flex items-center gap-3 rounded-2xl border p-3 ${
-                      entry.is_me
-                        ? "border-primary bg-primary/10"
-                        : "border-border bg-card/70"
-                    }`}
-                  >
-                    <Avatar
-                      name={entry.label}
-                      hue={rankHue[(entry.rank - 1) % rankHue.length] ?? 220}
-                      size="md"
-                      {...(entry.rank === 1 ? { ring: "ring-2 ring-warm" } : {})}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-1.5 truncate text-sm font-semibold text-foreground">
-                        <span className="rounded-full bg-warm/20 px-2 py-0.5 text-xs font-bold text-warm">
-                          #{entry.rank}
-                        </span>
-                        <span className="truncate">{entry.label}</span>
-                        {entry.is_me && <Sparkles className="size-3.5 shrink-0 text-primary" />}
-                      </p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        <strong className="text-foreground">{entry.avg_pct.toFixed(1)}%</strong> ·{" "}
-                        {entry.papers_counted}{" "}
-                        {entry.papers_counted === 1
-                          ? w("paper", "පත්‍රය")
-                          : w("papers", "පත්‍ර")}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
+      {!activeBoard || activeBoard.entries.length === 0 ? (
+        <div className="flex items-center justify-between gap-3 py-2 text-xs text-muted-foreground">
+          <p>
+            {w(
+              "Opted-in students with qualifying published assessments in your batch appear here.",
+              "ඔබේ කණ්ඩායමේ ප්‍රකාශිත ඇගයීම් සම්පූර්ණ කළ කැමැත්ත පළ කළ සිසුන් මෙහි දැක්වේ.",
             )}
-          </div>
-        ))}
-      </div>
+          </p>
+        </div>
+      ) : (
+        <div className="no-scrollbar flex items-start gap-2 overflow-x-auto pb-0.5 pt-2 sm:gap-3">
+          {activeBoard.entries.map((entry, idx) => (
+            <PerformerStoryItem
+              key={`${activeBoard.batch_id}-${entry.rank}-${entry.student_id || idx}`}
+              entry={entry}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

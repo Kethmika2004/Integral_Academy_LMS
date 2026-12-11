@@ -118,8 +118,8 @@ export function HomepageDailyQuestionBand({
         kind: "format",
         text:
           lang === "si"
-            ? "පිළිතුරක් ඇතුළත් කරන්න (උදා: ln(2)/4). උත්සාහය ගණන් ගෙන නැත."
-            : "Enter an exact expression (e.g. ln(2)/4). No attempt was used.",
+            ? "නිවැරදි ගණිත ප්‍රකාශනයක් ඇතුළත් කරන්න. උත්සාහය ගණන් ගෙන නැත."
+            : "Enter an exact mathematical expression. No attempt was used.",
       });
       return;
     }
@@ -333,7 +333,11 @@ export function HomepageDailyQuestionBand({
                           setAnswer(e.target.value);
                           setFeedback(null);
                         }}
-                        placeholder={lang === "si" ? "උදා: ln(2)/4 හෝ (1/4)*ln(2)" : "e.g. ln(2)/4 or (1/4)*ln(2)"}
+                        placeholder={
+                          lang === "si"
+                            ? "ඔබගේ නිවැරදි පිළිතුර ඇතුළත් කරන්න"
+                            : "Enter your exact answer"
+                        }
                         autoComplete="off"
                         autoCapitalize="none"
                         spellCheck={false}

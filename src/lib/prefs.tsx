@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 
 export type Lang = "en" | "si";
 export const reservedLocales = ["ta"] as const;
-type Theme = "dark" | "light";
+export type Theme = "dark" | "light";
+export type ThemeMode = "light" | "dark" | "system";
+export type Density = "comfortable" | "compact";
 
 const dict = {
   home: ["Home", "මුල් පිටුව"],
@@ -39,43 +41,173 @@ const dict = {
 } as const;
 export type DictKey = keyof typeof dict;
 
-type Prefs = { lang: Lang; setLang: (l: Lang) => void; theme: Theme; toggleTheme: () => void; t: (k: DictKey) => string };
+type ServerAppearance = {
+  theme_mode?: ThemeMode;
+  language?: Lang;
+  reduce_motion?: boolean;
+  data_saver?: boolean;
+  density?: Density;
+};
+
+type Prefs = {
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  theme: Theme;
+  themeMode: ThemeMode;
+  setThemeMode: (m: ThemeMode) => void;
+  toggleTheme: () => void;
+  reduceMotion: boolean;
+  setReduceMotion: (v: boolean) => void;
+  dataSaver: boolean;
+  setDataSaver: (v: boolean) => void;
+  density: Density;
+  setDensity: (d: Density) => void;
+  applyServerSettings: (s: ServerAppearance) => void;
+  t: (k: DictKey) => string;
+};
 const Ctx = createContext<Prefs | null>(null);
+
+function resolveTheme(mode: ThemeMode): Theme {
+  if (mode === "light" || mode === "dark") return mode;
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  return "light";
+}
 
 export function PrefsProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>("en");
-  const [theme, setTheme] = useState<Theme>("dark");
+  const [themeMode, setThemeModeState] = useState<ThemeMode>("light");
+  const [theme, setTheme] = useState<Theme>("light");
+  const [reduceMotion, setReduceMotionState] = useState(false);
+  const [dataSaver, setDataSaverState] = useState(false);
+  const [density, setDensityState] = useState<Density>("comfortable");
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     const l = localStorage.getItem("ia-lang");
+    const thMode = localStorage.getItem("ia-theme-mode");
     const th = localStorage.getItem("ia-theme");
+    const rm = localStorage.getItem("ia-reduce-motion");
+    const ds = localStorage.getItem("ia-data-saver");
+    const dn = localStorage.getItem("ia-density");
     if (l === "en" || l === "si") setLangState(l);
-    if (th === "dark" || th === "light") setTheme(th);
+    if (thMode === "light" || thMode === "dark" || thMode === "system") {
+      setThemeModeState(thMode);
+      setTheme(resolveTheme(thMode));
+    } else if (th === "dark" || th === "light") {
+      setThemeModeState(th);
+      setTheme(th);
+    }
+    if (rm === "1") setReduceMotionState(true);
+    if (ds === "1") setDataSaverState(true);
+    if (dn === "compact" || dn === "comfortable") setDensityState(dn);
     setLoaded(true);
   }, []);
+
   useEffect(() => {
     if (!loaded) return;
-    document.documentElement.classList.toggle("dark", theme === "dark");
-  }, [theme, loaded]);
+    const resolved = resolveTheme(themeMode);
+    setTheme(resolved);
+    document.documentElement.classList.toggle("dark", resolved === "dark");
+    if (themeMode !== "system" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => {
+      const next: Theme = e.matches ? "dark" : "light";
+      setTheme(next);
+      document.documentElement.classList.toggle("dark", next === "dark");
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, [themeMode, loaded]);
+
   useEffect(() => {
     if (!loaded) return;
     document.documentElement.lang = lang;
   }, [lang, loaded]);
 
+  useEffect(() => {
+    if (!loaded) return;
+    document.documentElement.dataset["reduceMotion"] = reduceMotion ? "true" : "false";
+    document.documentElement.dataset["dataSaver"] = dataSaver ? "true" : "false";
+    document.documentElement.dataset["density"] = density;
+  }, [reduceMotion, dataSaver, density, loaded]);
+
   const setLang = useCallback((l: Lang) => {
     setLangState(l);
     localStorage.setItem("ia-lang", l);
   }, []);
+
+  const setThemeMode = useCallback((m: ThemeMode) => {
+    setThemeModeState(m);
+    const resolved = resolveTheme(m);
+    setTheme(resolved);
+    localStorage.setItem("ia-theme-mode", m);
+    localStorage.setItem("ia-theme", resolved);
+  }, []);
+
   const toggleTheme = useCallback(() => {
-    setTheme((p) => {
-      const n = p === "dark" ? "light" : "dark";
-      localStorage.setItem("ia-theme", n);
-      return n;
+    setThemeModeState((prev) => {
+      const currentResolved = resolveTheme(prev);
+      const next: ThemeMode = currentResolved === "dark" ? "light" : "dark";
+      setTheme(next);
+      localStorage.setItem("ia-theme-mode", next);
+      localStorage.setItem("ia-theme", next);
+      return next;
     });
   }, []);
+
+  const setReduceMotion = useCallback((v: boolean) => {
+    setReduceMotionState(v);
+    localStorage.setItem("ia-reduce-motion", v ? "1" : "0");
+  }, []);
+
+  const setDataSaver = useCallback((v: boolean) => {
+    setDataSaverState(v);
+    localStorage.setItem("ia-data-saver", v ? "1" : "0");
+  }, []);
+
+  const setDensity = useCallback((d: Density) => {
+    setDensityState(d);
+    localStorage.setItem("ia-density", d);
+  }, []);
+
+  const applyServerSettings = useCallback(
+    (s: ServerAppearance) => {
+      if (s.language === "en" || s.language === "si") setLang(s.language);
+      if (s.theme_mode === "light" || s.theme_mode === "dark" || s.theme_mode === "system") {
+        setThemeMode(s.theme_mode);
+      }
+      if (typeof s.reduce_motion === "boolean") setReduceMotion(s.reduce_motion);
+      if (typeof s.data_saver === "boolean") setDataSaver(s.data_saver);
+      if (s.density === "comfortable" || s.density === "compact") setDensity(s.density);
+    },
+    [setLang, setThemeMode, setReduceMotion, setDataSaver, setDensity],
+  );
+
   const t = useCallback((k: DictKey) => dict[k][lang === "en" ? 0 : 1], [lang]);
-  return <Ctx.Provider value={{ lang, setLang, theme, toggleTheme, t }}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider
+      value={{
+        lang,
+        setLang,
+        theme,
+        themeMode,
+        setThemeMode,
+        toggleTheme,
+        reduceMotion,
+        setReduceMotion,
+        dataSaver,
+        setDataSaver,
+        density,
+        setDensity,
+        applyServerSettings,
+        t,
+      }}
+    >
+      {children}
+    </Ctx.Provider>
+  );
 }
 
 export function usePrefs() {

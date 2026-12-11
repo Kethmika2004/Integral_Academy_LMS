@@ -1,115 +1,53 @@
 import { protect } from "@/lib/access";
 import { createFileRoute } from "@tanstack/react-router";
 import { DemoLayout } from "@/components/ia/DemoLayout";
-import { useState } from "react";
-import { Tex } from "@/components/ia/Tex";
-import { Lightbulb, ArrowRight, Sparkles } from "lucide-react";
-import { isFirstReturn } from "@/lib/motion";
 import { useAcademy } from "@/lib/demo";
-import { Graph } from "@/components/ia/VelocityGraph";
 import { TopThreeStrip } from "@/components/ia/TopThreeStrip";
 import { DailyChallengeWorkspace } from "@/components/ia/DailyChallengeWorkspace";
+import { StudyToolsWidget } from "@/components/ia/StudyToolsWidget";
 import { CommunityFeed } from "@/components/ia/CommunityFeed";
-import { MathsTutor, openTutorProblem } from "@/components/ia/MathsTutor";
+import { MathsTutor } from "@/components/ia/MathsTutor";
 import { useWords } from "@/components/ia/Forms";
-export const Route = createFileRoute("/student")({ component: Student, beforeLoad: protect("student") });
+
+export const Route = createFileRoute("/student")({
+  component: Student,
+  beforeLoad: protect("student"),
+});
+
 function Student() {
-  const { t } = useAcademy(),
-    w = useWords(),
-    [positive, setPositive] = useState(false),
-    [negative, setNegative] = useState(false),
-    [answer, setAnswer] = useState(""),
-    [result, setResult] = useState<"right" | "wrong" | "turn" | null>(null);
+  const { t } = useAcademy();
+  const w = useWords();
+
   return (
     <DemoLayout area="student">
-      <div className="eyebrow">
-        <i />
-        {Route.useRouteContext().account.name}
+      {/* Row 1: Refined Student Feed Heading (left) + Top 3 Academic Performers (right) */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0">
+          <h1 className="!mb-1 !mt-0 !text-[clamp(1.75rem,3.2vw,2.5rem)] tracking-tight text-foreground">
+            {t("feed")}
+          </h1>
+          <p className="!m-0 text-sm text-muted-foreground">
+            {w(
+              "Daily challenge, study tools, and your Combined Mathematics community.",
+              "අද දවසේ ගැටලුව, අධ්‍යයන මෙවලම් සහ ඔබේ සංයුක්ත ගණිත ප්‍රජාව.",
+            )}
+          </p>
+        </div>
+
+        <div className="w-full shrink-0 lg:w-auto lg:min-w-[340px] lg:max-w-[440px]">
+          <TopThreeStrip />
+        </div>
       </div>
-      <h1>{t("feed")}</h1>
-      <TopThreeStrip />
-      <DailyChallengeWorkspace />
-      <div className="workspaceGrid animate-rise mt-6">
-        <article className="card challenge">
-          <div className="eyebrow">{t("mechanics")}</div>
-          <h2>{t("problem")}</h2>
-          <div className="equation"><Tex>{"v(t)=2-t, \\quad 0\\le t\\le4"}</Tex></div>
-          <p className="prompt">{t("question")}</p>
-          <div className="chart">
-            <Graph positive={positive} negative={negative} />
-          </div>
-          <div className="toggles">
-            {(
-              [
-                [positive, setPositive, "pos"],
-                [negative, setNegative, "neg"],
-              ] as const
-            ).map(([value, set, key]) => (
-              <label key={key}>
-                <input type="checkbox" checked={value} onChange={(e) => set(e.target.checked)} />
-                {t(key)}
-              </label>
-            ))}
-          </div>
-          <details>
-            <summary>{t("reading")}</summary>
-            <p>{t("graph")}</p>
-          </details>
-          <details>
-            <summary>{t("hint")}</summary>
-            <p>{t("hintText")}</p>
-          </details>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setResult(
-                isFirstReturn(Number(answer)) ? "right" : Number(answer) === 2 ? "turn" : "wrong",
-              );
-            }}
-          >
-            <label>
-              {t("answer")}
-              <input
-                type="number"
-                required
-                step="any"
-                min="0"
-                max="4"
-                value={answer}
-                onChange={(e) => {
-                  setAnswer(e.target.value);
-                  setResult(null);
-                }}
-              />
-            </label>
-            <button className="btn">
-              {t("check")} <ArrowRight size={16} />
-            </button>
-          </form>
-          <div role="status">{result && <p className="notice">{t(result)}</p>}</div>
-          <div className="mt-3 border-t border-border pt-3">
-            <button
-              type="button"
-              className="secondaryButton text-sm"
-              onClick={() =>
-                openTutorProblem({
-                  contextKey: "velocity-challenge",
-                  title: w("Velocity challenge: v(t) = 2 − t", "ප්‍රවේග අභියෝගය: v(t) = 2 − t"),
-                })
-              }
-            >
-              <Sparkles className="size-4 text-primary" />
-              {w("Ask about this problem", "මෙම ගැටලුව ගැන අසන්න")}
-            </button>
-          </div>
-        </article>
-        <aside className="card note">
-          <Lightbulb />
-          <h3>{t("note")}</h3>
-          <p>{t("noteText")}</p>
-        </aside>
+
+      {/* Row 2: Question of the Day (left) + Daily Calendar & Study Tools stacked beneath it (right) */}
+      <DailyChallengeWorkspace rightColumnFooter={<StudyToolsWidget />} />
+
+      {/* Row 3: Social Community Feed directly below (Problem of the Week removed) */}
+      <div id="community-feed" className="scroll-mt-24">
+        <CommunityFeed />
       </div>
-      <CommunityFeed />
+
+      {/* Floating Maths Tutor positioned safely without blocking Study Tools or form inputs */}
       <MathsTutor />
     </DemoLayout>
   );

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   Award,
   CalendarDays,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CircleCheck,
   Flame,
   Lightbulb,
@@ -104,8 +106,13 @@ function dayAriaLabel(day: DailyCalendarDay, lang: "en" | "si") {
   return `${dateLabel}${todayPart} — ${statusText}`;
 }
 
-export function DailyChallengeWorkspace() {
+export function DailyChallengeWorkspace({
+  rightColumnFooter,
+}: {
+  rightColumnFooter?: ReactNode;
+} = {}) {
   const { lang } = usePrefs();
+  const [calendarCollapsedMobile, setCalendarCollapsedMobile] = useState(false);
   const [monthKey, setMonthKey] = useState<string>(() => {
     if (typeof window !== "undefined") {
       const qotd = new URLSearchParams(window.location.search).get("qotd") || "";
@@ -208,8 +215,8 @@ export function DailyChallengeWorkspace() {
         kind: "format",
         text:
           lang === "si"
-            ? "පිළිතුරක් ඇතුළත් කරන්න (උදා: ln(2)/4). උත්සාහය ගණන් ගෙන නැත."
-            : "Please enter an exact answer (e.g. ln(2)/4). No attempt was consumed.",
+            ? "නිවැරදි ගණිත ප්‍රකාශනයක් ඇතුළත් කරන්න. උත්සාහය ගණන් ගෙන නැත."
+            : "Enter an exact mathematical expression. No attempt was consumed.",
       });
       return;
     }
@@ -298,7 +305,7 @@ export function DailyChallengeWorkspace() {
     <section
       id="daily-challenge"
       aria-label={lang === "si" ? "අද දවසේ ගැටලුව සහ දින දර්ශනය" : "Question of the Day and Calendar"}
-      className="mt-6 scroll-mt-24 grid gap-6 lg:grid-cols-[minmax(0,1.22fr)_minmax(310px,0.88fr)] animate-rise"
+      className="mt-5 scroll-mt-24 grid items-start gap-6 lg:grid-cols-[minmax(0,1.22fr)_minmax(310px,0.88fr)] animate-rise"
     >
       {/* LEFT: Selected Date Daily Question & Grader */}
       <article className="card relative flex flex-col justify-between overflow-hidden">
@@ -416,7 +423,11 @@ export function DailyChallengeWorkspace() {
                           setAnswer(e.target.value);
                           setFeedback(null);
                         }}
-                        placeholder={lang === "si" ? "උදා: ln(2)/4 හෝ (1/4)*ln(2)" : "e.g. ln(2)/4 or (1/4)*ln(2)"}
+                        placeholder={
+                          lang === "si"
+                            ? "ඔබගේ නිවැරදි පිළිතුර ඇතුළත් කරන්න"
+                            : "Enter your exact answer"
+                        }
                         autoComplete="off"
                         autoCapitalize="none"
                         spellCheck={false}
@@ -441,10 +452,11 @@ export function DailyChallengeWorkspace() {
                     </div>
                   </label>
                   <p className="text-xs text-muted-foreground">
-                    {lang === "si" ? question.notation_hint_si : question.notation_hint_en}{" "}
                     {lang === "si"
-                      ? "(වලංගු නොවන ආකෘති සඳහා උත්සාහය ගණන් නොගනී.)"
-                      : "(Formatting errors consume no attempt.)"}
+                      ? question.notation_hint_si ||
+                        "නිවැරදි ගණිත ප්‍රකාශනයක් ඇතුළත් කරන්න. ආකෘති දෝෂ සඳහා උත්සාහය ගණන් නොගනී."
+                      : question.notation_hint_en ||
+                        "Enter an exact mathematical expression. Formatting errors will not consume an attempt."}
                   </p>
                 </form>
               )}
@@ -550,10 +562,11 @@ export function DailyChallengeWorkspace() {
         </div>
       </article>
 
-      {/* RIGHT: Compact LeetCode-Style Monthly Challenge Calendar */}
+      {/* RIGHT: Compact LeetCode-Style Monthly Challenge Calendar + Study Tools immediately beneath */}
+      <div className="space-y-5">
       <aside className="card flex flex-col justify-between">
         <div>
-          {/* Month Header + Prev/Next Controls */}
+          {/* Month Header + Prev/Next Controls + Mobile Collapse Toggle */}
           <div className="flex items-center justify-between gap-2">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">
@@ -580,8 +593,23 @@ export function DailyChallengeWorkspace() {
               >
                 <ChevronRight className="size-4" aria-hidden="true" />
               </button>
+              <button
+                type="button"
+                aria-expanded={!calendarCollapsedMobile}
+                aria-label={lang === "si" ? "දින දර්ශනය සඟවන්න/පෙන්වන්න" : "Toggle calendar"}
+                onClick={() => setCalendarCollapsedMobile((v) => !v)}
+                className="grid size-9 place-items-center rounded-xl border border-border bg-secondary/50 text-foreground transition hover:border-primary lg:hidden"
+              >
+                {calendarCollapsedMobile ? (
+                  <ChevronDown className="size-4" aria-hidden="true" />
+                ) : (
+                  <ChevronUp className="size-4" aria-hidden="true" />
+                )}
+              </button>
             </div>
           </div>
+
+          <div className={calendarCollapsedMobile ? "hidden lg:block" : "block"}>
 
           {/* Weekday Headings */}
           <div className="mt-4 grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
@@ -692,6 +720,7 @@ export function DailyChallengeWorkspace() {
               {lang === "si" ? "අද" : "Today"}
             </span>
           </div>
+          </div>
         </div>
 
         {/* Month Summary & Monthly Badge */}
@@ -753,6 +782,8 @@ export function DailyChallengeWorkspace() {
             )}
         </div>
       </aside>
+      {rightColumnFooter}
+      </div>
     </section>
   );
 }

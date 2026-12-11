@@ -27,7 +27,17 @@ export async function callRaw<T = Record<string, unknown>>(
   const value = (await response.json().catch(() => ({}))) as T;
   return { ok: response.ok, status: response.status, data: value };
 }
-export type Viewer = { name: string; role: string; login: string };
+export type Viewer = {
+  id?: string;
+  name: string;
+  role: string;
+  login: string;
+  username?: string | null;
+  batch_label?: string;
+  exam_year?: number | null;
+  has_avatar?: boolean;
+  session_started_at?: string;
+};
 export type Month = {
   id: number;
   name: string;
@@ -201,18 +211,32 @@ export type ProfileData = {
 };
 export type LeaderboardEntry = {
   rank: number;
+  student_id?: string;
+  username?: string;
+  batch_label?: string;
+  has_avatar?: boolean;
+  avatar_position?: string;
   label: string;
   avg_pct: number;
+  paper_avg_pct?: number | null;
+  quiz_avg_pct?: number | null;
   papers_counted: number;
+  quizzes_counted?: number;
   is_me: boolean;
 };
 export type LeaderboardBoard = {
   batch_id: number;
   batch_title: string;
+  exam_year?: number;
   active_window: string;
   min_papers: number;
+  min_assessments?: number;
+  paper_weight?: number;
+  quiz_weight?: number;
+  ranking_mode?: "weighted" | "paper_only";
   leaderboard_enabled: boolean;
   comparable_paper_count: number;
+  comparable_quiz_count?: number;
   eligible_student_count: number;
   entries: LeaderboardEntry[];
 };
@@ -380,6 +404,10 @@ export type CommunityPost = {
   edited_at: string | null;
   author_id: string;
   author_name: string;
+  author_username?: string;
+  author_batch_label?: string;
+  author_has_avatar?: boolean;
+  author_follow_status?: "none" | "following" | "requested";
   author_role: string;
   is_mine: boolean;
   created: string;
@@ -906,5 +934,366 @@ export type AdminTutorData = {
     id: number;
     title: string;
     tutor_hint_only: boolean;
+  }[];
+};
+
+export type StudentSettingsRecord = {
+  theme_mode: "light" | "dark" | "system";
+  language: "en" | "si";
+  reduce_motion: boolean;
+  data_saver: boolean;
+  density: "comfortable" | "compact";
+  is_private_account: boolean;
+  allow_search_discovery: boolean;
+  allow_follow_requests: boolean;
+  show_school: boolean;
+  show_batch: boolean;
+  show_followers_list: boolean;
+  show_achievements: boolean;
+  allow_academic_comparison: boolean;
+  show_activity_status: boolean;
+  notify_announcements: boolean;
+  notify_lessons: boolean;
+  notify_papers: boolean;
+  notify_schemes: boolean;
+  notify_results: boolean;
+  notify_messages: boolean;
+  notify_daily_challenge: boolean;
+  notify_followers: boolean;
+  notify_follow_requests: boolean;
+  notify_reactions_comments: boolean;
+  notify_achievements: boolean;
+};
+
+export type ProfileCredentialItem = {
+  id: string;
+  title: string;
+  issuer: string;
+  year: string;
+  note: string;
+};
+
+export type SettingsBundle = {
+  account: {
+    id: string;
+    login: string;
+    role: string;
+    name: string;
+    email: string;
+    verified: boolean;
+    username: string | null;
+    bio: string;
+    school: string;
+    exam_year: number | null;
+    batch_label: string;
+    phone: string;
+    district: string;
+    academic_interests: string;
+    favorite_topics: string;
+    learning_goals: string;
+    qualifications: ProfileCredentialItem[];
+    certificates: ProfileCredentialItem[];
+    self_achievements: ProfileCredentialItem[];
+    leaderboard_opt_in: boolean;
+    leaderboard_alias: string;
+    has_avatar: boolean;
+    has_cover: boolean;
+    avatar_position: string;
+    cover_position: string;
+    mfa_enabled: boolean;
+    deactivation_requested_at: string | null;
+    deactivation_reason: string;
+  };
+  settings: StudentSettingsRecord;
+  sessions: {
+    id: string;
+    is_current: boolean;
+    created_at: string;
+    expires: string;
+    user_agent: string;
+  }[];
+  blocked: {
+    id: string;
+    name: string;
+    username: string;
+    batch_label: string;
+    has_avatar: boolean;
+    created_at: string;
+  }[];
+  support_tickets: {
+    id: number;
+    category: "problem" | "inappropriate" | "admin_contact";
+    subject: string;
+    status: string;
+    created_at: string;
+  }[];
+};
+
+export type StudentSearchItem = {
+  id: string;
+  name: string;
+  username: string;
+  batch_label: string;
+  has_avatar: boolean;
+  avatar_position: string;
+  is_private: boolean;
+  follow_status: "none" | "following" | "requested";
+  follows_me: boolean;
+  badges: { code: string; source: string; title_en: string; title_si: string }[];
+};
+
+export type StudentSearchResponse = {
+  query: string;
+  has_more: boolean;
+  next_offset: number | null;
+  results: StudentSearchItem[];
+};
+
+export type StudentBadgeRecord = {
+  id: number;
+  code: string;
+  source: "platform" | "teacher_verified";
+  title_en: string;
+  title_si: string;
+  description_en: string;
+  description_si: string;
+  earned_at: string;
+};
+
+export type StudentPersonalBests = {
+  highest_paper_pct: number | null;
+  highest_quiz_pct: number | null;
+  best_monthly_avg: number | null;
+  current_average: number | null;
+  current_quiz_average: number | null;
+  highest_rolling_avg: number | null;
+  most_improved_topic: { topic: string; delta: number } | null;
+  strongest_topic: { topic: string; avg_pct: number } | null;
+  completed_papers: number;
+  completed_quizzes: number;
+  daily_solved: number;
+  first_attempt_solves: number;
+  first_attempt_accuracy_pct: number | null;
+  current_streak: number;
+  longest_streak: number;
+  total_study_hours: number;
+  total_study_seconds: number;
+  improvement_delta: number | null;
+};
+
+export type HeatmapDay = {
+  date: string;
+  study_minutes: number;
+  daily_attempts: number;
+  earned_tick: boolean;
+  papers: number;
+  posts: number;
+  score: number;
+  level: 0 | 1 | 2 | 3 | 4;
+};
+
+export type StudentProfileBundle = {
+  is_owner: boolean;
+  can_view_details: boolean;
+  can_compare: boolean;
+  viewer_allows_comparison: boolean;
+  target_allows_comparison: boolean;
+  follow_status: "none" | "following" | "requested";
+  follows_me: boolean;
+  profile: {
+    id: string;
+    login?: string;
+    name: string;
+    username: string;
+    bio: string;
+    school: string;
+    exam_year: number | null;
+    batch_label: string;
+    academic_interests: string;
+    favorite_topics: string;
+    learning_goals: string;
+    qualifications: ProfileCredentialItem[];
+    certificates: ProfileCredentialItem[];
+    self_achievements: ProfileCredentialItem[];
+    has_avatar: boolean;
+    has_cover: boolean;
+    avatar_position: string;
+    cover_position: string;
+    is_private: boolean;
+    show_followers_list: boolean;
+    show_achievements: boolean;
+    last_active_at: string | null;
+    leaderboard_opt_in?: boolean;
+    leaderboard_alias?: string;
+  };
+  stats: {
+    posts: number;
+    followers: number;
+    following: number;
+    pending_requests: number;
+  };
+  posts: {
+    id: number;
+    kind: string;
+    title: string;
+    body: string;
+    topic: string;
+    audience: string;
+    created_at: string;
+    reaction_count: number;
+    reply_count: number;
+  }[];
+  saved_posts: {
+    id: number;
+    kind: string;
+    title: string;
+    body: string;
+    topic: string;
+    created_at: string;
+    author_name: string;
+  }[];
+  enrolled_classes: {
+    id: number;
+    title: string;
+    batch_name: string;
+    month_label: string;
+    starts: string;
+    ends: string;
+  }[];
+  resources: {
+    id: number;
+    title: string;
+    batch_title: string;
+    assessment_window: string;
+    paper_released: boolean;
+    scheme_released: boolean;
+  }[];
+  marks: ProfileMark[];
+  quizzes: {
+    id: number;
+    quiz_id: number;
+    quiz_title: string;
+    topic: string;
+    assessment_window: string;
+    paper_batch: number;
+    max_marks: number;
+    status: string;
+    score: number | null;
+    percentage: number | null;
+    submitted_at: string;
+    graded_at: string | null;
+  }[];
+  monthly_averages: { month_key: string; avg_pct: number; assessments: number }[];
+  topic_radar_ready: boolean;
+  topic_accuracy: ProfileTopicAccuracy[];
+  milestones: ProfileMilestone[];
+  monthly_solver_badges: MonthlySolverBadge[];
+  badges: StudentBadgeRecord[];
+  personal_bests: StudentPersonalBests | null;
+  heatmap: HeatmapDay[];
+};
+
+export type SocialConnectionsBundle = {
+  followers: {
+    id: string;
+    name: string;
+    username: string;
+    batch_label: string;
+    has_avatar: boolean;
+    follow_status: "none" | "following" | "requested";
+  }[];
+  following: {
+    id: string;
+    name: string;
+    username: string;
+    batch_label: string;
+    has_avatar: boolean;
+    follow_status: "none" | "following" | "requested";
+  }[];
+  pending_requests: {
+    id: string;
+    name: string;
+    username: string;
+    batch_label: string;
+    has_avatar: boolean;
+    created_at: string;
+  }[];
+};
+
+export type StudentCompareBundle = {
+  comparable: boolean;
+  shared_paper_count: number;
+  shared_batches: { id: number; title: string; active_window: string }[];
+  same_cohort: boolean;
+  note_en: string;
+  note_si: string;
+  me: {
+    id: string;
+    name: string;
+    username: string;
+    batch_label: string;
+    has_avatar: boolean;
+    paper_avg: number | null;
+    quiz_avg: number | null;
+    improvement_delta: number | null;
+    streak: number;
+    first_attempt_accuracy_pct: number | null;
+    completed_papers: number;
+    earned_badges_count: number;
+  };
+  peer: {
+    id: string;
+    name: string;
+    username: string;
+    batch_label: string;
+    has_avatar: boolean;
+    paper_avg: number | null;
+    quiz_avg: number | null;
+    improvement_delta: number | null;
+    streak: number;
+    first_attempt_accuracy_pct: number | null;
+    completed_papers: number;
+    earned_badges_count: number;
+  };
+  topics: { topic: string; me_pct: number | null; peer_pct: number | null }[];
+};
+
+export type StudyLap = {
+  index: number;
+  elapsed_ms: number;
+  split_ms: number;
+  recorded_at: string;
+};
+
+export type StudyDashboardData = {
+  server_now: string;
+  session_started_at: string;
+  totals: {
+    today_colombo: string;
+    today_seconds: number;
+    week_seconds: number;
+    month_seconds: number;
+    total_seconds: number;
+  };
+  timer: {
+    mode: "timer" | "stopwatch";
+    timer_duration_sec: number;
+    timer_remaining_sec: number;
+    timer_running: boolean;
+    timer_ends_at: string | null;
+    stopwatch_elapsed_ms: number;
+    stopwatch_running: boolean;
+    stopwatch_started_at: string | null;
+    stopwatch_laps: StudyLap[];
+    sound_enabled: boolean;
+    notify_enabled: boolean;
+  };
+  recent_sessions: {
+    id: number;
+    kind: "timer" | "stopwatch";
+    label: string;
+    duration_sec: number;
+    laps: StudyLap[];
+    created_at: string;
   }[];
 };

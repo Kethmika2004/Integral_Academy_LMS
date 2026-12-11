@@ -13,6 +13,8 @@ import {
   Share2,
   Sparkles,
   ThumbsUp,
+  UserCheck,
+  UserPlus,
   Wifi,
 } from "lucide-react";
 import { AcademyAvatar, Avatar } from "./bits";
@@ -342,23 +344,97 @@ function PostCard({
         </p>
       )}
 
-      <div className="flex items-start gap-2.5">
-        {post.kind === "curated" ? (
-          <AcademyAvatar size="sm" alt="Integral Academy" className="mt-1" />
-        ) : (
-          <Avatar name={post.author_name} size="sm" />
-        )}
-        <div className="min-w-0 flex-1">
-          <h3 className="!my-1">{post.title}</h3>
-          <small>
-            {post.kind === "curated" ? `Integral Academy · ${post.author_name}` : post.author_name} ·{" "}
-            {new Date(post.created).toLocaleString("en-GB", {
-              timeZone: "Asia/Colombo",
-              dateStyle: "medium",
-              timeStyle: "short",
-            })}
-          </small>
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex min-w-0 items-start gap-2.5">
+          {post.kind === "curated" ? (
+            <AcademyAvatar size="sm" alt="Integral Academy" className="mt-1" />
+          ) : post.author_role === "student" ? (
+            <a
+              href={post.is_mine ? "/profile" : `/u/${encodeURIComponent(post.author_username || post.author_id)}`}
+              className="mt-0.5 shrink-0 rounded-full transition hover:scale-105"
+            >
+              {post.author_has_avatar ? (
+                <img
+                  src={`/api/profile-image/${post.author_id}/avatar`}
+                  alt={post.author_name}
+                  className="size-9 rounded-full object-cover ring-2 ring-primary/20"
+                />
+              ) : (
+                <Avatar name={post.author_name} size="sm" />
+              )}
+            </a>
+          ) : (
+            <Avatar name={post.author_name} size="sm" />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+              {post.author_role === "student" && post.kind !== "curated" ? (
+                <a
+                  href={post.is_mine ? "/profile" : `/u/${encodeURIComponent(post.author_username || post.author_id)}`}
+                  className="font-bold text-foreground hover:text-primary"
+                >
+                  {post.author_name}
+                </a>
+              ) : (
+                <strong className="text-foreground">
+                  {post.kind === "curated" ? `Integral Academy · ${post.author_name}` : post.author_name}
+                </strong>
+              )}
+              {post.author_username && (
+                <span className="font-mono text-muted-foreground">@{post.author_username}</span>
+              )}
+              {post.author_batch_label && (
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] font-semibold text-primary">
+                  {post.author_batch_label}
+                </span>
+              )}
+              <span className="text-muted-foreground">
+                ·{" "}
+                {new Date(post.created).toLocaleString("en-GB", {
+                  timeZone: "Asia/Colombo",
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}
+              </span>
+            </div>
+            <h3 className="!my-1">{post.title}</h3>
+          </div>
         </div>
+
+        {post.author_role === "student" && !post.is_mine && post.kind !== "curated" && (
+          <button
+            type="button"
+            onClick={async () => {
+              if (post.author_follow_status === "following" || post.author_follow_status === "requested") {
+                await call("social-unfollow", { target_id: Number(post.author_id) });
+              } else {
+                await call("social-follow", { target_id: Number(post.author_id) });
+              }
+              onChanged();
+            }}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition ${
+              post.author_follow_status === "following"
+                ? "border border-border bg-secondary/50 text-foreground hover:border-destructive/50 hover:text-destructive"
+                : post.author_follow_status === "requested"
+                  ? "border border-warm/40 bg-warm/15 text-[#9A4B06] dark:text-[#F5A623]"
+                  : "border border-primary/40 bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground"
+            }`}
+          >
+            {post.author_follow_status === "following" ? (
+              <>
+                <UserCheck className="size-3" />
+                {w("Following", "අනුගමනය")}
+              </>
+            ) : post.author_follow_status === "requested" ? (
+              w("Requested", "ඉල්ලීම්")
+            ) : (
+              <>
+                <UserPlus className="size-3" />
+                {w("Follow", "අනුගමනය")}
+              </>
+            )}
+          </button>
+        )}
       </div>
 
       <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
@@ -639,8 +715,15 @@ function PostCard({
 
 export function CommunityFeed() {
   const w = useWords();
-  const [sort, setSort] = useState<"latest" | "recommended">("latest");
-  const [filter, setFilter] = useState<"all" | "challenges" | "videos" | "bookmarked">("all");
+  const [sort, setSort] = useState<"latest" | "recommended">("recommended");
+  const [filter, setFilter] = useState<"all" | "following" | "challenges" | "videos" | "bookmarked">(() => {
+    if (typeof window !== "undefined") {
+      const tab = new URLSearchParams(window.location.search).get("tab");
+      if (tab === "saved") return "bookmarked";
+      if (tab === "following") return "following";
+    }
+    return "all";
+  });
   const [dataSaver, setDataSaver] = useState(true);
   const [composerKind, setComposerKind] = useState<string>("question");
   const [audience, setAudience] = useState<"academy" | "batch">("academy");
@@ -664,12 +747,13 @@ export function CommunityFeed() {
           <p className="eyebrow">{w("Mathematics community", "ගණිත ප්‍රජාව")}</p>
           <h2>{w("Discussions, worked solutions and short videos", "සාකච්ඡා, විසඳුම් සහ කෙටි වීඩියෝ")}</h2>
         </div>
-        <label className="!my-0 inline-flex items-center gap-2 rounded-full border border-border bg-card/70 px-3 py-1.5 text-xs font-semibold">
-          <Wifi className="size-3.5 text-primary" />
+        <label className="!my-0 !inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-card/70 px-3 py-1.5 text-xs font-semibold">
+          <Wifi className="size-3.5 shrink-0 text-primary" />
           <input
             type="checkbox"
             checked={dataSaver}
             onChange={(e) => setDataSaver(e.target.checked)}
+            className="!m-0 !size-3.5 shrink-0"
           />
           <span>{w("Data saver for videos", "වීඩියෝ දත්ත ඉතිරි කිරීම")}</span>
         </label>
@@ -698,6 +782,7 @@ export function CommunityFeed() {
         {(
           [
             ["all", w("All posts", "සියල්ල")],
+            ["following", w("Following", "අනුගමනය කරන")],
             ["challenges", w("Challenges", "අභියෝග")],
             ["videos", w("Videos and reels", "වීඩියෝ")],
             ["bookmarked", w("Saved", "සුරැකි")],

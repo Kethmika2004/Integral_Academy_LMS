@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Logo, LangSwitch, ThemeToggle } from "./bits";
 import { MathBackdrop } from "./MathBackdrop";
 import { NotificationBell } from "./NotificationBell";
+import { StudentShell } from "./StudentShell";
 import { useWords } from "./Forms";
 import { call } from "@/lib/client";
 import "./demo.css";
@@ -11,6 +12,19 @@ export function DemoLayout({
 }: {
   children: ReactNode;
   area?: "admin" | "student";
+}) {
+  if (area === "student") {
+    return <StudentShell>{children}</StudentShell>;
+  }
+  return <StaffOrPublicDemoLayout area={area}>{children}</StaffOrPublicDemoLayout>;
+}
+
+function StaffOrPublicDemoLayout({
+  children,
+  area,
+}: {
+  children: ReactNode;
+  area?: "admin" | undefined;
 }) {
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
@@ -31,21 +45,8 @@ export function DemoLayout({
         </div>
         {area && (
           <nav className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-5 gap-y-2 px-4 pb-3 text-sm font-semibold text-primary">
-            {area === "student" ? (
-              <>
-                <a href="/student">{w("Home", "මුල් පිටුව")}</a>
-                <a href="/classes">{w("My classes", "මගේ පන්ති")}</a>
-                <a href="/enrollments">{w("Enrollments", "ලියාපදිංචි")}</a>
-                <a href="/papers">{w("Papers", "ප්‍රශ්න පත්‍ර")}</a>
-                <a href="/messages">{w("Messages", "පණිවිඩ")}</a>
-                <a href="/profile">{w("Profile", "පැතිකඩ")}</a>
-              </>
-            ) : (
-              <>
-                <a href="/admin">{w("Admin dashboard", "පරිපාලන පුවරුව")}</a>
-                <a href="/messages">{w("Messages", "පණිවිඩ")}</a>
-              </>
-            )}
+            <a href="/admin">{w("Admin dashboard", "පරිපාලන පුවරුව")}</a>
+            <a href="/messages">{w("Messages", "පණිවිඩ")}</a>
             <button
               className="ml-auto"
               onClick={async () => {
