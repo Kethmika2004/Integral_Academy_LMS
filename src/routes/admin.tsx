@@ -4,6 +4,7 @@ import { ClipboardList, PlayCircle } from "lucide-react";
 import { protect } from "@/lib/access";
 import { DemoLayout } from "@/components/ia/DemoLayout";
 import { AdminPapersDesk } from "@/components/ia/AdminPapersDesk";
+import { AdminAcademicDesk } from "@/components/ia/AdminAcademicDesk";
 import { AdminPublicContentDesk } from "@/components/ia/AdminPublicContentDesk";
 import { AdminPushDesk } from "@/components/ia/AdminPushDesk";
 import { useData, useWords, Field, Submit, Wait, statusName } from "@/components/ia/Forms";
@@ -446,6 +447,7 @@ function Admin() {
           </section>
         </div>
         <AdminPapersDesk months={data.months} />
+        <AdminAcademicDesk months={data.months} />
       </>
       )}
     </DemoLayout>

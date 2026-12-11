@@ -43,6 +43,7 @@ export function PapersScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [viewer, setViewer] = useState<{ title: string; base64: string; bytes: number } | null>(null);
   const [openingId, setOpeningId] = useState<number | null>(null);
 
@@ -50,7 +51,7 @@ export function PapersScreen({
     setError("");
     setLoading(true);
     try {
-      const res = await apiCall<PapersData>(apiUrl, "papers-data", token);
+      const res = await apiCall<PapersData & { papers: (PapersData["papers"][number] & { paper_number_label?: string; paper_type?: string; duration_minutes?: number })[] }>(apiUrl, "papers-overview", token);
       setData(res);
     } catch (e) {
       setError(explainError(e, lang));
@@ -193,9 +194,10 @@ export function PapersScreen({
          </script></body></html>`
     : "";
 
-  const sortedPapers = data
-    ? [...data.papers].sort((a, b) => (a.paper_status === "available" ? -1 : 1) - (b.paper_status === "available" ? -1 : 1))
+  const visiblePapers = data
+    ? data.papers.filter((p) => (selectedBatchId ? p.paper_batch === selectedBatchId : true))
     : [];
+  const sortedPapers = visiblePapers;
   const sortedBatches = data
     ? [...data.batches].sort((a, b) => (a.status === "approved" || a.status === "bundled" ? -1 : 1) - (b.status === "approved" || b.status === "bundled" ? -1 : 1))
     : [];
@@ -258,6 +260,41 @@ export function PapersScreen({
 
         {data && (
           <>
+            {sortedBatches.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                <Pressable
+                  onPress={() => setSelectedBatchId(null)}
+                  style={[
+                    styles.actionBtn,
+                    {
+                      borderColor: selectedBatchId === null ? palette.primary : palette.border,
+                      backgroundColor: selectedBatchId === null ? palette.pillBg : palette.card,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: selectedBatchId === null ? palette.primary : palette.text, fontSize: 12, fontWeight: "700" }}>
+                    {w("All Paper Batches", "සියලු කණ්ඩායම්")}
+                  </Text>
+                </Pressable>
+                {sortedBatches.map((b) => (
+                  <Pressable
+                    key={b.id}
+                    onPress={() => setSelectedBatchId(b.id)}
+                    style={[
+                      styles.actionBtn,
+                      {
+                        borderColor: selectedBatchId === b.id ? palette.primary : palette.border,
+                        backgroundColor: selectedBatchId === b.id ? palette.pillBg : palette.card,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: selectedBatchId === b.id ? palette.primary : palette.text, fontSize: 12, fontWeight: "700" }}>
+                      {b.title}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
             <Text style={[styles.sectionTitle, { color: palette.text }]}>
               {w("Papers", "ප්‍රශ්න පත්‍ර")} ({sortedPapers.length})
             </Text>
@@ -268,11 +305,23 @@ export function PapersScreen({
                 </Text>
               </View>
             )}
-            {sortedPapers.map((p) => (
+            {sortedPapers.map((p) => {
+              const pExt = p as typeof p & { exam_year?: number; paper_number_label?: string; paper_type?: string; duration_minutes?: number };
+              return (
               <View key={p.id} style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                  <View style={[styles.badge, { backgroundColor: "#050C38" }]}>
+                    <Text style={{ color: "#F5A623", fontSize: 11, fontWeight: "800" }}>
+                      {pExt.exam_year || 2027} A/L · PAPER {pExt.paper_number_label || String(p.id).padStart(2, "0")}
+                    </Text>
+                  </View>
+                  <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "700" }}>
+                    {pExt.duration_minutes ? `${Math.floor(pExt.duration_minutes / 60)}h ${pExt.duration_minutes % 60}m` : "3h 10m"}
+                  </Text>
+                </View>
                 <Text style={[styles.cardTitle, { color: palette.text }]}>{p.title}</Text>
                 <Text style={{ color: palette.muted, fontSize: 12, marginTop: 3 }}>
-                  {p.batch_title} · {p.assessment_window} · {p.max_marks} {w("marks", "ලකුණු")}
+                  {p.batch_title} · {pExt.paper_type || "Combined Mathematics"} · {p.max_marks} {w("marks", "ලකුණු")}
                 </Text>
 
                 <View style={styles.btnRow}>
@@ -316,7 +365,8 @@ export function PapersScreen({
                   </Pressable>
                 </View>
               </View>
-            ))}
+              );
+            })}
 
             <Text style={[styles.sectionTitle, { color: palette.text, marginTop: 14 }]}>
               {w("Paper batches", "ප්‍රශ්න පත්‍ර කණ්ඩායම්")} ({sortedBatches.length})

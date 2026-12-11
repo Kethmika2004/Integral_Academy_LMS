@@ -51,13 +51,25 @@ export function ClassesScreen({
   const [lessonError, setLessonError] = useState("");
   const [selectedSlips, setSelectedSlips] = useState<Record<number, { uri: string; base64: string }>>({});
   const [submittingMonth, setSubmittingMonth] = useState<number | null>(null);
+  const [activeSection, setActiveSection] = useState<"classes" | "assessments">("classes");
+  const [assessments, setAssessments] = useState<{
+    quizzes: { id: number; title: string; group_label: string; duration_minutes: number; max_marks: number; status: string; password_required: boolean }[];
+    assignments: { id: number; title: string; group_label: string; max_marks: number; status: string; deadline_at: string | null }[];
+  } | null>(null);
 
   const load = useCallback(async () => {
     setError("");
     setLoading(true);
     try {
-      const res = await apiCall<StudentData>(apiUrl, "student-data", token);
+      const [res, asg] = await Promise.all([
+        apiCall<StudentData>(apiUrl, "student-data", token),
+        apiCall<{
+          quizzes: { id: number; title: string; group_label: string; duration_minutes: number; max_marks: number; status: string; password_required: boolean }[];
+          assignments: { id: number; title: string; group_label: string; max_marks: number; status: string; deadline_at: string | null }[];
+        }>(apiUrl, "assessments-dashboard", token).catch(() => null),
+      ]);
       setData(res);
+      if (asg) setAssessments(asg);
     } catch (e) {
       setError(explainError(e, lang));
     } finally {
@@ -186,10 +198,94 @@ export function ClassesScreen({
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={palette.primary} />}
       >
-        <Text style={[styles.eyebrow, { color: palette.primary }]}>{w("MY CLASSES", "මගේ පන්ති")}</Text>
+        <Text style={[styles.eyebrow, { color: palette.primary }]}>{w("ACADEMIC WORKSPACE", "අධ්‍යයන අවකාශය")}</Text>
         <Text style={[styles.heading, { color: palette.text }]}>
-          {w("Approved lessons & class enrollment", "අනුමත පාඩම් සහ පන්ති ලියාපදිංචිය")}
+          {activeSection === "classes"
+            ? w("My Classes & Enrollments", "මගේ පන්ති සහ ලියාපදිංචි")
+            : w("Quizzes & Assignments", "කෙටි පරීක්ෂණ සහ පැවරුම්")}
         </Text>
+
+        <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
+          <Pressable
+            onPress={() => setActiveSection("classes")}
+            style={[
+              styles.badge,
+              {
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                backgroundColor: activeSection === "classes" ? palette.primary : palette.card,
+                borderWidth: 1,
+                borderColor: palette.border,
+              },
+            ]}
+          >
+            <Text style={{ color: activeSection === "classes" ? "#FFFFFF" : palette.text, fontSize: 12, fontWeight: "700" }}>
+              {w("Classes & Enrollments", "පන්ති")}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setActiveSection("assessments")}
+            style={[
+              styles.badge,
+              {
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                backgroundColor: activeSection === "assessments" ? palette.primary : palette.card,
+                borderWidth: 1,
+                borderColor: palette.border,
+              },
+            ]}
+          >
+            <Text style={{ color: activeSection === "assessments" ? "#FFFFFF" : palette.text, fontSize: 12, fontWeight: "700" }}>
+              {w("Quizzes & Assignments", "පරීක්ෂණ")} ({(assessments?.quizzes.length || 0) + (assessments?.assignments.length || 0)})
+            </Text>
+          </Pressable>
+        </View>
+
+        {activeSection === "assessments" && (
+          <View style={{ gap: 10, marginBottom: 18 }}>
+            <Text style={[styles.sectionTitle, { color: palette.text }]}>
+              {w("Authorized Quizzes", "කෙටි පරීක්ෂණ")} ({assessments?.quizzes.length || 0})
+            </Text>
+            {(!assessments || assessments.quizzes.length === 0) && (
+              <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                <Text style={{ color: palette.muted, fontSize: 13 }}>
+                  {w("No active quizzes right now.", "දැනට සක්‍රිය කෙටි පරීක්ෂණ නැත.")}
+                </Text>
+              </View>
+            )}
+            {assessments?.quizzes.map((q) => (
+              <View key={q.id} style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "800" }}>{q.group_label}</Text>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>{q.title}</Text>
+                <Text style={{ color: palette.muted, fontSize: 12, marginTop: 3 }}>
+                  {q.duration_minutes} min · {q.max_marks} {w("marks", "ලකුණු")} · {q.status}
+                  {q.password_required ? " · 🔒" : ""}
+                </Text>
+              </View>
+            ))}
+
+            <Text style={[styles.sectionTitle, { color: palette.text }]}>
+              {w("Assignments", "පැවරුම්")} ({assessments?.assignments.length || 0})
+            </Text>
+            {(!assessments || assessments.assignments.length === 0) && (
+              <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                <Text style={{ color: palette.muted, fontSize: 13 }}>
+                  {w("No active assignments right now.", "දැනට පැවරුම් නැත.")}
+                </Text>
+              </View>
+            )}
+            {assessments?.assignments.map((a) => (
+              <View key={a.id} style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "800" }}>{a.group_label}</Text>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>{a.title}</Text>
+                <Text style={{ color: palette.muted, fontSize: 12, marginTop: 3 }}>
+                  {a.max_marks} {w("marks", "ලකුණු")} · {a.status}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
 
         {notice ? (
           <View style={[styles.alert, { borderColor: palette.success, backgroundColor: palette.card }]}>
