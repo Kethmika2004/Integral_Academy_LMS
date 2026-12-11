@@ -1,13 +1,23 @@
 import katex from "katex";
 
-export function Tex({ children, block = false }: { children: string; block?: boolean }) {
+export function Tex({
+  children,
+  block = false,
+  decorative = false,
+}: {
+  children: string;
+  block?: boolean;
+  decorative?: boolean;
+}) {
   const html = katex.renderToString(children, { throwOnError: false, displayMode: block });
   return (
     <span
       className={
-        block
-          ? "block max-w-full overflow-x-auto py-1"
-          : "inline-block max-w-full overflow-x-auto align-bottom"
+        decorative
+          ? "inline-block overflow-visible align-bottom"
+          : block
+            ? "no-scrollbar block max-w-full overflow-x-auto overflow-y-hidden py-1"
+            : "no-scrollbar inline-block max-w-full overflow-x-auto overflow-y-hidden align-bottom"
       }
       dangerouslySetInnerHTML={{ __html: html }}
     />
