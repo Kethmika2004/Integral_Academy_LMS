@@ -4,6 +4,7 @@ import {
   Award,
   Bookmark,
   BookOpen,
+  ClipboardCheck,
   FileText,
   GraduationCap,
   HelpCircle,
@@ -153,6 +154,12 @@ export function StudentShell({ children }: { children: ReactNode }) {
     { href: "/classes", label: w("My Classes", "මගේ පන්ති"), icon: BookOpen, match: (p: string) => p.startsWith("/classes") },
     { href: "/enrollments", label: w("Enrollments", "ලියාපදිංචි"), icon: GraduationCap, match: (p: string) => p.startsWith("/enrollments") },
     { href: "/papers", label: w("Papers", "ප්‍රශ්න පත්‍ර"), icon: FileText, match: (p: string) => p.startsWith("/papers") },
+    {
+      href: "/assessments",
+      label: w("Quizzes & Assignments", "කෙටි පරීක්ෂණ සහ පැවරුම්"),
+      icon: ClipboardCheck,
+      match: (p: string) => p.startsWith("/assessments"),
+    },
     { href: "/messages", label: w("Messages", "පණිවිඩ"), icon: MessageSquare, match: (p: string) => p.startsWith("/messages") },
     {
       href: "/student?tab=saved#community-feed",

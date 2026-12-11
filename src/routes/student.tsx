@@ -39,10 +39,15 @@ function Student() {
         </div>
       </div>
 
-      {/* Row 2: Question of the Day (left) + Daily Calendar & Study Tools stacked beneath it (right) */}
-      <DailyChallengeWorkspace rightColumnFooter={<StudyToolsWidget />} />
+      {/* Row 2: Question of the Day (left) + Daily Challenge Calendar (right) */}
+      <DailyChallengeWorkspace />
 
-      {/* Row 3: Social Community Feed directly below (Problem of the Week removed) */}
+      {/* Row 3: Full-Width Horizontal Study Tools Dashboard (eliminating empty space below QOTD) */}
+      <div id="study-tools" className="mt-6 scroll-mt-24">
+        <StudyToolsWidget horizontal />
+      </div>
+
+      {/* Row 4 & 5: Social Community Composer + Feed */}
       <div id="community-feed" className="scroll-mt-24">
         <CommunityFeed />
       </div>

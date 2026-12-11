@@ -52,3 +52,5 @@ export function RichTex({ text, className }: { text: string; className?: string 
     </span>
   );
 }
+
+export const MathText = RichTex;

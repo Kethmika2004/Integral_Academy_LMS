@@ -1297,3 +1297,417 @@ export type StudyDashboardData = {
     created_at: string;
   }[];
 };
+
+// =========================================================================
+// ACADEMIC LEARNING EXPERIENCE REDESIGN TYPES (v18)
+// =========================================================================
+export type EnrollmentCategoryItem = {
+  key: string;
+  course_type: "theory" | "paper";
+  exam_year: number | null;
+  title_en: string;
+  title_si: string;
+  subtitle_en: string;
+  subtitle_si: string;
+  cover_image: string;
+  accent: string;
+  offering_count: number;
+  open_count: number;
+  approved_count: number;
+};
+
+export type EnrollmentOfferingItem = {
+  id: number;
+  course: number;
+  category_key: string;
+  course_type: "theory" | "paper";
+  exam_year: number;
+  calendar_year: number;
+  month_number: number;
+  name: string;
+  course_name: string;
+  batch_name: string;
+  price: number;
+  instructions: string;
+  schedule_summary: string;
+  starts: string;
+  ends: string;
+  enrollment_open: boolean;
+  linked_paper_batch: number | null;
+  cover_image: string;
+  lesson_count: number;
+  resource_count: number;
+  is_current_month: boolean;
+  state: "available" | "upcoming" | "pending" | "requested" | "more_info" | "approved" | "rejected" | "revoked" | "expired" | "closed";
+  enrollment: {
+    id: number;
+    status: string;
+    note: string;
+    reference_code: string;
+    amount_paid: number;
+    payment_date: string | null;
+    payment_method: string;
+    bank_reference: string;
+    depositor_name: string;
+    student_note: string;
+    slip_mime: string;
+    slip_filename: string;
+    reviewed: string | null;
+    created_at: string;
+  } | null;
+};
+
+export type EnrollmentCatalogData = {
+  colombo: { today: string; year: number; month: number };
+  student: { id: string; login: string; name: string; batch_label: string };
+  bank: {
+    bank_name: string;
+    account_holder: string;
+    account_number: string;
+    branch: string;
+    instructions_en: string;
+    instructions_si: string;
+  };
+  categories: EnrollmentCategoryItem[];
+  paper_batches: {
+    id: number;
+    exam_year: number;
+    class_name: string;
+    title: string;
+    category_key: string;
+    cover_image: string;
+    active_window: string;
+    access_mode: "batch" | "monthly";
+  }[];
+  offerings: EnrollmentOfferingItem[];
+};
+
+export type MyClassCardItem = {
+  id: number;
+  name: string;
+  course_name: string;
+  batch_name: string;
+  course_type: "theory" | "paper";
+  exam_year: number;
+  calendar_year: number;
+  month_number: number;
+  cover_image: string;
+  schedule_summary: string;
+  starts: string;
+  ends: string;
+  total_lessons: number;
+  completed_lessons: number;
+  progress_pct: number;
+  last_lesson_id: number | null;
+  last_lesson_title: string;
+  status: "active" | "completed" | "expired";
+};
+
+export type MyClassesData = {
+  colombo: { today: string; year: number; month: number };
+  classes: MyClassCardItem[];
+};
+
+export type ClassroomData = {
+  classroom: {
+    id: number;
+    name: string;
+    course_name: string;
+    batch_name: string;
+    course_type: "theory" | "paper";
+    exam_year: number;
+    calendar_year: number;
+    month_number: number;
+    starts: string;
+    ends: string;
+    schedule_summary: string;
+    cover_image: string;
+    progress_pct: number;
+    completed_lessons: number;
+    total_lessons: number;
+  };
+  lessons: {
+    id: number;
+    title: string;
+    body: string;
+    video_id: string;
+    embed_url: string;
+    thumbnail_url: string;
+    watched_seconds: number;
+    duration_seconds: number;
+    completed: boolean;
+    last_accessed_at: string | null;
+  }[];
+  tutes: ClassroomResourceItem[];
+  notes: ClassroomResourceItem[];
+  live_classes: {
+    id: number;
+    title: string;
+    description: string;
+    starts_at: string;
+    duration_minutes: number;
+    platform: "youtube" | "zoom" | "meet";
+    meeting_url: string;
+    joining_instructions: string;
+    recording_url: string;
+    youtube_embed_id: string;
+    recording_embed_id: string;
+  }[];
+  forum: {
+    id: number;
+    author: string;
+    author_name: string;
+    author_username: string | null;
+    author_role: string;
+    author_has_avatar: boolean;
+    title: string;
+    body: string;
+    topic: string;
+    pinned: boolean;
+    closed: boolean;
+    accepted_reply_id: number | null;
+    has_media: boolean;
+    like_count: number;
+    liked: boolean;
+    bookmarked: boolean;
+    created_at: string;
+    replies: {
+      id: number;
+      author: string;
+      author_name: string;
+      author_role: string;
+      body: string;
+      endorsed: boolean;
+      accepted: boolean;
+      created_at: string;
+    }[];
+  }[];
+  announcements: {
+    id: number;
+    title: string;
+    body: string;
+    pinned: boolean;
+    author_name: string | null;
+    created_at: string;
+  }[];
+  quizzes: {
+    id: number;
+    title: string;
+    topic: string;
+    difficulty: string;
+    max_marks: number;
+    duration_minutes: number;
+    opens_at: string | null;
+    closes_at: string | null;
+    manual_start: boolean;
+    teacher_started: boolean;
+    password_required: boolean;
+  }[];
+  assignments: {
+    id: number;
+    title: string;
+    topic: string;
+    deadline_at: string | null;
+    max_marks: number;
+    allow_late: boolean;
+    allow_resubmit: boolean;
+  }[];
+};
+
+export type ClassroomResourceItem = {
+  id: number;
+  kind: "tute" | "note";
+  title: string;
+  topic: string;
+  description: string;
+  file_mime: string;
+  file_filename: string;
+  file_size: number;
+  page_count: number | null;
+  allow_download: boolean;
+  created_at: string;
+};
+
+export type PapersOverviewData = {
+  batches: {
+    id: number;
+    exam_year: number;
+    class_name: string;
+    title: string;
+    category_key: string;
+    cover_image: string;
+    bundled_month: number | null;
+    bundled_month_name: string | null;
+    active_window: string;
+    access_mode: "batch" | "monthly";
+    paper_count: number;
+    status: "approved" | "bundled" | "pending" | "rejected" | "revoked" | "none";
+    note: string;
+    reviewed: string | null;
+  }[];
+  papers: {
+    id: number;
+    paper_batch: number;
+    batch_title: string;
+    exam_year: number;
+    class_name: string;
+    paper_number: number;
+    paper_number_label: string;
+    paper_type: string;
+    title: string;
+    topic: string;
+    assessment_window: string;
+    max_marks: number;
+    duration_minutes: number;
+    allow_download: boolean;
+    paper_release_at: string;
+    paper_status: "available" | "upcoming" | "awaiting_approval";
+    scheme_uploaded: boolean;
+    scheme_release_at: string | null;
+    scheme_status: "available" | "upcoming" | "awaiting_approval" | "none";
+    bookmarked: boolean;
+    mark_status: string | null;
+    mark_score: number | null;
+  }[];
+};
+
+export type QuizQuestionItem = {
+  id: string;
+  type:
+    | "mcq_single"
+    | "mcq_multi"
+    | "true_false"
+    | "numerical"
+    | "exact_math"
+    | "short_text"
+    | "structured"
+    | "handwritten"
+    | "essay";
+  prompt: string;
+  prompt_si?: string;
+  marks: number;
+  options?: string[];
+  diagram_url?: string;
+  allow_upload?: boolean;
+  subparts?: { label: string; prompt: string; marks: number }[];
+  correct_answer?: unknown;
+  explanation?: string;
+};
+
+export type QuizDashboardItem = {
+  id: number;
+  group_label: string;
+  month: number | null;
+  month_name: string;
+  paper_batch: number | null;
+  paper_batch_title: string;
+  title: string;
+  description: string;
+  instructions: string;
+  topic: string;
+  difficulty: "foundation" | "standard" | "challenge";
+  question_count: number;
+  max_marks: number;
+  pass_marks: number;
+  duration_minutes: number;
+  opens_at: string | null;
+  closes_at: string | null;
+  max_attempts: number;
+  attempts_used: number;
+  password_required: boolean;
+  manual_start: boolean;
+  teacher_started: boolean;
+  closed_manually: boolean;
+  results_published: boolean;
+  allow_review: boolean;
+  counts_for_leaderboard: boolean;
+  status: "upcoming" | "waiting_teacher" | "available" | "in_progress" | "submitted" | "graded" | "overdue";
+  active_attempt_id: number | null;
+  latest_attempt: {
+    id: number;
+    attempt_number: number;
+    status: string;
+    submitted_at: string | null;
+    deadline_at: string;
+    receipt_code: string;
+    score: number | null;
+    teacher_feedback: string;
+  } | null;
+};
+
+export type AssignmentDashboardItem = {
+  id: number;
+  group_label: string;
+  month: number | null;
+  month_name: string;
+  paper_batch: number | null;
+  title: string;
+  description: string;
+  topic: string;
+  instructions: string;
+  marking_criteria: string;
+  has_attachment: boolean;
+  attachment_filename: string;
+  deadline_at: string | null;
+  max_marks: number;
+  allowed_types: string;
+  max_file_mb: number;
+  allow_late: boolean;
+  allow_resubmit: boolean;
+  results_published: boolean;
+  status: "available" | "in_progress" | "submitted" | "graded" | "overdue";
+  submission: {
+    id: number;
+    status: string;
+    note: string;
+    file_filename: string;
+    file_size: number;
+    submission_count: number;
+    submitted_at: string | null;
+    is_late: boolean;
+    receipt_code: string;
+    score: number | null;
+    feedback: string;
+    has_corrected_file: boolean;
+    corrected_filename: string;
+  } | null;
+};
+
+export type AssessmentsDashboardData = {
+  groups: string[];
+  quizzes: QuizDashboardItem[];
+  assignments: AssignmentDashboardItem[];
+};
+
+export type QuizAttemptBundle = {
+  attempt: {
+    id: number;
+    quiz_id: number;
+    attempt_number: number;
+    status: "in_progress" | "submitted" | "auto_submitted" | "graded";
+    answers: Record<string, unknown>;
+    flagged: string[];
+    started_at: string;
+    deadline_at: string;
+    submitted_at: string | null;
+    remaining_seconds: number;
+    version: number;
+    receipt_code: string;
+    score: number | null;
+    needs_manual_grading: boolean;
+    teacher_feedback: string;
+  };
+  quiz: {
+    id: number;
+    title: string;
+    topic: string;
+    instructions: string;
+    max_marks: number;
+    pass_marks: number;
+    duration_minutes: number;
+    results_published: boolean;
+    show_results_immediately: boolean;
+    allow_review: boolean;
+  };
+  questions: QuizQuestionItem[];
+};

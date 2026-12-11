@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { protect } from "@/lib/access";
-import { Learning } from "@/components/ia/Learning";
+import { MyClassesWorkspace } from "@/components/ia/MyClassesWorkspace";
+
 export const Route = createFileRoute("/classes")({
   beforeLoad: protect("student"),
-  component: () => <Learning classes={true} />,
+  component: MyClassesWorkspace,
 });
