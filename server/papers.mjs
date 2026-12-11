@@ -500,15 +500,34 @@ export async function computeBatchLeaderboard(sql, batch, viewerId = null) {
       and paper_release_at <= now()
     order by paper_release_at asc, id asc
   `;
+  const comparableQuizzes = await sql`
+    select id, title, max_marks from quiz
+    where paper_batch = ${batch.id}
+      and assessment_window = ${batch.active_window}
+      and results_published = true
+    order by id asc
+  `;
   const paperIds = comparablePapers.map((p) => p.id);
-  if (!paperIds.length) {
+  const quizIds = comparableQuizzes.map((q) => q.id);
+  const paperWeight = Number(batch.paper_weight ?? 70);
+  const quizWeight = Number(batch.quiz_weight ?? 30);
+  const hasQuizzes = quizIds.length > 0 && quizWeight > 0;
+  const rankingMode = hasQuizzes ? "weighted" : "paper_only";
+
+  if (!paperIds.length && !quizIds.length) {
     return {
       batch_id: batch.id,
       batch_title: batch.title,
+      exam_year: Number(batch.exam_year),
       active_window: batch.active_window,
       min_papers: Number(batch.min_papers),
+      min_assessments: Number(batch.min_assessments ?? batch.min_papers),
+      paper_weight: paperWeight,
+      quiz_weight: quizWeight,
+      ranking_mode: rankingMode,
       leaderboard_enabled: Boolean(batch.leaderboard_enabled),
       comparable_paper_count: 0,
+      comparable_quiz_count: 0,
       eligible_student_count: 0,
       entries: [],
     };
@@ -516,8 +535,14 @@ export async function computeBatchLeaderboard(sql, batch, viewerId = null) {
 
   const rows = await sql`
     with members as (
-      select a.id, a.name, a.leaderboard_alias, a.leaderboard_opt_in
+      select
+        a.id, a.name, a.username, a.batch_label, a.exam_year,
+        a.leaderboard_alias, a.leaderboard_opt_in,
+        (a.avatar_bytes is not null) as has_avatar,
+        a.avatar_position,
+        coalesce(st.show_batch, true) as show_batch
       from account a
+      left join student_settings st on st.account = a.id
       where a.role = 'student' and a.verified
         and (
           exists(
@@ -536,11 +561,11 @@ export async function computeBatchLeaderboard(sql, batch, viewerId = null) {
           )
         )
     ),
-    scored as (
+    scored_papers as (
       select
         m.student,
         count(distinct m.paper)::int as papers_counted,
-        round(avg((m.score / p.max_marks::numeric) * 100.0), 1)::float as avg_pct
+        round(avg((m.score / p.max_marks::numeric) * 100.0), 1)::float as paper_avg_pct
       from paper_mark m
       join paper p on p.id = m.paper
       where p.paper_batch = ${batch.id}
@@ -549,19 +574,56 @@ export async function computeBatchLeaderboard(sql, batch, viewerId = null) {
         and m.status = 'scored'
         and m.score is not null
       group by m.student
+    ),
+    scored_quizzes as (
+      select
+        qs.student,
+        count(distinct qs.quiz_id)::int as quizzes_counted,
+        round(avg((qs.score / q.max_marks::numeric) * 100.0), 1)::float as quiz_avg_pct
+      from quiz_submission qs
+      join quiz q on q.id = qs.quiz_id
+      where q.paper_batch = ${batch.id}
+        and q.assessment_window = ${batch.active_window}
+        and q.results_published = true
+        and qs.status = 'scored'
+        and qs.score is not null
+      group by qs.student
+    ),
+    combined as (
+      select
+        mem.id,
+        mem.name,
+        mem.username,
+        mem.batch_label,
+        mem.exam_year,
+        mem.show_batch,
+        mem.leaderboard_alias,
+        mem.has_avatar,
+        mem.avatar_position,
+        coalesce(sp.papers_counted, 0) as papers_counted,
+        sp.paper_avg_pct,
+        coalesce(sq.quizzes_counted, 0) as quizzes_counted,
+        sq.quiz_avg_pct,
+        case
+          when ${hasQuizzes} and sp.paper_avg_pct is not null and sq.quiz_avg_pct is not null then
+            round(((sp.paper_avg_pct * ${paperWeight} + sq.quiz_avg_pct * ${quizWeight}) / nullif(${paperWeight + quizWeight}, 0))::numeric, 1)::float
+          when sp.paper_avg_pct is not null then sp.paper_avg_pct
+          when ${hasQuizzes} and sq.quiz_avg_pct is not null then sq.quiz_avg_pct
+          else null
+        end as avg_pct
+      from members mem
+      left join scored_papers sp on sp.student = mem.id
+      left join scored_quizzes sq on sq.student = mem.id
+      where mem.leaderboard_opt_in = true
     )
-    select
-      mem.id,
-      mem.name,
-      mem.leaderboard_alias,
-      mem.leaderboard_opt_in,
-      s.papers_counted,
-      s.avg_pct
-    from members mem
-    join scored s on s.student = mem.id
-    where mem.leaderboard_opt_in = true
-      and s.papers_counted >= ${Number(batch.min_papers)}
-    order by s.avg_pct desc, s.papers_counted desc, mem.id asc
+    select *
+    from combined
+    where avg_pct is not null
+      and (
+        (not ${hasQuizzes} and papers_counted >= ${Number(batch.min_papers)})
+        or (${hasQuizzes} and (papers_counted + quizzes_counted) >= ${Number(batch.min_papers)})
+      )
+    order by avg_pct desc, (papers_counted + quizzes_counted) desc, id asc
   `;
 
   // Competition ranking with ties (1, 1, 3 or 1, 2, 2); include all tied entries within top 3 ranks
@@ -577,9 +639,19 @@ export async function computeBatchLeaderboard(sql, batch, viewerId = null) {
     if (rank <= 3) {
       ranked.push({
         rank,
+        student_id: String(r.id),
+        username: r.username || "",
+        batch_label: r.show_batch
+          ? r.batch_label || (r.exam_year ? `${r.exam_year} A/L` : `${batch.exam_year} A/L`)
+          : `${batch.exam_year} A/L`,
+        has_avatar: Boolean(r.has_avatar),
+        avatar_position: r.avatar_position || "50% 50%",
         label: (r.leaderboard_alias || "").trim() || r.name,
         avg_pct: Number(r.avg_pct),
+        paper_avg_pct: r.paper_avg_pct !== null ? Number(r.paper_avg_pct) : null,
+        quiz_avg_pct: r.quiz_avg_pct !== null ? Number(r.quiz_avg_pct) : null,
         papers_counted: Number(r.papers_counted),
+        quizzes_counted: Number(r.quizzes_counted),
         is_me: viewerId !== null && String(r.id) === String(viewerId),
       });
     }
@@ -588,10 +660,16 @@ export async function computeBatchLeaderboard(sql, batch, viewerId = null) {
   return {
     batch_id: batch.id,
     batch_title: batch.title,
+    exam_year: Number(batch.exam_year),
     active_window: batch.active_window,
     min_papers: Number(batch.min_papers),
+    min_assessments: Number(batch.min_assessments ?? batch.min_papers),
+    paper_weight: paperWeight,
+    quiz_weight: quizWeight,
+    ranking_mode: rankingMode,
     leaderboard_enabled: Boolean(batch.leaderboard_enabled),
     comparable_paper_count: paperIds.length,
+    comparable_quiz_count: quizIds.length,
     eligible_student_count: rows.length,
     entries: ranked,
   };
@@ -640,11 +718,34 @@ export async function servePaperFile(sql, action, url, user, cacheHeaders) {
   });
 }
 
-export async function serveProfileImage(sql, kind, user, cacheHeaders) {
+export async function serveProfileImage(sql, rawPath, user, cacheHeaders) {
+  // Supports "avatar" | "cover" (self) and "<studentId>/avatar" | "<studentId>/cover" (permitted peer)
+  const parts = String(rawPath || "").split("/");
+  let targetId = user.id;
+  let kind = "";
+  if (parts.length === 1) {
+    kind = parts[0];
+  } else if (parts.length === 2 && /^\d{1,12}$/.test(parts[0])) {
+    targetId = Number(parts[0]);
+    kind = parts[1];
+  } else {
+    throw new Problem(404, "missing");
+  }
   requireValue(kind === "avatar" || kind === "cover", 404, "missing");
+
+  if (String(targetId) !== String(user.id) && user.role === "student") {
+    const [blocked] = await sql`
+      select 1 as hit from student_block
+      where (blocker_id = ${user.id} and blocked_id = ${targetId})
+         or (blocker_id = ${targetId} and blocked_id = ${user.id})
+      limit 1
+    `;
+    requireValue(!blocked, 403, "denied");
+  }
+
   const [row] = await sql`
     select avatar_bytes, avatar_mime, cover_bytes, cover_mime
-    from account where id = ${user.id}
+    from account where id = ${targetId}
   `;
   const bytes = kind === "avatar" ? row?.avatar_bytes : row?.cover_bytes;
   const mime = kind === "avatar" ? row?.avatar_mime : row?.cover_mime;
@@ -976,8 +1077,149 @@ export async function papersAction(sql, action, b, user) {
     };
   }
 
+  if (action === "quiz-list") {
+    if (isAdmin) {
+      const quizzes = await sql`
+        select q.*, pb.title as batch_title,
+               (select count(*)::int from quiz_submission qs where qs.quiz_id = q.id) as submission_count
+        from quiz q
+        join paper_batch pb on pb.id = q.paper_batch
+        order by q.id desc
+      `;
+      return {
+        quizzes: quizzes.map((q) => ({
+          ...q,
+          id: Number(q.id),
+          paper_batch: Number(q.paper_batch),
+          max_marks: Number(q.max_marks),
+          questions: Array.isArray(q.questions) ? q.questions : [],
+          submission_count: Number(q.submission_count || 0),
+        })),
+      };
+    }
+    const quizzes = await sql`
+      select
+        q.id, q.paper_batch, q.title, q.topic, q.assessment_window, q.max_marks,
+        q.questions, q.published, q.results_published, q.created_at,
+        pb.title as batch_title,
+        qs.id as submission_id, qs.status as submission_status,
+        case when q.results_published then qs.score else null end as submission_score,
+        qs.submitted_at
+      from quiz q
+      join paper_batch pb on pb.id = q.paper_batch
+      left join quiz_submission qs on qs.quiz_id = q.id and qs.student = ${user.id}
+      where q.published = true
+        and (
+          exists(select 1 from paper_batch_access pba where pba.student = ${user.id} and pba.paper_batch = pb.id and pba.status = 'approved')
+          or exists(
+            select 1 from access_grant g
+            join month m on m.id = g.month
+            where pb.bundled_month = g.month and g.student = ${user.id} and not g.revoked
+              and (now() at time zone 'Asia/Colombo')::date between m.starts and m.ends
+          )
+        )
+      order by q.id desc
+    `;
+    return {
+      quizzes: quizzes.map((q) => ({
+        id: Number(q.id),
+        paper_batch: Number(q.paper_batch),
+        batch_title: q.batch_title,
+        title: q.title,
+        topic: q.topic || "",
+        assessment_window: q.assessment_window,
+        max_marks: Number(q.max_marks),
+        questions: Array.isArray(q.questions) ? q.questions : [],
+        results_published: Boolean(q.results_published),
+        submission: q.submission_id
+          ? {
+              id: Number(q.submission_id),
+              status: q.submission_status,
+              score: q.submission_score !== null ? Number(q.submission_score) : null,
+              submitted_at: q.submitted_at,
+            }
+          : null,
+      })),
+    };
+  }
+
+  if (action === "quiz-submit") {
+    requireValue(!isAdmin, 403, "denied");
+    const quizId = posId(b.quiz_id);
+    const [q] = await sql`select id, paper_batch, published from quiz where id = ${quizId}`;
+    requireValue(q && q.published, 404, "missing");
+    requireValue(await hasPaperBatchAccess(sql, user.id, q.paper_batch), 403, "denied");
+    const answers = b.answers && typeof b.answers === "object" ? b.answers : {};
+    const [row] = await sql`
+      insert into quiz_submission(quiz_id, student, answers, status, submitted_at)
+      values(${quizId}, ${user.id}, ${sql.json(answers)}, 'submitted', now())
+      on conflict (quiz_id, student) do update set
+        answers = case when quiz_submission.status = 'submitted' then excluded.answers else quiz_submission.answers end,
+        submitted_at = case when quiz_submission.status = 'submitted' then now() else quiz_submission.submitted_at end
+      returning id, status, submitted_at
+    `;
+    return { ok: true, submission: { id: Number(row.id), status: row.status, submitted_at: row.submitted_at } };
+  }
+
   // Admin-only actions below
   requireValue(isAdmin, 403, "denied");
+
+  if (action === "quiz-create") {
+    const batchId = posId(b.paper_batch);
+    const title = text(b.title, 160);
+    const topic = typeof b.topic === "string" ? b.topic.trim().slice(0, 80) : "";
+    const activeWindow = b.assessment_window ? text(b.assessment_window, 80) : "Term 1";
+    const maxMarks = Number(b.max_marks ?? 100);
+    requireValue(Number.isFinite(maxMarks) && maxMarks > 0 && maxMarks <= 1000, 400, "invalid");
+    const questions = Array.isArray(b.questions) ? b.questions.slice(0, 50) : [];
+    const [created] = await sql`
+      insert into quiz(paper_batch, title, topic, assessment_window, max_marks, questions, published, results_published, created_by)
+      values(${batchId}, ${title}, ${topic}, ${activeWindow}, ${maxMarks}, ${sql.json(questions)}, ${Boolean(b.published)}, ${Boolean(b.results_published)}, ${user.id})
+      returning id, title
+    `;
+    return { ok: true, id: Number(created.id), title: created.title };
+  }
+
+  if (action === "quiz-publish") {
+    const quizId = posId(b.quiz_id);
+    const [cur] = await sql`select id, published, results_published from quiz where id = ${quizId}`;
+    requireValue(cur, 404, "missing");
+    await sql`
+      update quiz
+      set
+        published = ${b.published !== undefined ? Boolean(b.published) : cur.published},
+        results_published = ${b.results_published !== undefined ? Boolean(b.results_published) : cur.results_published}
+      where id = ${quizId}
+    `;
+    return { ok: true };
+  }
+
+  if (action === "quiz-grade") {
+    const quizId = posId(b.quiz_id);
+    const studentId = posId(b.student);
+    const [q] = await sql`select id, max_marks from quiz where id = ${quizId}`;
+    requireValue(q, 404, "missing");
+    const status = String(b.status || "scored").toLowerCase();
+    requireValue(["scored", "absent", "exempt"].includes(status), 400, "invalid");
+    let score = null;
+    if (status === "scored") {
+      const n = Number(b.score);
+      requireValue(Number.isFinite(n) && n >= 0 && n <= Number(q.max_marks), 400, "invalid");
+      score = Math.round(n * 100) / 100;
+    }
+    const note = typeof b.note === "string" ? b.note.trim().slice(0, 300) : "";
+    await sql`
+      insert into quiz_submission(quiz_id, student, status, score, note, graded_by, graded_at)
+      values(${quizId}, ${studentId}, ${status}, ${score}, ${note}, ${user.id}, now())
+      on conflict (quiz_id, student) do update set
+        status = excluded.status,
+        score = excluded.score,
+        note = excluded.note,
+        graded_by = excluded.graded_by,
+        graded_at = now()
+    `;
+    return { ok: true };
+  }
 
   if (action === "admin-papers-data") {
     const batches = await sql`
@@ -1119,6 +1361,15 @@ export async function papersAction(sql, action, b, user) {
     const bundledMonth = b.bundled_month ? posId(b.bundled_month) : null;
     requireValue(Number.isInteger(minPapers) && minPapers >= 1 && minPapers <= 50);
     requireValue(Number.isInteger(cohortMin) && cohortMin >= 2 && cohortMin <= 200);
+    const paperWeight = b.paper_weight !== undefined ? Number(b.paper_weight) : undefined;
+    const quizWeight = b.quiz_weight !== undefined ? Number(b.quiz_weight) : undefined;
+    if (paperWeight !== undefined || quizWeight !== undefined) {
+      const pw = paperWeight ?? 70;
+      const qw = quizWeight ?? 30;
+      requireValue(Number.isInteger(pw) && pw >= 0 && pw <= 100);
+      requireValue(Number.isInteger(qw) && qw >= 0 && qw <= 100);
+      requireValue(pw + qw > 0);
+    }
     const rows = await sql`
       update paper_batch
       set
@@ -1126,7 +1377,9 @@ export async function papersAction(sql, action, b, user) {
         min_papers = ${minPapers},
         cohort_min = ${cohortMin},
         active_window = ${activeWindow},
-        bundled_month = ${bundledMonth}
+        bundled_month = ${bundledMonth},
+        paper_weight = coalesce(${paperWeight ?? null}, paper_weight),
+        quiz_weight = coalesce(${quizWeight ?? null}, quiz_weight)
       where id = ${batchId}
       returning id
     `;

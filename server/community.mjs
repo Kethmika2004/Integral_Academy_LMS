@@ -270,6 +270,15 @@ async function hydratePosts(sql, rawPosts, user) {
       edited_at: p.edited_at,
       author_id: String(p.author),
       author_name: p.author_name,
+      author_username: p.author_username || "",
+      author_batch_label: p.author_show_batch === false ? "" : p.author_batch_label || "",
+      author_has_avatar: Boolean(p.author_has_avatar),
+      author_follow_status:
+        p.author_follow_status === "accepted"
+          ? "following"
+          : p.author_follow_status === "pending"
+            ? "requested"
+            : "none",
       author_role: p.author_role,
       is_mine: user ? String(p.author) === String(user.id) : false,
       created: p.created,
@@ -470,10 +479,16 @@ export async function communityAction(sql, action, b, user) {
             p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
             p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
             a.name as author_name, a.role as author_role,
+            a.username as author_username, a.batch_label as author_batch_label,
+            (a.avatar_bytes is not null) as author_has_avatar,
+            coalesce(st.show_batch, true) as author_show_batch,
+            f_out.status as author_follow_status,
             ed.role as edited_by_role,
             pb.title as batch_title
           from community_post p
           join account a on a.id = p.author
+          left join student_settings st on st.account = a.id
+          left join student_follow f_out on f_out.follower_id = ${user.id} and f_out.following_id = a.id
           left join account ed on ed.id = p.edited_by
           left join paper_batch pb on pb.id = p.paper_batch
           where p.status = 'published'
@@ -489,13 +504,24 @@ export async function communityAction(sql, action, b, user) {
             p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
             p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
             a.name as author_name, a.role as author_role,
+            a.username as author_username, a.batch_label as author_batch_label,
+            (a.avatar_bytes is not null) as author_has_avatar,
+            coalesce(st.show_batch, true) as author_show_batch,
+            f_out.status as author_follow_status,
             ed.role as edited_by_role,
             pb.title as batch_title
           from community_post p
           join account a on a.id = p.author
+          left join student_settings st on st.account = a.id
+          left join student_follow f_out on f_out.follower_id = ${user.id} and f_out.following_id = a.id
           left join account ed on ed.id = p.edited_by
           left join paper_batch pb on pb.id = p.paper_batch
           where p.status = 'published'
+            and not exists (
+              select 1 from student_block sb
+              where (sb.blocker_id = ${user.id} and sb.blocked_id = p.author)
+                 or (sb.blocker_id = p.author and sb.blocked_id = ${user.id})
+            )
             and (
               p.audience in ('public', 'academy')
               or (p.audience = 'batch' and p.paper_batch = any(${batchIds}))
@@ -505,7 +531,9 @@ export async function communityAction(sql, action, b, user) {
         `;
 
     let hydrated = await hydratePosts(sql, rawPosts, user);
-    if (filter === "bookmarked") {
+    if (filter === "following") {
+      hydrated = hydrated.filter((p) => p.author_follow_status === "following");
+    } else if (filter === "bookmarked") {
       hydrated = hydrated.filter((p) => p.bookmarked);
     } else if (filter === "challenges") {
       hydrated = hydrated.filter((p) => p.kind === "challenge");

@@ -57,6 +57,22 @@ export const TABLE_ORDER = [
   "tutor_turn",
   "tutor_usage",
   "tutor_error_report",
+  "daily_question",
+  "daily_question_attempt",
+  "daily_month_closure",
+  "daily_monthly_badge",
+  "student_settings",
+  "student_follow",
+  "student_block",
+  "user_report",
+  "support_ticket",
+  "student_badge",
+  "quiz",
+  "quiz_submission",
+  "study_activity_daily",
+  "study_heartbeat_slot",
+  "study_timer_state",
+  "study_session_log",
 ];
 
 function serializeValue(val) {

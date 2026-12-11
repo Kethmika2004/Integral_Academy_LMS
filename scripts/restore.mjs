@@ -44,12 +44,24 @@ const SEQUENCE_TABLES = [
   "tutor_turn",
   "tutor_usage",
   "tutor_error_report",
+  "daily_question",
+  "daily_question_attempt",
+  "daily_monthly_badge",
+  "user_report",
+  "support_ticket",
+  "student_badge",
+  "quiz",
+  "quiz_submission",
+  "study_session_log",
 ];
 
 function deserializeValue(val) {
-  if (val && typeof val === "object" && !Array.isArray(val)) {
+  if (val === null || val === undefined) return null;
+  if (Array.isArray(val)) return JSON.stringify(val);
+  if (typeof val === "object") {
     if (val.__ia_type === "bytea") return Buffer.from(val.base64, "base64");
     if (val.__ia_type === "date") return new Date(val.iso);
+    return JSON.stringify(val);
   }
   return val;
 }

@@ -18,6 +18,8 @@ import {
   getPublicDailyQuestion,
   submitDailyAttempt,
 } from "./daily-question.mjs";
+import { studentSocialAction } from "./student-social.mjs";
+import { studyToolsAction } from "./study-tools.mjs";
 import { digest } from "./security.mjs";
 let connection;
 const db = () => {
@@ -56,7 +58,7 @@ function isPrivateLanHost(hostname) {
 }
 const json = (body, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { ...cache, ...headers } });
-const paperGetActions = ["papers-data", "profile-data", "leaderboard", "admin-papers-data"];
+const paperGetActions = ["papers-data", "profile-data", "leaderboard", "admin-papers-data", "quiz-list"];
 const paperPostActions = [
   "paper-access-request",
   "profile-save",
@@ -69,7 +71,38 @@ const paperPostActions = [
   "mark-save",
   "marks-csv-preview",
   "marks-csv-commit",
+  "quiz-create",
+  "quiz-publish",
+  "quiz-submit",
+  "quiz-grade",
 ];
+const socialGetActions = [
+  "settings-get",
+  "student-search",
+  "social-connections",
+  "student-profile",
+  "student-compare",
+];
+const socialPostActions = [
+  "settings-account-save",
+  "settings-appearance-save",
+  "settings-privacy-save",
+  "settings-notifications-save",
+  "settings-change-password",
+  "settings-logout-other-sessions",
+  "settings-request-deactivation",
+  "support-ticket-create",
+  "profile-image-remove",
+  "social-follow",
+  "social-unfollow",
+  "social-follow-respond",
+  "social-remove-follower",
+  "social-block",
+  "social-unblock",
+  "social-report-user",
+];
+const studyGetActions = ["study-dashboard"];
+const studyPostActions = ["study-timer-save", "study-heartbeat", "study-session-save"];
 const communityGetActions = ["feed", "admin-community-data"];
 const communityPostActions = [
   "post-create",
@@ -220,6 +253,10 @@ export async function api(req) {
         return json(await school(sql, action, Object.fromEntries(url.searchParams), a));
       if (paperGetActions.includes(action))
         return json(await papersAction(sql, action, Object.fromEntries(url.searchParams), a));
+      if (socialGetActions.includes(action))
+        return json(await studentSocialAction(sql, action, Object.fromEntries(url.searchParams), a, req));
+      if (studyGetActions.includes(action))
+        return json(await studyToolsAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (communityGetActions.includes(action))
         return json(await communityAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (messagingGetActions.includes(action))
@@ -309,6 +346,10 @@ export async function api(req) {
     const a = await viewer(sql, req);
     requireValue(a, 401, "credentials");
     if (paperPostActions.includes(action)) return json(await papersAction(sql, action, b, a));
+    if (socialPostActions.includes(action))
+      return json(await studentSocialAction(sql, action, b, a, req));
+    if (studyPostActions.includes(action))
+      return json(await studyToolsAction(sql, action, b, a));
     if (communityPostActions.includes(action)) return json(await communityAction(sql, action, b, a));
     if (messagingPostActions.includes(action)) return json(await messagingAction(sql, action, b, a, req));
     if (tutorPostActions.includes(action)) return json(await tutorAction(sql, action, b, a));

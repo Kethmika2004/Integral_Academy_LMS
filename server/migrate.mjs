@@ -607,6 +607,216 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(16)`;
       }
+      if (!(await tx`select version from academy_migration where version=17`).length) {
+        await tx.unsafe(`
+          -- 1. Account social profile, academic metadata, image positioning, and security fields
+          ALTER TABLE account
+            ADD COLUMN IF NOT EXISTS username text,
+            ADD COLUMN IF NOT EXISTS bio text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS school text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS exam_year int CHECK (exam_year IS NULL OR exam_year BETWEEN 2020 AND 2040),
+            ADD COLUMN IF NOT EXISTS batch_label text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS phone text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS district text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS academic_interests text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS favorite_topics text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS learning_goals text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS qualifications jsonb NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS certificates jsonb NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS self_achievements jsonb NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS avatar_position text NOT NULL DEFAULT '50% 50%',
+            ADD COLUMN IF NOT EXISTS cover_position text NOT NULL DEFAULT '50% 50%',
+            ADD COLUMN IF NOT EXISTS deactivation_requested_at timestamptz,
+            ADD COLUMN IF NOT EXISTS deactivation_reason text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS last_active_at timestamptz;
+
+          CREATE UNIQUE INDEX IF NOT EXISTS account_username_lower_uidx
+            ON account (lower(username))
+            WHERE username IS NOT NULL AND username <> '';
+
+          -- 2. Session metadata for active session management & current login time
+          ALTER TABLE session
+            ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now(),
+            ADD COLUMN IF NOT EXISTS user_agent text NOT NULL DEFAULT '';
+
+          -- 3. Student appearance, privacy, and notification settings
+          CREATE TABLE IF NOT EXISTS student_settings (
+            account bigint PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
+            theme_mode text NOT NULL DEFAULT 'system' CHECK(theme_mode IN ('light','dark','system')),
+            language text NOT NULL DEFAULT 'en' CHECK(language IN ('en','si')),
+            reduce_motion boolean NOT NULL DEFAULT false,
+            data_saver boolean NOT NULL DEFAULT false,
+            density text NOT NULL DEFAULT 'comfortable' CHECK(density IN ('comfortable','compact')),
+            is_private_account boolean NOT NULL DEFAULT false,
+            allow_search_discovery boolean NOT NULL DEFAULT true,
+            allow_follow_requests boolean NOT NULL DEFAULT true,
+            show_school boolean NOT NULL DEFAULT false,
+            show_batch boolean NOT NULL DEFAULT true,
+            show_followers_list boolean NOT NULL DEFAULT true,
+            show_achievements boolean NOT NULL DEFAULT true,
+            allow_academic_comparison boolean NOT NULL DEFAULT false,
+            show_activity_status boolean NOT NULL DEFAULT false,
+            notify_announcements boolean NOT NULL DEFAULT true,
+            notify_lessons boolean NOT NULL DEFAULT true,
+            notify_papers boolean NOT NULL DEFAULT true,
+            notify_schemes boolean NOT NULL DEFAULT true,
+            notify_results boolean NOT NULL DEFAULT true,
+            notify_messages boolean NOT NULL DEFAULT true,
+            notify_daily_challenge boolean NOT NULL DEFAULT true,
+            notify_followers boolean NOT NULL DEFAULT true,
+            notify_follow_requests boolean NOT NULL DEFAULT true,
+            notify_reactions_comments boolean NOT NULL DEFAULT true,
+            notify_achievements boolean NOT NULL DEFAULT true,
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+
+          -- 4. Social connections: follow, follow requests, block, user reports, and support tickets
+          CREATE TABLE IF NOT EXISTS student_follow (
+            follower_id bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            following_id bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            status text NOT NULL DEFAULT 'accepted' CHECK(status IN ('accepted','pending')),
+            created_at timestamptz NOT NULL DEFAULT now(),
+            responded_at timestamptz,
+            PRIMARY KEY (follower_id, following_id),
+            CHECK (follower_id <> following_id)
+          );
+          CREATE INDEX IF NOT EXISTS student_follow_following_idx
+            ON student_follow(following_id, status, created_at desc);
+
+          CREATE TABLE IF NOT EXISTS student_block (
+            blocker_id bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            blocked_id bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (blocker_id, blocked_id),
+            CHECK (blocker_id <> blocked_id)
+          );
+          CREATE INDEX IF NOT EXISTS student_block_blocked_idx ON student_block(blocked_id);
+
+          CREATE TABLE IF NOT EXISTS user_report (
+            id serial PRIMARY KEY,
+            reporter_id bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            target_account_id bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            reason text NOT NULL,
+            details text NOT NULL DEFAULT '',
+            status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','reviewed','dismissed')),
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+
+          CREATE TABLE IF NOT EXISTS support_ticket (
+            id serial PRIMARY KEY,
+            account_id bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            category text NOT NULL CHECK(category IN ('problem','inappropriate','admin_contact')),
+            subject text NOT NULL,
+            details text NOT NULL,
+            status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','in_progress','resolved')),
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+
+          -- 5. Persisted student achievement badges (platform-earned vs teacher-verified)
+          CREATE TABLE IF NOT EXISTS student_badge (
+            id serial PRIMARY KEY,
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            code text NOT NULL,
+            source text NOT NULL DEFAULT 'platform' CHECK(source IN ('platform','teacher_verified')),
+            title_en text NOT NULL,
+            title_si text NOT NULL,
+            description_en text NOT NULL DEFAULT '',
+            description_si text NOT NULL DEFAULT '',
+            metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+            earned_at timestamptz NOT NULL DEFAULT now(),
+            UNIQUE(student, code)
+          );
+          CREATE INDEX IF NOT EXISTS student_badge_student_idx ON student_badge(student, earned_at desc);
+
+          -- 6. Weighted leaderboard config + formal teacher-managed quiz workflow
+          ALTER TABLE paper_batch
+            ADD COLUMN IF NOT EXISTS paper_weight int NOT NULL DEFAULT 70 CHECK(paper_weight BETWEEN 0 AND 100),
+            ADD COLUMN IF NOT EXISTS quiz_weight int NOT NULL DEFAULT 30 CHECK(quiz_weight BETWEEN 0 AND 100),
+            ADD COLUMN IF NOT EXISTS min_assessments int NOT NULL DEFAULT 1 CHECK(min_assessments >= 1);
+
+          CREATE TABLE IF NOT EXISTS quiz (
+            id serial PRIMARY KEY,
+            paper_batch int NOT NULL REFERENCES paper_batch(id) ON DELETE CASCADE,
+            title text NOT NULL,
+            topic text NOT NULL DEFAULT '',
+            assessment_window text NOT NULL DEFAULT '2026-T1',
+            max_marks numeric(6,2) NOT NULL DEFAULT 100 CHECK(max_marks > 0),
+            questions jsonb NOT NULL DEFAULT '[]'::jsonb,
+            published boolean NOT NULL DEFAULT false,
+            results_published boolean NOT NULL DEFAULT false,
+            created_by bigint REFERENCES account(id),
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS quiz_batch_window_idx ON quiz(paper_batch, assessment_window);
+
+          CREATE TABLE IF NOT EXISTS quiz_submission (
+            id serial PRIMARY KEY,
+            quiz_id int NOT NULL REFERENCES quiz(id) ON DELETE CASCADE,
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            answers jsonb NOT NULL DEFAULT '{}'::jsonb,
+            status text NOT NULL DEFAULT 'submitted' CHECK(status IN ('submitted','scored','absent','exempt')),
+            score numeric(6,2) CHECK(score IS NULL OR score >= 0),
+            note text NOT NULL DEFAULT '',
+            submitted_at timestamptz NOT NULL DEFAULT now(),
+            graded_by bigint REFERENCES account(id),
+            graded_at timestamptz,
+            UNIQUE(quiz_id, student)
+          );
+          CREATE INDEX IF NOT EXISTS quiz_submission_student_idx ON quiz_submission(student, status);
+
+          -- 7. Study Tools: active daily study tracking, anti-double-count 1-min slots, timer state & logs
+          CREATE TABLE IF NOT EXISTS study_activity_daily (
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            study_date date NOT NULL,
+            active_seconds int NOT NULL DEFAULT 0 CHECK(active_seconds >= 0 AND active_seconds <= 86400),
+            updated_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (student, study_date)
+          );
+
+          CREATE TABLE IF NOT EXISTS study_heartbeat_slot (
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            slot_minute bigint NOT NULL,
+            source text NOT NULL DEFAULT 'web',
+            created_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (student, slot_minute)
+          );
+
+          CREATE TABLE IF NOT EXISTS study_timer_state (
+            student bigint PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
+            mode text NOT NULL DEFAULT 'timer' CHECK(mode IN ('timer','stopwatch')),
+            timer_duration_sec int NOT NULL DEFAULT 1500 CHECK(timer_duration_sec >= 10 AND timer_duration_sec <= 86400),
+            timer_remaining_sec int NOT NULL DEFAULT 1500 CHECK(timer_remaining_sec >= 0 AND timer_remaining_sec <= 86400),
+            timer_running boolean NOT NULL DEFAULT false,
+            timer_ends_at timestamptz,
+            stopwatch_elapsed_ms bigint NOT NULL DEFAULT 0 CHECK(stopwatch_elapsed_ms >= 0),
+            stopwatch_running boolean NOT NULL DEFAULT false,
+            stopwatch_started_at timestamptz,
+            stopwatch_laps jsonb NOT NULL DEFAULT '[]'::jsonb,
+            sound_enabled boolean NOT NULL DEFAULT true,
+            notify_enabled boolean NOT NULL DEFAULT true,
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+
+          CREATE TABLE IF NOT EXISTS study_session_log (
+            id serial PRIMARY KEY,
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            kind text NOT NULL CHECK(kind IN ('timer','stopwatch')),
+            label text NOT NULL DEFAULT '',
+            duration_sec int NOT NULL CHECK(duration_sec >= 0),
+            laps jsonb NOT NULL DEFAULT '[]'::jsonb,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS study_session_log_student_idx ON study_session_log(student, created_at desc);
+
+          -- 8. Sanitize any existing daily_question notation hints that leaked the answer
+          UPDATE daily_question
+          SET
+            notation_hint_en = 'Enter an exact mathematical expression. Formatting errors will not consume an attempt.',
+            notation_hint_si = 'නිවැරදි ගණිත ප්‍රකාශනයක් ඇතුළත් කරන්න. ආකෘති දෝෂ සඳහා උත්සාහය ගණන් නොගනී.'
+          WHERE notation_hint_en ILIKE '%ln(2)/4%' OR notation_hint_si ILIKE '%ln(2)/4%';
+        `);
+        await tx`insert into academy_migration(version) values(17)`;
+      }
     });
   } finally {
     await sql.end();

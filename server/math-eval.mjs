@@ -166,8 +166,8 @@ export function evaluateMathExpression(rawInput) {
     return {
       ok: false,
       code: "empty",
-      message_en: "Enter an exact expression such as ln(2)/4 or (1/4)*ln(2).",
-      message_si: "ln(2)/4 හෝ (1/4)*ln(2) වැනි නිවැරදි ප්‍රකාශනයක් ඇතුළත් කරන්න.",
+      message_en: "Enter an exact mathematical expression. Formatting errors will not consume an attempt.",
+      message_si: "නිවැරදි ගණිත ප්‍රකාශනයක් ඇතුළත් කරන්න. ආකෘති දෝෂ සඳහා උත්සාහය ගණන් නොගනී.",
     };
   }
   const normalized = normalizeRawExpression(rawInput);
@@ -183,8 +183,8 @@ export function evaluateMathExpression(rawInput) {
     return {
       ok: false,
       code: "syntax",
-      message_en: "Expression is too long. Use concise exact notation such as ln(2)/4.",
-      message_si: "ප්‍රකාශනය දිගු වැඩිය. ln(2)/4 වැනි කෙටි ස්වරූපයක් භාවිත කරන්න.",
+      message_en: "Expression is too long. Use concise exact mathematical notation.",
+      message_si: "ප්‍රකාශනය දිගු වැඩිය. කෙටි නිවැරදි ගණිත ස්වරූපයක් භාවිත කරන්න.",
     };
   }
 

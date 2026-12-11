@@ -112,8 +112,10 @@ export const SHOWCASE_DAILY_QUESTION = {
   prompt_en: "Without using a calculator, find the exact value of the integral.",
   prompt_si: "ගණක යන්ත්‍රයක් භාවිත නොකර පහත අනුකලයේ නිවැරදි අගය සොයන්න.",
   equation_latex: "I = \\int_0^1 \\frac{\\arctan(x)}{(1 + x)^2}\\,dx",
-  notation_hint_en: "Use radians. Exact forms accepted, e.g. ln(2)/4 or (1/4)*ln(2).",
-  notation_hint_si: "රේඩියන භාවිත කරන්න. ln(2)/4 හෝ (1/4)*ln(2) වැනි නිවැරදි ස්වරූප පිළිගැනේ.",
+  notation_hint_en:
+    "Enter an exact mathematical expression. Formatting errors will not consume an attempt.",
+  notation_hint_si:
+    "නිවැරදි ගණිත ප්‍රකාශනයක් ඇතුළත් කරන්න. ආකෘති දෝෂ සඳහා උත්සාහය ගණන් නොගනී.",
   hint_en: "Consider integration by parts on the arctangent factor, then look closely at the structure of the remaining rational integral.",
   hint_si: "arctan(x) කොටස සඳහා කොටස් වශයෙන් අනුකලනය යොදා, ඉතිරි වන භාගික අනුකලයේ ව්‍යුහය හොඳින් නිරීක්ෂණය කරන්න.",
   answer_key: "(ln 2)/4",
@@ -209,6 +211,15 @@ function serializeQuestionForViewer(q, { todayStr, mySummary = null }) {
   const scheduledDate = formatDateISO(q.scheduled_date);
   const canRevealSolution =
     Boolean(q.solution_released) && Boolean(mySummary && mySummary.attempt_count > 0);
+  const defaultHintEn =
+    "Enter an exact mathematical expression. Formatting errors will not consume an attempt.";
+  const defaultHintSi =
+    "නිවැරදි ගණිත ප්‍රකාශනයක් ඇතුළත් කරන්න. ආකෘති දෝෂ සඳහා උත්සාහය ගණන් නොගනී.";
+  const rawHintEn = String(q.notation_hint_en || "");
+  const rawHintSi = String(q.notation_hint_si || "");
+  const leaksAnswer = (h) =>
+    /ln\(2\)\/4|\(1\/4\)\*ln\(2\)/i.test(h) ||
+    (q.answer_key && h.toLowerCase().includes(String(q.answer_key).trim().toLowerCase()));
   return {
     id: Number(q.id),
     scheduled_date: scheduledDate,
@@ -222,10 +233,8 @@ function serializeQuestionForViewer(q, { todayStr, mySummary = null }) {
     prompt_en: q.prompt_en || "",
     prompt_si: q.prompt_si || "",
     equation_latex: q.equation_latex || "",
-    notation_hint_en:
-      q.notation_hint_en || "Use radians. Exact forms accepted, e.g. ln(2)/4 or (1/4)*ln(2).",
-    notation_hint_si:
-      q.notation_hint_si || "රේඩියන භාවිත කරන්න. ln(2)/4 හෝ (1/4)*ln(2) වැනි නිවැරදි ස්වරූප පිළිගැනේ.",
+    notation_hint_en: rawHintEn && !leaksAnswer(rawHintEn) ? rawHintEn : defaultHintEn,
+    notation_hint_si: rawHintSi && !leaksAnswer(rawHintSi) ? rawHintSi : defaultHintSi,
     hint_en: q.hint_en || "",
     hint_si: q.hint_si || "",
     solution_released: Boolean(q.solution_released),

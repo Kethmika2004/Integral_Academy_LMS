@@ -41,12 +41,13 @@ export function cookieHash(req) {
 }
 export async function viewer(sql, req, active = true) {
   const [a] =
-    await sql`select a.id,a.login,a.role,a.name from account a join session s on s.account=a.id where s.hash=${cookieHash(req)} and s.active=${active} and s.expires>now() and a.verified`;
+    await sql`select a.id,a.login,a.role,a.name,a.username,a.batch_label,a.exam_year,(a.avatar_bytes is not null) as has_avatar,s.created_at as session_started_at from account a join session s on s.account=a.id where s.hash=${cookieHash(req)} and s.active=${active} and s.expires>now() and a.verified`;
   return a;
 }
-async function session(tx, a, active, includeToken = false) {
+async function session(tx, a, active, includeToken = false, userAgent = "") {
   const raw = random();
-  await tx`insert into session values(${digest(raw)},${a.id},${active},now()+${active ? "8 hours" : "5 minutes"}::interval)`;
+  const ua = String(userAgent || "").slice(0, 240);
+  await tx`insert into session(hash,account,active,expires,created_at,user_agent) values(${digest(raw)},${a.id},${active},now()+${active ? "8 hours" : "5 minutes"}::interval,now(),${ua})`;
   return {
     body: {
       next: active ? (a.role === "student" ? "/student" : "/admin") : "/mfa",
@@ -153,7 +154,7 @@ export async function accountAction(sql, action, b, req) {
       const ok = await matches(b.password, a?.password || dummy);
       requireValue(ok && a?.verified, 401, "credentials");
       await tx`delete from session where hash=${cookieHash(req)}`;
-      return session(tx, a, a.role === "student", isMobile);
+      return session(tx, a, a.role === "student", isMobile, req.headers.get("user-agent") || "");
     });
   }
   if (action === "mfa")
@@ -170,7 +171,7 @@ export async function accountAction(sql, action, b, req) {
         await tx`delete from session where hash=${cookieHash(req)} and not active and expires>now() returning account`;
       requireValue(used.length === 1, 401, "credentials");
       await tx`update account set last_step=${step} where id=${a.id}`;
-      return session(tx, a, true, isMobile);
+      return session(tx, a, true, isMobile, req.headers.get("user-agent") || "");
     });
   if (action === "logout") {
     const isMobile = req.headers.get("x-ia-client") === "mobile";
