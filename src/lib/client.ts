@@ -416,6 +416,27 @@ export type CommunityPost = {
   kind: "challenge" | "question" | "solution" | "tip" | "article" | "image" | "video" | "curated" | "poll";
   content_format?: string;
   subject_category?: string;
+  media_format?: string;
+  cached_media_id?: number | null;
+  cached_media_url?: string;
+  external_media_url?: string;
+  media_credit?: {
+    photographer?: string;
+    publisher?: string;
+    license?: string;
+    attribution_text?: string;
+    alt_text?: string;
+    is_illustrative?: boolean;
+    width?: number | null;
+    height?: number | null;
+  };
+  summary_en?: string;
+  summary_si?: string;
+  translation_source?: "original" | "teacher" | "reviewed" | "auto";
+  discussion_prompt?: string;
+  guess_prompt?: string;
+  guess_reveal?: string;
+  video_duration_label?: string;
   visual_spec?: PostVisualSpec;
   metadata?: Record<string, unknown>;
   poll?: CommunityPoll | null;

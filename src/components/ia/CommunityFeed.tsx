@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowUp,
   Award,
@@ -11,6 +12,7 @@ import {
   Copy,
   CornerDownRight,
   ExternalLink,
+  Eye,
   EyeOff,
   Flag,
   Flame,
@@ -18,7 +20,9 @@ import {
   Heart,
   HelpCircle,
   Image as ImageIcon,
+  Languages,
   Lightbulb,
+  Maximize2,
   MessageCircle,
   MoreHorizontal,
   Pencil,
@@ -46,14 +50,8 @@ import { useWords } from "./Forms";
 import { openTutorProblem } from "./MathsTutor";
 import { EducationalVisualCard } from "./EducationalVisualCard";
 import { PostComposerModal, type ComposerInitialKind } from "./PostComposerModal";
-import {
-  call,
-  type CommunityPoll,
-  type CommunityPost,
-  type CommunityReply,
-  type FeedData,
-  type Viewer,
-} from "@/lib/client";
+import { call, type CommunityPoll, type CommunityPost, type CommunityReply, type FeedData, type Viewer } from "@/lib/client";
+import { usePrefs } from "@/lib/prefs";
 
 type FeedTab = "for_you" | "following" | "latest" | "problems" | "saved";
 
@@ -100,6 +98,224 @@ async function readImageBase64(file: File | null) {
     reader.readAsDataURL(file);
   });
   return { base64, mime: file.type };
+}
+
+function ImageLightbox({
+  src,
+  alt,
+  credit,
+  onClose,
+}: {
+  src: string;
+  alt: string;
+  credit?: string;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={alt}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950/90 p-4 backdrop-blur-md"
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close image"
+        className="absolute right-4 top-4 grid size-10 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+      >
+        <X className="size-5" />
+      </button>
+      <img
+        src={src}
+        alt={alt}
+        className="max-h-[84vh] max-w-[94vw] rounded-2xl object-contain shadow-2xl"
+      />
+      {credit && (
+        <p className="mt-3 max-w-2xl text-center text-xs font-medium text-sky-100/85">{credit}</p>
+      )}
+    </div>,
+    document.body,
+  );
+}
+
+function CachedPhotoBlock({
+  post,
+  onOpenLightbox,
+}: {
+  post: CommunityPost;
+  onOpenLightbox: (src: string, alt: string, credit: string) => void;
+}) {
+  const w = useWords();
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!post.cached_media_url || failed) return null;
+
+  const credit = post.media_credit;
+  const creditParts = [
+    credit?.is_illustrative ? w("Illustrative photo", "නිදර්ශන ඡායාරූපය") : "",
+    credit?.photographer || "",
+    credit?.publisher || post.external_source_name || "",
+    credit?.license || "",
+  ].filter(Boolean);
+  const creditLine = credit?.attribution_text || creditParts.join(" · ");
+
+  // Respect natural portrait vs landscape proportions cleanly without awkward cropping
+  const isPortrait = Boolean(credit?.width && credit?.height && credit.height > credit.width * 1.05);
+
+  return (
+    <figure className="!m-0 space-y-1.5">
+      <div className="group relative overflow-hidden rounded-2xl border border-border/80 bg-secondary/35">
+        {!loaded && <div className="aspect-video w-full animate-pulse bg-secondary/70" />}
+        <img
+          src={post.cached_media_url}
+          alt={credit?.alt_text || post.title}
+          loading="lazy"
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          onClick={() => onOpenLightbox(post.cached_media_url!, credit?.alt_text || post.title, creditLine)}
+          className={`w-full cursor-zoom-in transition duration-300 group-hover:scale-[1.01] ${
+            loaded ? "opacity-100" : "absolute inset-0 opacity-0"
+          } ${isPortrait ? "mx-auto max-h-[520px] object-contain bg-slate-950/90" : "max-h-[430px] object-cover"}`}
+        />
+        {loaded && (
+          <button
+            type="button"
+            onClick={() => onOpenLightbox(post.cached_media_url!, credit?.alt_text || post.title, creditLine)}
+            aria-label={w("Open full image", "ඡායාරූපය විශාල කරන්න")}
+            className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-slate-950/70 px-2.5 py-1 text-[11px] font-semibold text-white opacity-90 backdrop-blur-sm transition hover:bg-slate-950 sm:opacity-0 sm:group-hover:opacity-100"
+          >
+            <Maximize2 className="size-3" />
+            {w("Open image", "විශාල කරන්න")}
+          </button>
+        )}
+      </div>
+      {creditLine && (
+        <figcaption className="px-1 text-[11px] text-muted-foreground">
+          {credit?.is_illustrative ? (
+            <span className="mr-1.5 font-semibold text-foreground/70">
+              {w("Illustrative photo", "නිදර්ශන ඡායාරූපය")} ·
+            </span>
+          ) : null}
+          {creditLine}
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
+function YouTubeFeedCard({
+  post,
+  isPlaying,
+  dataSaver,
+  onPlay,
+  onPause,
+}: {
+  post: CommunityPost;
+  isPlaying: boolean;
+  dataSaver: boolean;
+  onPlay: () => void;
+  onPause: () => void;
+}) {
+  const w = useWords();
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Automatically pause/unload when scrolled away from viewport!
+  useEffect(() => {
+    if (!isPlaying || !containerRef.current) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0] && !entries[0].isIntersecting) {
+          onPause();
+        }
+      },
+      { threshold: 0.15 },
+    );
+    obs.observe(containerRef.current);
+    return () => obs.disconnect();
+  }, [isPlaying, onPause]);
+
+  const thumbSrc =
+    post.cached_media_url || `https://i.ytimg.com/vi/${post.external_youtube_id}/hqdefault.jpg`;
+
+  return (
+    <div ref={containerRef} className="overflow-hidden rounded-2xl border border-border bg-slate-950">
+      {!isPlaying ? (
+        <button
+          type="button"
+          onClick={onPlay}
+          className="group relative block aspect-video w-full overflow-hidden text-left"
+          aria-label={w(`Play video: ${post.title}`, `වීඩියෝව නරඹන්න: ${post.title}`)}
+        >
+          <img
+            src={thumbSrc}
+            alt={post.title}
+            loading="lazy"
+            className="size-full object-cover transition duration-500 group-hover:scale-[1.03]"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent" />
+          <div className="absolute inset-0 flex items-center justify-center">
+            <span className="grid size-14 place-items-center rounded-full bg-primary/95 text-white shadow-xl ring-4 ring-white/25 transition group-hover:scale-110">
+              <Play className="ml-0.5 size-6 fill-current" />
+            </span>
+          </div>
+          <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 text-xs text-white">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/75 px-2.5 py-1 font-semibold backdrop-blur-sm">
+              <Video className="size-3.5 text-amber-400" />
+              {post.external_source_name || post.external_creator || "YouTube"}
+              {post.video_duration_label ? ` · ${post.video_duration_label}` : ""}
+            </span>
+            <span className="rounded-full bg-slate-950/75 px-2.5 py-1 text-[11px] font-medium text-sky-200 backdrop-blur-sm">
+              {dataSaver ? w("Click to load (Data saver)", "වීඩියෝව පූරණය කරන්න") : w("Watch in feed", "මෙහිම නරඹන්න")}
+            </span>
+          </div>
+        </button>
+      ) : (
+        <div className="space-y-0">
+          <div className="aspect-video w-full bg-black">
+            <iframe
+              src={`https://www.youtube-nocookie.com/embed/${post.external_youtube_id}?autoplay=1&rel=0&modestbranding=1`}
+              title={post.title}
+              className="size-full border-0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          </div>
+          <div className="flex items-center justify-between bg-slate-950 px-3 py-1.5 text-[11px] text-sky-200/85">
+            <span>{post.external_source_name || post.external_creator}</span>
+            <div className="flex items-center gap-3">
+              {post.external_url && (
+                <a
+                  href={post.external_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-sky-300 hover:underline"
+                >
+                  {w("Open on YouTube ↗", "YouTube හි විවෘත කරන්න ↗")}
+                </a>
+              )}
+              <button type="button" onClick={onPause} className="font-semibold text-white/80 hover:text-white">
+                {w("Close player", "වසන්න")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function VideoBlock({
@@ -518,17 +734,30 @@ function SocialPostCard({
   post,
   viewer,
   dataSaver,
+  activeVideoPostId,
+  onSetActiveVideo,
+  onOpenLightbox,
+  onTopicClick,
+  onViewed,
   onChanged,
   onHidden,
 }: {
   post: CommunityPost;
   viewer: Viewer | null;
   dataSaver: boolean;
+  activeVideoPostId: number | null;
+  onSetActiveVideo: (postId: number | null) => void;
+  onOpenLightbox: (src: string, alt: string, credit: string) => void;
+  onTopicClick: (topic: string) => void;
+  onViewed: (postId: number) => void;
   onChanged: () => void;
   onHidden: (postId: number) => void;
 }) {
   const w = useWords();
+  const { lang } = usePrefs();
   const [expandedText, setExpandedText] = useState(false);
+  const [showAlternateLang, setShowAlternateLang] = useState(false);
+  const [guessRevealed, setGuessRevealed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reactionTrayOpen, setReactionTrayOpen] = useState(false);
   const [whyOpen, setWhyOpen] = useState(false);
@@ -548,9 +777,26 @@ function SocialPostCard({
   const [showHint, setShowHint] = useState(false);
   const [showSolution, setShowSolution] = useState(false);
   const [toast, setToast] = useState("");
+  const cardRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const longPressRef = useRef<number | null>(null);
   const replyInputRef = useRef<HTMLTextAreaElement>(null);
+
+  // Record lightweight view signal once when post becomes clearly visible
+  useEffect(() => {
+    if (!cardRef.current) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          onViewed(post.id);
+          obs.disconnect();
+        }
+      },
+      { threshold: 0.55 },
+    );
+    obs.observe(cardRef.current);
+    return () => obs.disconnect();
+  }, [post.id, onViewed]);
 
   const isStaff = viewer?.role === "owner" || viewer?.role === "admin";
   const shareUrl =
@@ -582,8 +828,20 @@ function SocialPostCard({
         ? "insightful"
         : null;
 
-  const isLongBody = post.body.length > 360;
-  const displayedBody = isLongBody && !expandedText ? safeTruncateTex(post.body, 355) : post.body;
+  // Bilingual summary preference (keep original authentic text, let students flip EN <-> SI cleanly!)
+  const hasBilingualSummaries = Boolean(post.summary_si && (post.summary_en || post.body));
+  const preferredBody = hasBilingualSummaries
+    ? lang === "si"
+      ? showAlternateLang
+        ? post.summary_en || post.body
+        : post.summary_si!
+      : showAlternateLang
+        ? post.summary_si!
+        : post.summary_en || post.body
+    : post.body;
+
+  const isLongBody = preferredBody.length > 360;
+  const displayedBody = isLongBody && !expandedText ? safeTruncateTex(preferredBody, 355) : preferredBody;
 
   // Organize comments into top-level + nested children
   const { topReplies, childMap } = useMemo(() => {
@@ -678,7 +936,10 @@ function SocialPostCard({
   }
 
   return (
-    <article className="rounded-3xl border border-border/80 bg-card/95 p-4 shadow-[0_2px_18px_-8px_rgba(3,16,54,0.12)] transition hover:border-primary/25 sm:p-5">
+    <article
+      ref={cardRef}
+      className="rounded-3xl border border-border/80 bg-card/95 p-4 shadow-[0_2px_18px_-8px_rgba(3,16,54,0.12)] transition hover:border-primary/25 sm:p-5"
+    >
       {/* Subtle top context indicator (only when pinned or trending) */}
       {(post.pinned || post.trending_in_batch) && (
         <div className="mb-2.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold">
@@ -700,9 +961,9 @@ function SocialPostCard({
       {/* HEADER */}
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          {post.kind === "curated" || post.is_evergreen ? (
+          {post.kind === "curated" || post.is_evergreen || post.author_role !== "student" ? (
             <AcademyAvatar size="sm" alt="Integral Academy" />
-          ) : post.author_role === "student" ? (
+          ) : (
             <a
               href={post.is_mine ? "/profile" : `/u/${encodeURIComponent(post.author_username || post.author_id)}`}
               className="shrink-0 rounded-full transition hover:scale-105"
@@ -718,8 +979,6 @@ function SocialPostCard({
                 <Avatar name={post.author_name} size="sm" />
               )}
             </a>
-          ) : (
-            <Avatar name={post.author_name} size="sm" />
           )}
 
           <div className="min-w-0">
@@ -733,7 +992,9 @@ function SocialPostCard({
                 </a>
               ) : (
                 <strong className="truncate font-bold text-foreground">
-                  {post.kind === "curated" || post.is_evergreen ? "Integral Academy" : post.author_name}
+                  {post.external_source_name && !post.external_source_name.startsWith("Integral Academy")
+                    ? `Integral Academy · ${post.external_source_name}`
+                    : "Integral Academy"}
                 </strong>
               )}
               {(post.author_role !== "student" || post.source_verified) && (
@@ -844,8 +1105,33 @@ function SocialPostCard({
                   className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-primary hover:bg-primary/10"
                 >
                   <Sparkles className="size-3.5" />
-                  {w("Ask Maths Tutor AI", "ගණිත ගුරුවරයාගෙන් අසන්න")}
+                  {w("Ask Integral AI", "ගණිත ගුරුවරයාගෙන් අසන්න")}
                 </button>
+                {post.external_url && post.source_available && (
+                  <a
+                    href={post.external_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-foreground hover:bg-secondary"
+                  >
+                    <ExternalLink className="size-3.5 text-primary" />
+                    {post.external_youtube_id ? w("Watch on YouTube", "YouTube හි නරඹන්න") : w("View original article", "මුල් ලිපිය බලන්න")}
+                  </a>
+                )}
+                {post.topic && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onTopicClick(post.topic);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-foreground hover:bg-secondary"
+                  >
+                    <Hash className="size-3.5 text-amber-500" />
+                    {w("Explore related topic", "මෙම මාතෘකාව ගවේෂණය")}
+                  </button>
+                )}
                 <div className="my-1 border-t border-border" />
                 <button
                   type="button"
@@ -1021,9 +1307,9 @@ function SocialPostCard({
           </div>
         </div>
       ) : (
-        /* CONTENT */
+        /* MEDIA-FIRST CONTENT */
         <div className="mt-3 space-y-3">
-          <h3 className="!m-0 text-[16px] font-bold leading-snug tracking-tight text-foreground sm:text-[17px]">
+          <h3 className="!m-0 text-[16px] font-bold leading-snug tracking-tight text-foreground sm:text-[17.5px]">
             <RichTex text={post.title} />
           </h3>
 
@@ -1040,8 +1326,66 @@ function SocialPostCard({
             )}
           </div>
 
-          {/* Local Programmatic Visual Card (when no uploaded image/video/YouTube embed) */}
-          {!post.has_media && !post.external_youtube_id && post.visual_spec?.template && (
+          {hasBilingualSummaries && (
+            <div className="flex items-center gap-2 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setShowAlternateLang((v) => !v)}
+                className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+              >
+                <Languages className="size-3.5" />
+                {lang === "si"
+                  ? showAlternateLang
+                    ? "සිංහල සාරාංශය පෙන්වන්න"
+                    : "Read in English"
+                  : showAlternateLang
+                    ? "Show English summary"
+                    : "සිංහල සාරාංශය කියවන්න"}
+              </button>
+              {post.translation_source === "auto" && (
+                <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
+                  {w("Auto-translated", "ස්වයංක්‍රීය පරිවර්තනය")}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* 1. Embedded Educational YouTube Video (Click-to-load, pause on scroll away, single-active) */}
+          {post.external_youtube_id && post.source_available && (
+            <YouTubeFeedCard
+              post={post}
+              isPlaying={activeVideoPostId === post.id}
+              dataSaver={dataSaver}
+              onPlay={() => onSetActiveVideo(post.id)}
+              onPause={() => onSetActiveVideo(null)}
+            />
+          )}
+
+          {/* 2. Cached Real-World Photograph (NASA / Wikimedia / Science News — Full-bleed + Lightbox) */}
+          {!post.external_youtube_id && post.cached_media_url && (
+            <CachedPhotoBlock post={post} onOpenLightbox={onOpenLightbox} />
+          )}
+
+          {/* 3. Uploaded Student Photo / Diagram */}
+          {!post.cached_media_url && post.has_media && post.media_mime.startsWith("image/") && (
+            <div className="overflow-hidden rounded-2xl border border-border bg-secondary/20">
+              <img
+                src={`/api/post-media/${post.id}/media`}
+                alt={post.title}
+                loading="lazy"
+                onClick={() => onOpenLightbox(`/api/post-media/${post.id}/media`, post.title, post.author_name)}
+                className="max-h-[460px] w-full cursor-zoom-in object-contain"
+              />
+            </div>
+          )}
+
+          {/* 4. Uploaded Short Video */}
+          {post.has_media && post.media_mime.startsWith("video/") && (
+            <VideoBlock post={post} dataSaver={dataSaver} />
+          )}
+
+          {/* 5. Local Programmatic Visual Card ONLY when there is NO real photo and NO video */}
+          {!post.cached_media_url && !post.has_media && !post.external_youtube_id && post.visual_spec?.template && (
             <EducationalVisualCard
               spec={post.visual_spec}
               topic={post.topic}
@@ -1050,79 +1394,91 @@ function SocialPostCard({
             />
           )}
 
-          {/* Uploaded Photo / Diagram */}
-          {post.has_media && post.media_mime.startsWith("image/") && (
-            <div className="overflow-hidden rounded-2xl border border-border bg-secondary/20">
-              <img
-                src={`/api/post-media/${post.id}/media`}
-                alt={post.title}
-                loading="lazy"
-                className="max-h-[460px] w-full object-contain"
-              />
+          {/* 6. Interactive Poll */}
+          {post.poll && <PollWidget postId={post.id} initialPoll={post.poll} />}
+
+          {/* 7. Interactive "Guess Before You Read" Prediction Reveal */}
+          {post.guess_prompt && post.guess_reveal && (
+            <div className="rounded-2xl border border-amber-400/35 bg-amber-400/10 p-3.5 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="!m-0 font-bold text-amber-900 dark:text-amber-200">
+                  <RichTex text={post.guess_prompt} />
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setGuessRevealed((v) => !v)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500 px-3 py-1 text-[11px] font-bold text-slate-950 transition hover:brightness-105"
+                >
+                  <Eye className="size-3" />
+                  {guessRevealed ? w("Hide answer", "සඟවන්න") : w("Reveal explanation", "පැහැදිලි කිරීම බලන්න")}
+                </button>
+              </div>
+              {guessRevealed && (
+                <div className="rounded-xl border border-amber-400/30 bg-card/85 p-2.5 text-[13px] leading-relaxed text-foreground">
+                  <RichTex text={post.guess_reveal} />
+                </div>
+              )}
             </div>
           )}
 
-          {/* Uploaded Short Video */}
-          {post.has_media && post.media_mime.startsWith("video/") && (
-            <VideoBlock post={post} dataSaver={dataSaver} />
+          {/* 8. Optional Discussion Question Prompt */}
+          {post.discussion_prompt && (
+            <div className="flex items-start justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs">
+              <div className="min-w-0 leading-relaxed text-foreground">
+                <span className="mr-1.5 font-bold text-primary">{w("Think & Discuss:", "සිතා සාකච්ඡා කරන්න:")}</span>
+                <RichTex text={post.discussion_prompt} />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCommentsOpen(true);
+                  window.setTimeout(() => replyInputRef.current?.focus(), 80);
+                }}
+                className="shrink-0 rounded-full bg-primary/15 px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-primary hover:text-primary-foreground"
+              >
+                {w("Reply", "පිළිතුරු")}
+              </button>
+            </div>
           )}
 
-          {/* Interactive Poll */}
-          {post.poll && <PollWidget postId={post.id} initialPoll={post.poll} />}
-
-          {/* Curated YouTube Embed or Clean Source Attribution Card */}
-          {(post.kind === "curated" || post.is_evergreen) && (
-            <div className="space-y-2.5">
-              {post.external_youtube_id && post.source_available && (
-                <div className="aspect-video w-full overflow-hidden rounded-2xl border border-border bg-black">
-                  <iframe
-                    src={`https://www.youtube-nocookie.com/embed/${post.external_youtube_id}?rel=0&modestbranding=1`}
-                    title={post.title}
-                    loading="lazy"
-                    className="size-full border-0"
-                    allowFullScreen
-                    referrerPolicy="strict-origin-when-cross-origin"
-                  />
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/80 bg-secondary/30 px-3.5 py-2.5 text-xs">
-                <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
-                      post.is_evergreen
-                        ? "bg-primary/12 text-primary"
-                        : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    }`}
-                  >
-                    {post.is_evergreen
-                      ? w("Evergreen Concept", "සදාකාලික සංකල්පය")
-                      : w("Verified Source", "තහවුරු කළ මූලාශ්‍රය")}
+          {/* 9. Compact One-Line Source Attribution (replaces bulky boxes!) */}
+          {(post.external_url || post.is_evergreen) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11.5px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`size-1.5 rounded-full ${
+                    post.is_evergreen ? "bg-primary" : "bg-emerald-500"
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="font-semibold text-foreground/80">
+                  {post.external_source_name || post.external_creator || "Integral Academy"}
+                </span>
+                {post.source_published_at && (
+                  <span>
+                    ·{" "}
+                    {new Date(post.source_published_at).toLocaleDateString("en-GB", {
+                      dateStyle: "medium",
+                    })}
                   </span>
-                  <span className="font-medium text-foreground">
-                    {post.external_creator || post.external_source_name || "Integral Academy"}
+                )}
+                {post.is_evergreen && (
+                  <span className="text-[10.5px] text-muted-foreground">
+                    · {w("Evergreen study note", "අධ්‍යයන සටහන")}
                   </span>
-                  {post.source_published_at && (
-                    <span>
-                      ·{" "}
-                      {new Date(post.source_published_at).toLocaleDateString("en-GB", {
-                        dateStyle: "medium",
-                      })}
-                    </span>
-                  )}
-                </div>
-                {post.external_url && post.source_available && (
-                  <a
-                    href={post.external_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-bold text-primary hover:underline"
-                  >
-                    {w("Original publication", "මුල් ප්‍රකාශනය")}
-                    <ExternalLink className="size-3.5" />
-                  </a>
                 )}
               </div>
+              {post.external_url && post.source_available && (
+                <a
+                  href={post.external_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                >
+                  {post.external_youtube_id ? w("Source video", "වීඩියෝ මූලාශ්‍රය") : w("Original source", "මුල් ලිපිය")}
+                  <ExternalLink className="size-3" />
+                </a>
+              )}
             </div>
           )}
 
@@ -1478,7 +1834,17 @@ export function CommunityFeed() {
   const [pendingNewCount, setPendingNewCount] = useState(0);
   const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   const [lastServerTime, setLastServerTime] = useState<string>(() => new Date().toISOString());
+  const [activeVideoPostId, setActiveVideoPostId] = useState<number | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string; credit: string } | null>(null);
+  const refreshNonceRef = useRef(0);
+  const viewedSentRef = useRef<Set<number>>(new Set());
   const sentinelRef = useRef<HTMLDivElement>(null);
+
+  const handleMarkViewed = useCallback((postId: number) => {
+    if (viewedSentRef.current.has(postId)) return;
+    viewedSentRef.current.add(postId);
+    void call("feed-signal", { post_id: postId, signal: "viewed" }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -1493,9 +1859,10 @@ export function CommunityFeed() {
   }, []);
 
   const fetchPage = useCallback(
-    async ({ cursor = "0", append = false } = {}) => {
+    async ({ cursor = "0", append = false, manualRefresh = false } = {}) => {
       if (append) setLoadingMore(true);
       else setLoading(true);
+      if (manualRefresh) refreshNonceRef.current += 1;
       setError("");
       try {
         const params = new URLSearchParams({
@@ -1504,6 +1871,7 @@ export function CommunityFeed() {
           limit: "15",
           cursor,
         });
+        if (refreshNonceRef.current > 0) params.set("refresh_nonce", String(refreshNonceRef.current));
         if (topicFilter) params.set("topic", topicFilter);
         const res = await call<FeedData>(`feed?${params.toString()}`);
         setEligibleBatches(res.eligible_batches || []);
@@ -1759,7 +2127,7 @@ export function CommunityFeed() {
               </button>
               <button
                 type="button"
-                onClick={() => void fetchPage({ cursor: "0", append: false })}
+                onClick={() => void fetchPage({ cursor: "0", append: false, manualRefresh: true })}
                 aria-label={w("Refresh feed", "යාවත්කාලීන කරන්න")}
                 className="grid size-8 place-items-center rounded-full border border-border bg-card text-muted-foreground transition hover:border-primary hover:text-primary"
               >
@@ -1845,6 +2213,11 @@ export function CommunityFeed() {
                   post={post}
                   viewer={viewer}
                   dataSaver={dataSaver}
+                  activeVideoPostId={activeVideoPostId}
+                  onSetActiveVideo={setActiveVideoPostId}
+                  onOpenLightbox={(src, alt, credit) => setLightbox({ src, alt, credit })}
+                  onTopicClick={(t) => setTopicFilter(t)}
+                  onViewed={handleMarkViewed}
                   onChanged={() => void fetchPage({ cursor: "0", append: false })}
                   onHidden={(id) => setPosts((prev) => prev.filter((p) => p.id !== id))}
                 />
@@ -1951,7 +2324,9 @@ export function CommunityFeed() {
                     href={`/p/${d.id}`}
                     className="block rounded-2xl border border-border/60 bg-secondary/25 p-2.5 transition hover:border-primary/40"
                   >
-                    <p className="!m-0 line-clamp-2 text-xs font-semibold text-foreground">{d.title}</p>
+                    <div className="line-clamp-2 text-xs font-semibold text-foreground">
+                      <RichTex text={d.title} />
+                    </div>
                     <p className="!m-0 mt-1 text-[10.5px] text-muted-foreground">
                       {d.reply_count} {w("replies", "පිළිතුරු")}
                       {d.has_endorsed ? ` · ✓ ${w("Endorsed", "අනුමත")}` : ""}
@@ -1963,6 +2338,16 @@ export function CommunityFeed() {
           )}
         </aside>
       </div>
+
+      {/* FULLSCREEN IMAGE LIGHTBOX */}
+      {lightbox && (
+        <ImageLightbox
+          src={lightbox.src}
+          alt={lightbox.alt}
+          credit={lightbox.credit}
+          onClose={() => setLightbox(null)}
+        />
+      )}
 
       {/* POST COMPOSER MODAL */}
       <PostComposerModal
