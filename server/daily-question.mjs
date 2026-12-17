@@ -10,7 +10,17 @@
 //   question, live Asia/Colombo date match, and exact equivalence to server-side answer_key.
 
 import { Problem, requireValue, text } from "./accounts.mjs";
-import { evaluateMathExpression, isEquivalentExactAnswer } from "./math-eval.mjs";
+import { evaluateMathExpression, gradeStructuredAnswer, isEquivalentExactAnswer } from "./math-eval.mjs";
+import {
+  adminDailyManagerAction,
+  colomboMidnightCountdown,
+  computeStreaks,
+  evaluateAndAwardAchievements,
+  generateCertificateCode,
+  getDailyChallengeConfig,
+  runDailyMidnightScheduler,
+  setSharedDailyClock,
+} from "./daily-scheduler.mjs";
 
 export const MONTHS_EN = [
   "January",
@@ -45,6 +55,7 @@ export const MONTHS_SI = [
 let clockOverride = null;
 
 export function setDailyClockForTest(fnOrDate) {
+  setSharedDailyClock(fnOrDate);
   if (!fnOrDate) {
     clockOverride = null;
     return;
@@ -207,7 +218,10 @@ function summarizeAttemptsForStudent(attempts) {
  * NEVER includes answer_key or accepted_forms_json.
  * Only includes worked solution AFTER the student has submitted AND solution_released is true.
  */
-function serializeQuestionForViewer(q, { todayStr, mySummary = null }) {
+function serializeQuestionForViewer(
+  q,
+  { todayStr, mySummary = null, unlockedHintLevels = [], isBookmarked = false } = {},
+) {
   const scheduledDate = formatDateISO(q.scheduled_date);
   const canRevealSolution =
     Boolean(q.solution_released) && Boolean(mySummary && mySummary.attempt_count > 0);
@@ -219,30 +233,117 @@ function serializeQuestionForViewer(q, { todayStr, mySummary = null }) {
   const rawHintSi = String(q.notation_hint_si || "");
   const leaksAnswer = (h) =>
     /ln\(2\)\/4|\(1\/4\)\*ln\(2\)/i.test(h) ||
-    (q.answer_key && h.toLowerCase().includes(String(q.answer_key).trim().toLowerCase()));
+    (q.answer_key &&
+      String(q.answer_key).trim().length >= 4 &&
+      h.toLowerCase().includes(String(q.answer_key).trim().toLowerCase()));
+
+  const allHints =
+    Array.isArray(q.hints_json) && q.hints_json.length > 0
+      ? q.hints_json
+      : q.hint_en
+        ? [
+            {
+              level: 1,
+              kind: "concept",
+              label_en: "Hint 1 — Concept",
+              label_si: "ඉඟිය 1 — සංකල්පය",
+              text_en: q.hint_en,
+              text_si: q.hint_si || q.hint_en,
+            },
+          ]
+        : [];
+
+  const unlockedSet = new Set(unlockedHintLevels.map(Number));
+  const unlockedHints = allHints.filter((h, idx) => unlockedSet.has(Number(h.level || idx + 1)));
+  const frozenRules =
+    q.scoring_rules_frozen && typeof q.scoring_rules_frozen === "object"
+      ? q.scoring_rules_frozen
+      : { hints_qualify_for_award: true, solution_release_policy: "after_close" };
+
   return {
     id: Number(q.id),
+    challenge_number: q.challenge_number ? Number(q.challenge_number) : Number(q.id),
+    version: Number(q.version || 1),
     scheduled_date: scheduledDate,
     is_today: scheduledDate === todayStr,
     is_live_day: scheduledDate === todayStr && q.status === "published",
+    is_paused: q.status === "paused",
+    is_invalidated: q.status === "invalidated",
     is_archived: q.status === "archived",
-    topic: q.topic || "Integration",
+    subject: q.subject || "pure",
+    chapter: q.chapter || q.topic || "Integration",
+    subtopic: q.subtopic || "",
+    syllabus_scope: q.syllabus_scope || "syllabus",
+    topic: q.topic || q.chapter || "Integration",
     difficulty: q.difficulty || "challenge",
+    estimated_minutes: Number(q.estimated_minutes || 10),
+    is_sunday_supreme: Boolean(q.is_sunday_supreme || q.difficulty === "supreme"),
     title_en: q.title_en || "",
     title_si: q.title_si || "",
     prompt_en: q.prompt_en || "",
     prompt_si: q.prompt_si || "",
     equation_latex: q.equation_latex || "",
+    diagram_spec: q.diagram_spec || null,
+    assumptions_en: q.assumptions_en || "",
+    assumptions_si: q.assumptions_si || "",
+    domain_restrictions: q.domain_restrictions || "",
     notation_hint_en: rawHintEn && !leaksAnswer(rawHintEn) ? rawHintEn : defaultHintEn,
     notation_hint_si: rawHintSi && !leaksAnswer(rawHintSi) ? rawHintSi : defaultHintSi,
-    hint_en: q.hint_en || "",
-    hint_si: q.hint_si || "",
+    required_unit: q.required_unit || "",
+    answer_type: q.answer_type || "exact",
+    exact_required: q.exact_required !== undefined ? Boolean(q.exact_required) : true,
+    mcq_options: Array.isArray(q.mcq_options_json) ? q.mcq_options_json : null,
+    hint_en: q.hint_en || allHints[0]?.text_en || "",
+    hint_si: q.hint_si || allHints[0]?.text_si || "",
+    hints_count: allHints.length,
+    unlocked_hint_levels: [...unlockedSet].sort((a, b) => a - b),
+    unlocked_hints: unlockedHints,
+    hints_qualify_for_award:
+      frozenRules.hints_qualify_for_award !== undefined
+        ? Boolean(frozenRules.hints_qualify_for_award)
+        : true,
+    bookmarked: Boolean(isBookmarked),
     solution_released: Boolean(q.solution_released),
     solution_en: canRevealSolution ? q.solution_en || "" : "",
     solution_si: canRevealSolution ? q.solution_si || "" : "",
+    solution_steps: canRevealSolution && q.solution_steps_json ? q.solution_steps_json : null,
     post_id: q.linked_post_id ? Number(q.linked_post_id) : null,
     my_progress: mySummary,
   };
+}
+
+/**
+ * If today has no published challenge yet, and the verified bank is populated & auto-generation is on,
+ * automatically resolve today's official challenge on the very first request (recovers from downtime/midnight).
+ */
+async function maybeAutoResolveToday(sql, now) {
+  const todayStr = colomboDateStr(now);
+  const [existing] = await sql`
+    select id from daily_question
+    where scheduled_date = ${todayStr}::date and status in ('published', 'paused')
+    limit 1
+  `;
+  if (existing) return;
+
+  const [hasScheduledOrBank] = await sql`
+    select
+      (exists (select 1 from daily_question where scheduled_date <= ${todayStr}::date and status = 'scheduled')) as has_sched,
+      (exists (select 1 from daily_question_bank where archived = false and validation_status in ('programmatically_validated', 'teacher_reviewed', 'teacher_approved'))) as has_bank
+  `;
+  if (!hasScheduledOrBank?.has_sched && !hasScheduledOrBank?.has_bank) return;
+
+  const cfg = await getDailyChallengeConfig(sql);
+  if (!cfg.auto_generation_enabled && !hasScheduledOrBank?.has_sched) return;
+
+  await runDailyMidnightScheduler(sql, {
+    now,
+    triggerType: "request_catchup",
+    finalizeMonthsFn: finalizeClosedMonths,
+  });
+}
+
+function colomboDateStr(now) {
+  return colomboDateString(now);
 }
 
 /**
@@ -250,13 +351,11 @@ function serializeQuestionForViewer(q, { todayStr, mySummary = null }) {
  * Safe for signed-out visitors: never leaks answer_key, solutions, or other students' data.
  */
 export async function getPublicDailyQuestion(sql, { user = null, now = currentNow() } = {}) {
+  await maybeAutoResolveToday(sql, now);
   const todayStr = colomboDateString(now);
+  const countdown = colomboMidnightCountdown(now);
   const [q] = await sql`
-    select
-      id, scheduled_date, status, topic, difficulty,
-      title_en, title_si, prompt_en, prompt_si, equation_latex,
-      notation_hint_en, notation_hint_si, hint_en, hint_si,
-      solution_en, solution_si, solution_released, linked_post_id
+    select *
     from daily_question
     where scheduled_date = ${todayStr}::date
       and status = 'published'
@@ -266,25 +365,40 @@ export async function getPublicDailyQuestion(sql, { user = null, now = currentNo
   if (!q) {
     return {
       today_colombo: todayStr,
+      countdown,
       question: null,
       viewer_role: user?.role || null,
     };
   }
 
   let mySummary = null;
+  let unlockedHintLevels = [];
+  let isBookmarked = false;
   if (user && user.role === "student") {
     const attempts = await sql`
       select id, attempt_number, is_first_attempt, is_live_day, submitted_raw, is_correct, earned_tick, created_at
       from daily_question_attempt
-      where question_id = ${q.id} and student = ${user.id}
+      where question_id = ${q.id} and student = ${user.id} and invalidated = false
       order by attempt_number asc
     `;
     mySummary = summarizeAttemptsForStudent(attempts);
+    const hintRows = await sql`
+      select hint_level from daily_question_hint_usage
+      where question_id = ${q.id} and student = ${user.id}
+      order by hint_level asc
+    `;
+    unlockedHintLevels = hintRows.map((r) => Number(r.hint_level));
+    const [bm] = await sql`
+      select question_id from daily_question_bookmark
+      where question_id = ${q.id} and student = ${user.id}
+    `;
+    isBookmarked = Boolean(bm);
   }
 
   return {
     today_colombo: todayStr,
-    question: serializeQuestionForViewer(q, { todayStr, mySummary }),
+    countdown,
+    question: serializeQuestionForViewer(q, { todayStr, mySummary, unlockedHintLevels, isBookmarked }),
     viewer_role: user?.role || null,
   };
 }
@@ -360,6 +474,7 @@ export async function finalizeClosedMonths(sql, { now = currentNow(), targetMont
         from daily_question_attempt dqa
         join account a on a.id = dqa.student
         where dqa.earned_tick = true
+          and dqa.invalidated = false
           and dqa.scheduled_date between ${monthStart}::date and ${monthEnd}::date
           and a.role = 'student'
           and a.verified = true
@@ -376,11 +491,30 @@ export async function finalizeClosedMonths(sql, { now = currentNow(), targetMont
         on conflict (month_key) do nothing
       `;
 
+      const badgeTitles = formatMonthlyBadgeTitle(year, month);
       for (const w of winners) {
+        const certCode = generateCertificateCode(monthKey, w.student);
         await tx`
-          insert into daily_monthly_badge(month_key, year, month, student, qualifying_count)
-          values(${monthKey}, ${year}, ${month}, ${w.student}, ${maxCount})
+          insert into daily_monthly_badge(
+            month_key, year, month, student, qualifying_count, certificate_code, certificate_issued_at
+          )
+          values(${monthKey}, ${year}, ${month}, ${w.student}, ${maxCount}, ${certCode}, now())
           on conflict (month_key, student) do nothing
+        `;
+        await tx`
+          insert into daily_achievement(student, badge_code, progress_value)
+          values(${w.student}, 'monthly_champion', 1)
+          on conflict (student, badge_code) do nothing
+        `;
+        // Send in-app congratulatory notification to the winner
+        await tx`
+          insert into notification(recipient, kind, title, body, link)
+          values(
+            ${w.student}, 'badge',
+            ${`🏆 ${badgeTitles.title_en}`},
+            ${`Congratulations! You earned ${maxCount} qualifying first-attempt solves in ${MONTHS_EN[month - 1]} ${year}. Certificate code: ${certCode}`},
+            '/profile'
+          )
         `;
       }
 
@@ -400,7 +534,7 @@ export async function finalizeClosedMonths(sql, { now = currentNow(), targetMont
 export async function getStudentMonthlyBadges(sql, studentId, { now = currentNow() } = {}) {
   await finalizeClosedMonths(sql, { now });
   const rows = await sql`
-    select id, month_key, year, month, qualifying_count, awarded_at
+    select id, month_key, year, month, qualifying_count, certificate_code, awarded_at
     from daily_monthly_badge
     where student = ${studentId}
     order by year desc, month desc
@@ -415,6 +549,7 @@ export async function getStudentMonthlyBadges(sql, studentId, { now = currentNow
       year,
       month,
       qualifying_count: Number(r.qualifying_count),
+      certificate_code: r.certificate_code || generateCertificateCode(r.month_key, studentId),
       title_en: titles.title_en,
       title_si: titles.title_si,
       awarded_at: r.awarded_at,
@@ -424,7 +559,7 @@ export async function getStudentMonthlyBadges(sql, studentId, { now = currentNow
 
 /**
  * Returns the authenticated student's monthly calendar, qualifying tick count,
- * closed-month badge info, and the selected date's question + private attempt history.
+ * closed-month badge info, streaks, countdown, and the selected date's question + private attempt history.
  */
 export async function getDailyCalendar(
   sql,
@@ -433,7 +568,10 @@ export async function getDailyCalendar(
   requireValue(user, 401, "credentials");
   requireValue(user.role === "student", 403, "denied");
 
+  await maybeAutoResolveToday(sql, now);
+
   const todayStr = colomboDateString(now);
+  const countdown = colomboMidnightCountdown(now);
   const currentMonth = todayStr.slice(0, 7);
   const { monthKey, year, month: monthNum } = parseMonthKey(month, todayStr);
   const isClosedMonth = monthKey < currentMonth;
@@ -447,15 +585,11 @@ export async function getDailyCalendar(
 
   // Fetch published OR archived questions for this month ONLY up to today (NEVER future!)
   const monthQuestions = await sql`
-    select
-      id, scheduled_date, status, topic, difficulty,
-      title_en, title_si, prompt_en, prompt_si, equation_latex,
-      notation_hint_en, notation_hint_si, hint_en, hint_si,
-      solution_en, solution_si, solution_released, linked_post_id
+    select *
     from daily_question
     where scheduled_date between ${monthStart}::date and ${monthEnd}::date
       and scheduled_date <= ${todayStr}::date
-      and status in ('published', 'archived')
+      and status in ('published', 'archived', 'paused')
     order by scheduled_date asc
   `;
 
@@ -466,6 +600,7 @@ export async function getDailyCalendar(
       submitted_raw, is_correct, earned_tick, created_at
     from daily_question_attempt
     where student = ${user.id}
+      and invalidated = false
       and scheduled_date between ${monthStart}::date and ${monthEnd}::date
     order by attempt_number asc
   `;
@@ -529,8 +664,11 @@ export async function getDailyCalendar(
       selectable,
       state,
       question_id: !isFuture && q && (hasPublished || hasHistory) ? Number(q.id) : null,
-      topic: !isFuture && q && (hasPublished || hasHistory) ? q.topic : "",
+      challenge_number: !isFuture && q && (hasPublished || hasHistory) ? Number(q.challenge_number || q.id) : null,
+      topic: !isFuture && q && (hasPublished || hasHistory) ? q.chapter || q.topic : "",
+      subject: !isFuture && q && (hasPublished || hasHistory) ? q.subject || "pure" : "",
       difficulty: !isFuture && q && (hasPublished || hasHistory) ? q.difficulty : "",
+      is_sunday_supreme: !isFuture && q ? Boolean(q.is_sunday_supreme || q.difficulty === "supreme") : false,
     });
   }
 
@@ -556,15 +694,11 @@ export async function getDailyCalendar(
     let qRow = questionByDate.get(targetDate) || null;
     if (!qRow) {
       const [found] = await sql`
-        select
-          id, scheduled_date, status, topic, difficulty,
-          title_en, title_si, prompt_en, prompt_si, equation_latex,
-          notation_hint_en, notation_hint_si, hint_en, hint_si,
-          solution_en, solution_si, solution_released, linked_post_id
+        select *
         from daily_question
         where scheduled_date = ${targetDate}::date
           and scheduled_date <= ${todayStr}::date
-          and status in ('published', 'archived')
+          and status in ('published', 'archived', 'paused')
         limit 1
       `;
       qRow = found || null;
@@ -575,19 +709,51 @@ export async function getDailyCalendar(
           id, attempt_number, is_first_attempt, is_live_day,
           submitted_raw, is_correct, earned_tick, created_at
         from daily_question_attempt
-        where question_id = ${qRow.id} and student = ${user.id}
+        where question_id = ${qRow.id} and student = ${user.id} and invalidated = false
         order by attempt_number asc
       `;
       const summary = summarizeAttemptsForStudent(qAttempts);
-      if (qRow.status === "published" || summary.attempt_count > 0) {
-        selectedQuestion = serializeQuestionForViewer(qRow, { todayStr, mySummary: summary });
+      if (qRow.status === "published" || qRow.status === "paused" || summary.attempt_count > 0) {
+        const hintRows = await sql`
+          select hint_level from daily_question_hint_usage
+          where question_id = ${qRow.id} and student = ${user.id}
+          order by hint_level asc
+        `;
+        const [bm] = await sql`
+          select question_id from daily_question_bookmark
+          where question_id = ${qRow.id} and student = ${user.id}
+        `;
+        selectedQuestion = serializeQuestionForViewer(qRow, {
+          todayStr,
+          mySummary: summary,
+          unlockedHintLevels: hintRows.map((h) => Number(h.hint_level)),
+          isBookmarked: Boolean(bm),
+        });
       }
     }
   }
 
+  // Compute live first-attempt and practice streaks across all dates
+  const allDatesRows = await sql`
+    select scheduled_date, earned_tick, is_correct
+    from daily_question_attempt
+    where student = ${user.id} and invalidated = false and (earned_tick = true or is_correct = true)
+  `;
+  const tickDates = [];
+  const solveDates = [];
+  for (const r of allDatesRows) {
+    const ds = formatDateISO(r.scheduled_date);
+    if (r.earned_tick) tickDates.push(ds);
+    if (r.is_correct) solveDates.push(ds);
+  }
+  const streaks = {
+    first_attempt: computeStreaks(tickDates, todayStr),
+    practice: computeStreaks(solveDates, todayStr),
+  };
+
   // Monthly badge info for this month (only finalized for closed months)
   const [myBadgeRow] = await sql`
-    select month_key, year, month, qualifying_count, awarded_at
+    select month_key, year, month, qualifying_count, certificate_code, awarded_at
     from daily_monthly_badge
     where month_key = ${monthKey} and student = ${user.id}
   `;
@@ -597,6 +763,7 @@ export async function getDailyCalendar(
         year: Number(myBadgeRow.year),
         month: Number(myBadgeRow.month),
         qualifying_count: Number(myBadgeRow.qualifying_count),
+        certificate_code: myBadgeRow.certificate_code || generateCertificateCode(myBadgeRow.month_key, user.id),
         ...formatMonthlyBadgeTitle(Number(myBadgeRow.year), Number(myBadgeRow.month)),
         awarded_at: myBadgeRow.awarded_at,
       }
@@ -608,7 +775,7 @@ export async function getDailyCalendar(
   if (isClosedMonth) {
     const winnerRows = await sql`
       select
-        b.student, b.qualifying_count,
+        b.student, b.qualifying_count, b.certificate_code,
         a.name, a.leaderboard_opt_in, a.leaderboard_alias
       from daily_monthly_badge b
       join account a on a.id = b.student
@@ -629,18 +796,21 @@ export async function getDailyCalendar(
         is_me: isMe,
         is_private: !isMe && !optedIn,
         qualifying_count: Number(w.qualifying_count),
+        certificate_code: isMe ? w.certificate_code || generateCertificateCode(monthKey, w.student) : undefined,
       };
     });
   }
 
   return {
     today_colombo: todayStr,
+    countdown,
     month_key: monthKey,
     year,
     month: monthNum,
     month_status: isClosedMonth ? "closed" : "in_progress",
     selected_date: targetDate,
     days,
+    streaks,
     summary: {
       first_attempt_solves: firstAttemptSolves,
       practice_solves: practiceSolves,
@@ -679,38 +849,23 @@ export async function submitDailyAttempt(sql, { user, body, now = currentNow() }
   const idempotencyKeyRaw =
     typeof body?.idempotency_key === "string" ? body.idempotency_key.trim() : "";
   requireValue(/^[A-Za-z0-9._:-]{8,100}$/.test(idempotencyKeyRaw), 400, "invalid");
-
-  // 1. Validate mathematical syntax BEFORE opening any attempt transaction so invalid inputs consume ZERO attempts!
-  const parsed = evaluateMathExpression(rawAnswer);
-  if (!parsed.ok) {
-    return {
-      status: 400,
-      body: {
-        ok: false,
-        error: "format",
-        format_code: parsed.code,
-        attempt_consumed: false,
-        message_en: parsed.message_en,
-        message_si: parsed.message_si,
-      },
-    };
-  }
+  const solveSecondsRaw = Number(body?.solve_seconds);
+  const solveSeconds =
+    Number.isFinite(solveSecondsRaw) && solveSecondsRaw > 0 && solveSecondsRaw < 86400
+      ? Math.round(solveSecondsRaw)
+      : null;
 
   const todayStr = colomboDateString(now);
 
-  // 2. Locate the question & verify visibility (published, and scheduled_date <= todayColombo)
+  // 1. Locate the question & verify visibility (published, and scheduled_date <= todayColombo)
   const [question] = Number.isSafeInteger(questionId) && questionId > 0
     ? await sql`
-        select
-          id, scheduled_date, status, answer_key, accepted_forms_json,
-          solution_en, solution_si, solution_released
+        select *
         from daily_question
         where id = ${questionId}
       `
     : await sql`
-        select
-          id, scheduled_date, status, answer_key, accepted_forms_json,
-          solution_en, solution_si, solution_released
+        select *
         from daily_question
         where scheduled_date = ${scheduledDateInput}::date
       `;
@@ -718,16 +873,70 @@ export async function submitDailyAttempt(sql, { user, body, now = currentNow() }
   if (!question) throw new Problem(404, "missing");
   const qDateStr = formatDateISO(question.scheduled_date);
   if (qDateStr > todayStr) throw new Problem(403, "denied");
+  if (question.status === "paused") {
+    return {
+      status: 409,
+      body: {
+        ok: false,
+        error: "paused",
+        attempt_consumed: false,
+        message_en: "This challenge is temporarily paused while the teacher reviews a correction.",
+        message_si: "ගුරුවරයා විසින් නිවැරදි කිරීමක් පරීක්ෂා කරන බැවින් මෙම ගැටලුව තාවකාලිකව නවතා ඇත.",
+      },
+    };
+  }
   if (question.status !== "published") throw new Problem(404, "missing");
 
-  const isLiveDay = qDateStr === todayStr;
   const acceptedForms = Array.isArray(question.accepted_forms_json)
     ? question.accepted_forms_json
     : [];
-  const isCorrect = isEquivalentExactAnswer(parsed.value, question.answer_key, acceptedForms);
 
+  // 2. Validate & grade using safe structured math grader BEFORE opening any attempt transaction
+  //    so empty input, syntax errors, missing units, or wrong units consume ZERO attempts!
+  const graded = gradeStructuredAnswer(rawAnswer, {
+    answer_type: question.answer_type || "exact",
+    answer_key: question.answer_key,
+    accepted_forms: acceptedForms,
+    tolerance: Number(question.tolerance ?? 1e-6),
+    exact_required: question.exact_required !== undefined ? Boolean(question.exact_required) : true,
+    required_unit: question.required_unit || "",
+  });
+
+  if (!graded.ok) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        error: "format",
+        format_code: graded.code,
+        attempt_consumed: false,
+        message_en: graded.message_en,
+        message_si: graded.message_si,
+      },
+    };
+  }
+
+  const isLiveDay = qDateStr === todayStr;
+  const isCorrect = Boolean(graded.is_correct);
   const studentIdNum = Number(user.id);
   const qIdNum = Number(question.id);
+
+  // Check hints unlocked by this student prior to submission & frozen competition rule
+  const [hintRow] = await sql`
+    select count(*)::int as c
+    from daily_question_hint_usage
+    where question_id = ${qIdNum} and student = ${user.id}
+  `;
+  const hintsUsedCount = Number(hintRow?.c || 0);
+  const frozenRules =
+    question.scoring_rules_frozen && typeof question.scoring_rules_frozen === "object"
+      ? question.scoring_rules_frozen
+      : { hints_qualify_for_award: true };
+  const hintsQualify =
+    frozenRules.hints_qualify_for_award !== undefined
+      ? Boolean(frozenRules.hints_qualify_for_award)
+      : true;
+  const assisted = hintsUsedCount > 0;
 
   // 3. Transactional, advisory-locked insert enforcing exact idempotency and single first-attempt semantics
   const outcome = await sql.begin(async (tx) => {
@@ -736,7 +945,7 @@ export async function submitDailyAttempt(sql, { user, body, now = currentNow() }
     const [existingIdem] = await tx`
       select
         id, attempt_number, is_first_attempt, is_live_day,
-        submitted_raw, is_correct, earned_tick, created_at
+        submitted_raw, is_correct, earned_tick, hints_used_count, assisted, created_at
       from daily_question_attempt
       where question_id = ${qIdNum}
         and student = ${user.id}
@@ -753,27 +962,30 @@ export async function submitDailyAttempt(sql, { user, body, now = currentNow() }
       const priorAttempts = await tx`
         select id, attempt_number, is_first_attempt, is_correct, earned_tick
         from daily_question_attempt
-        where question_id = ${qIdNum} and student = ${user.id}
+        where question_id = ${qIdNum} and student = ${user.id} and invalidated = false
         order by attempt_number asc
       `;
       const attemptNumber = priorAttempts.length + 1;
       const isFirstAttempt = priorAttempts.length === 0;
-      const earnedTick = isFirstAttempt && isLiveDay && isCorrect;
+      const eligibleWithHints = !assisted || hintsQualify;
+      const earnedTick = isFirstAttempt && isLiveDay && isCorrect && eligibleWithHints;
 
       const [inserted] = await tx`
         insert into daily_question_attempt(
           question_id, scheduled_date, student, idempotency_key,
           attempt_number, is_first_attempt, is_live_day,
-          submitted_raw, evaluated_value, is_correct, earned_tick
+          submitted_raw, evaluated_value, is_correct, earned_tick,
+          hints_used_count, assisted, solve_seconds
         )
         values(
           ${qIdNum}, ${qDateStr}::date, ${user.id}, ${idempotencyKeyRaw},
           ${attemptNumber}, ${isFirstAttempt}, ${isLiveDay},
-          ${rawAnswer.trim().slice(0, 160)}, ${parsed.value}, ${isCorrect}, ${earnedTick}
+          ${rawAnswer.trim().slice(0, 160)}, ${graded.evaluated_value}, ${isCorrect}, ${earnedTick},
+          ${hintsUsedCount}, ${assisted}, ${solveSeconds}
         )
         returning
           id, attempt_number, is_first_attempt, is_live_day,
-          submitted_raw, is_correct, earned_tick, created_at
+          submitted_raw, is_correct, earned_tick, hints_used_count, assisted, created_at
       `;
       row = inserted;
     }
@@ -783,7 +995,7 @@ export async function submitDailyAttempt(sql, { user, body, now = currentNow() }
         id, attempt_number, is_first_attempt, is_live_day,
         submitted_raw, is_correct, earned_tick, created_at
       from daily_question_attempt
-      where question_id = ${qIdNum} and student = ${user.id}
+      where question_id = ${qIdNum} and student = ${user.id} and invalidated = false
       order by attempt_number asc
     `;
     const summary = summarizeAttemptsForStudent(allAttempts);
@@ -799,6 +1011,7 @@ export async function submitDailyAttempt(sql, { user, body, now = currentNow() }
       from daily_question_attempt
       where student = ${user.id}
         and earned_tick = true
+        and invalidated = false
         and scheduled_date between ${mStart}::date and ${mEnd}::date
     `;
 
@@ -812,26 +1025,41 @@ export async function submitDailyAttempt(sql, { user, body, now = currentNow() }
 
   const { row, idempotentReplay, summary, monthFirstAttemptSolves } = outcome;
 
+  // Evaluate & unlock any newly earned achievements (16 badges) and compute live streaks!
+  const achEval = await evaluateAndAwardAchievements(sql, user.id, { now });
+
   let feedbackEn = "";
   let feedbackSi = "";
   if (row.earned_tick) {
-    feedbackEn = "Correct on your first attempt! Green tick earned for today.";
-    feedbackSi = "පළමු උත්සාහයෙන්ම නිවැරදියි! අද දිනයට කොළ සලකුණ ලැබුණා.";
+    feedbackEn = question.is_sunday_supreme
+      ? "Supreme Challenge conquered on your first attempt! Golden first-attempt green tick earned!"
+      : "Correct on your first attempt! Green tick earned for today.";
+    feedbackSi = question.is_sunday_supreme
+      ? "ඉරිදා අග්‍ර අභියෝගය පළමු උත්සාහයෙන්ම ජයගත්තා! අද දිනයට කොළ සලකුණ ලැබුණා."
+      : "පළමු උත්සාහයෙන්ම නිවැරදියි! අද දිනයට කොළ සලකුණ ලැබුණා.";
+  } else if (row.is_correct && row.is_first_attempt && row.is_live_day && assisted && !hintsQualify) {
+    feedbackEn = "Correct on your first attempt (with hints)! Under today's competition rules, assisted solves count as practice rather than an unassisted green tick.";
+    feedbackSi = "ඉඟි භාවිතයෙන් පළමු උත්සාහයෙන්ම නිවැරදියි! අද තරඟ නීති අනුව ඉඟි සහිත විසඳුම් පුහුණු විසඳුමක් ලෙස සටහන් වේ.";
   } else if (row.is_correct && !row.is_live_day) {
     feedbackEn = "Solved in practice! Past challenges are for practice and do not earn a green tick.";
     feedbackSi = "පුහුණුවීමේදී නිවැරදිව විසඳන ලදී! පෙර දින ගැටලු සඳහා කොළ සලකුණ නොලැබේ.";
   } else if (row.is_correct) {
     feedbackEn = "Solved in practice! Green ticks are awarded only when the first valid attempt is correct.";
     feedbackSi = "පුහුණුවීමේදී නිවැරදිව විසඳන ලදී! කොළ සලකුණ ලැබෙන්නේ පළමු වලංගු උත්සාහය නිවැරදි නම් පමණි.";
+  } else if (graded.approximate_rejected) {
+    feedbackEn = "An exact mathematical expression is required rather than a rounded decimal. You can keep practicing below.";
+    feedbackSi = "වටයන ලද දශම අගයක් වෙනුවට නිවැරදි ගණිත ප්‍රකාශනයක් අවශ්‍ය වේ. පහතින් නැවත උත්සාහ කරන්න.";
   } else if (row.is_first_attempt) {
-    feedbackEn = "Not quite right. Your first attempt has been recorded — you can keep practicing below.";
-    feedbackSi = "පිළිතුර නිවැරදි නොවේ. ඔබේ පළමු උත්සාහය සටහන් විය — පහතින් තවදුරටත් පුහුණු විය හැක.";
+    feedbackEn = "Not quite right. Your first attempt has been recorded — you can unlock a hint or keep practicing below.";
+    feedbackSi = "පිළිතුර නිවැරදි නොවේ. ඔබේ පළමු උත්සාහය සටහන් විය — ඉඟියක් බලා පහතින් තවදුරටත් පුහුණු විය හැක.";
   } else {
     feedbackEn = "Not quite right yet. Check your algebra and try again in practice.";
     feedbackSi = "තවම නිවැරදි නොවේ. පියවර නැවත පරීක්ෂා කර උත්සාහ කරන්න.";
   }
 
-  const canRevealSolution = Boolean(question.solution_released);
+  const canRevealSolution =
+    Boolean(question.solution_released) ||
+    question.scoring_rules_frozen?.solution_release_policy === "after_attempt";
 
   return {
     status: 200,
@@ -847,14 +1075,19 @@ export async function submitDailyAttempt(sql, { user, body, now = currentNow() }
       is_live_day: Boolean(row.is_live_day),
       is_correct: Boolean(row.is_correct),
       earned_tick: Boolean(row.earned_tick),
+      assisted: Boolean(row.assisted),
+      hints_used_count: Number(row.hints_used_count || 0),
       status: summary.status,
       my_progress: summary,
       month_first_attempt_solves: monthFirstAttemptSolves,
+      streaks: achEval.streaks,
+      newly_unlocked_achievements: achEval.newly_unlocked,
       feedback_en: feedbackEn,
       feedback_si: feedbackSi,
       solution_released: canRevealSolution,
       solution_en: canRevealSolution ? question.solution_en || "" : "",
       solution_si: canRevealSolution ? question.solution_si || "" : "",
+      solution_steps: canRevealSolution && question.solution_steps_json ? question.solution_steps_json : null,
     },
   };
 }
@@ -926,11 +1159,17 @@ export async function dailyQuestionAdminAction(sql, action, b, user, { now = cur
   if (action === "admin-daily-question-save") {
     const scheduledDate = typeof b.scheduled_date === "string" ? b.scheduled_date.trim() : "";
     requireValue(/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate), 400, "invalid");
-    const status = ["draft", "published", "archived"].includes(b.status) ? b.status : "published";
+    const status = ["draft", "scheduled", "published", "archived", "paused"].includes(b.status)
+      ? b.status
+      : "published";
+    const subject = b.subject === "applied" ? "applied" : "pure";
     const topic = typeof b.topic === "string" && b.topic.trim() ? b.topic.trim().slice(0, 80) : "Integration";
-    const difficulty = ["foundation", "standard", "challenge"].includes(b.difficulty)
+    const chapter = typeof b.chapter === "string" && b.chapter.trim() ? b.chapter.trim().slice(0, 80) : topic;
+    const subtopic = typeof b.subtopic === "string" ? b.subtopic.trim().slice(0, 120) : "";
+    const difficulty = ["foundation", "medium", "hard", "very_hard", "supreme", "standard", "challenge"].includes(b.difficulty)
       ? b.difficulty
       : "challenge";
+    const estimatedMinutes = Math.min(60, Math.max(2, Number(b.estimated_minutes || 10) || 10));
     const titleEn = typeof b.title_en === "string" ? b.title_en.trim().slice(0, 180) : "";
     const titleSi = typeof b.title_si === "string" ? b.title_si.trim().slice(0, 180) : "";
     const promptEn = text(b.prompt_en, 2000);
@@ -943,19 +1182,38 @@ export async function dailyQuestionAdminAction(sql, action, b, user, { now = cur
       typeof b.notation_hint_si === "string" ? b.notation_hint_si.trim().slice(0, 280) : "";
     const hintEn = typeof b.hint_en === "string" ? b.hint_en.trim().slice(0, 2000) : "";
     const hintSi = typeof b.hint_si === "string" ? b.hint_si.trim().slice(0, 2000) : "";
+    const hintsJson = Array.isArray(b.hints) ? b.hints.slice(0, 4) : [];
+    const answerType = ["exact", "numeric", "unit_numeric", "pair", "roots", "set", "interval", "vector", "mcq"].includes(b.answer_type)
+      ? b.answer_type
+      : "exact";
+    const requiredUnit = typeof b.required_unit === "string" ? b.required_unit.trim().slice(0, 40) : "";
     const answerKey = text(b.answer_key, 160);
-    const keyCheck = evaluateMathExpression(answerKey);
-    requireValue(keyCheck.ok, 400, "invalid");
+    const keyCheck = gradeStructuredAnswer(answerKey, {
+      answer_type: answerType,
+      answer_key: answerKey,
+      required_unit: requiredUnit,
+    });
+    requireValue(keyCheck.ok && keyCheck.is_correct, 400, "invalid");
 
     const acceptedForms = Array.isArray(b.accepted_forms)
       ? b.accepted_forms
           .map((x) => (typeof x === "string" ? x.trim().slice(0, 160) : ""))
-          .filter((x) => x && evaluateMathExpression(x).ok)
+          .filter((x) => {
+            if (!x) return false;
+            const chk = gradeStructuredAnswer(x, {
+              answer_type: answerType,
+              answer_key: answerKey,
+              accepted_forms: [x],
+              required_unit: requiredUnit,
+            });
+            return chk.ok;
+          })
           .slice(0, 12)
       : [];
     const solutionEn = typeof b.solution_en === "string" ? b.solution_en.trim().slice(0, 4000) : "";
     const solutionSi = typeof b.solution_si === "string" ? b.solution_si.trim().slice(0, 4000) : "";
     const solutionReleased = Boolean(b.solution_released);
+    const isSundaySupreme = Boolean(b.is_sunday_supreme || difficulty === "supreme");
 
     let linkedPostId = null;
     if (b.linked_post_id !== undefined && b.linked_post_id !== null && b.linked_post_id !== "") {
@@ -972,23 +1230,29 @@ export async function dailyQuestionAdminAction(sql, action, b, user, { now = cur
     // Upsert by scheduled_date while NEVER deleting or resetting attempts!
     const [saved] = await sql`
       insert into daily_question(
-        scheduled_date, status, topic, difficulty,
+        scheduled_date, status, subject, topic, chapter, subtopic, difficulty, estimated_minutes,
         title_en, title_si, prompt_en, prompt_si, equation_latex,
-        notation_hint_en, notation_hint_si, hint_en, hint_si,
-        answer_key, accepted_forms_json, solution_en, solution_si,
-        solution_released, linked_post_id, is_fixture, created_by, updated_by
+        notation_hint_en, notation_hint_si, hint_en, hint_si, hints_json,
+        answer_type, required_unit, answer_key, accepted_forms_json, solution_en, solution_si,
+        solution_released, linked_post_id, is_sunday_supreme, generation_source,
+        priority_tier, validation_status, is_fixture, created_by, updated_by
       )
       values(
-        ${scheduledDate}::date, ${status}, ${topic}, ${difficulty},
+        ${scheduledDate}::date, ${status}, ${subject}, ${topic}, ${chapter}, ${subtopic}, ${difficulty}, ${estimatedMinutes},
         ${titleEn}, ${titleSi}, ${promptEn}, ${promptSi}, ${equationLatex},
-        ${notationHintEn}, ${notationHintSi}, ${hintEn}, ${hintSi},
-        ${answerKey}, ${sql.json(acceptedForms)}, ${solutionEn}, ${solutionSi},
-        ${solutionReleased}, ${linkedPostId}, false, ${user.id}, ${user.id}
+        ${notationHintEn}, ${notationHintSi}, ${hintEn}, ${hintSi}, ${sql.json(hintsJson)},
+        ${answerType}, ${requiredUnit}, ${answerKey}, ${sql.json(acceptedForms)}, ${solutionEn}, ${solutionSi},
+        ${solutionReleased}, ${linkedPostId}, ${isSundaySupreme}, 'manual',
+        1, 'teacher_approved', false, ${user.id}, ${user.id}
       )
       on conflict (scheduled_date) do update set
         status = excluded.status,
+        subject = excluded.subject,
         topic = excluded.topic,
+        chapter = excluded.chapter,
+        subtopic = excluded.subtopic,
         difficulty = excluded.difficulty,
+        estimated_minutes = excluded.estimated_minutes,
         title_en = excluded.title_en,
         title_si = excluded.title_si,
         prompt_en = excluded.prompt_en,
@@ -998,12 +1262,19 @@ export async function dailyQuestionAdminAction(sql, action, b, user, { now = cur
         notation_hint_si = excluded.notation_hint_si,
         hint_en = excluded.hint_en,
         hint_si = excluded.hint_si,
+        hints_json = excluded.hints_json,
+        answer_type = excluded.answer_type,
+        required_unit = excluded.required_unit,
         answer_key = excluded.answer_key,
         accepted_forms_json = excluded.accepted_forms_json,
         solution_en = excluded.solution_en,
         solution_si = excluded.solution_si,
         solution_released = excluded.solution_released,
         linked_post_id = excluded.linked_post_id,
+        is_sunday_supreme = excluded.is_sunday_supreme,
+        generation_source = 'manual',
+        priority_tier = 1,
+        validation_status = 'teacher_approved',
         is_fixture = false,
         updated_by = excluded.updated_by,
         updated_at = now()
@@ -1021,7 +1292,7 @@ export async function dailyQuestionAdminAction(sql, action, b, user, { now = cur
     const id = Number(b.id);
     requireValue(Number.isSafeInteger(id) && id > 0, 400, "invalid");
     const status = String(b.status || "");
-    requireValue(["draft", "published", "archived"].includes(status), 400, "invalid");
+    requireValue(["draft", "scheduled", "published", "archived", "paused", "invalidated"].includes(status), 400, "invalid");
     const [updated] = await sql`
       update daily_question
       set status = ${status}, updated_by = ${user.id}, updated_at = now()
@@ -1046,5 +1317,8 @@ export async function dailyQuestionAdminAction(sql, action, b, user, { now = cur
     return { ok: true, finalized };
   }
 
-  throw new Problem(404, "missing");
+  return adminDailyManagerAction(sql, action, b, user, {
+    now,
+    finalizeMonthsFn: finalizeClosedMonths,
+  });
 }

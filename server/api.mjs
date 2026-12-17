@@ -17,10 +17,21 @@ import { tutorAction } from "./tutor.mjs";
 import { getPublicContent, publicContentAdminAction, servePublicAsset } from "./public-content.mjs";
 import {
   dailyQuestionAdminAction,
+  finalizeClosedMonths,
   getDailyCalendar,
   getPublicDailyQuestion,
   submitDailyAttempt,
 } from "./daily-question.mjs";
+import {
+  getDailyArchive,
+  getMonthlyCertificate,
+  getOrCreateChallengeDiscussion,
+  getStudentDailyAnalytics,
+  startDailyChallengeSchedulerWorker,
+  submitDailyReport,
+  toggleDailyBookmark,
+  unlockDailyHint,
+} from "./daily-scheduler.mjs";
 import { studentSocialAction } from "./student-social.mjs";
 import { studyToolsAction } from "./study-tools.mjs";
 import { academicAction, serveClassForumMedia, serveClassResource } from "./academic.mjs";
@@ -32,6 +43,7 @@ const db = () => {
     connection = database();
     startPushDeliveryWorker(connection);
     startDiscoveryRefreshWorker(connection);
+    startDailyChallengeSchedulerWorker(connection, finalizeClosedMonths);
   }
   return connection;
 };
@@ -195,11 +207,24 @@ const publicContentPostActions = [
   "public-content-discard",
   "public-content-asset",
 ];
-const dailyAdminGetActions = ["admin-daily-questions"];
+const dailyAdminGetActions = [
+  "admin-daily-questions",
+  "admin-daily-dashboard",
+  "admin-daily-bank",
+  "admin-daily-bank-export",
+];
 const dailyAdminPostActions = [
   "admin-daily-question-save",
   "admin-daily-question-status",
   "admin-daily-finalize-month",
+  "admin-daily-config-save",
+  "admin-daily-generate-now",
+  "admin-daily-template-preview",
+  "admin-daily-validate-status",
+  "admin-daily-schedule-reschedule",
+  "admin-daily-bank-import",
+  "admin-daily-correct",
+  "admin-daily-report-resolve",
 ];
 const tutorGetActions = ["tutor-threads", "tutor-thread", "tutor-source-open", "admin-tutor-data"];
 const tutorPostActions = [
@@ -264,6 +289,9 @@ export async function api(req) {
       }
       if (action === "daily-today") {
         return json(await getPublicDailyQuestion(sql, { user: a }));
+      }
+      if (action === "daily-certificate") {
+        return json(await getMonthlyCertificate(sql, { code: url.searchParams.get("code") || "", user: a }));
       }
       if (action.startsWith("public-asset/")) {
         return await servePublicAsset(sql, action.slice("public-asset/".length), a);
@@ -342,6 +370,17 @@ export async function api(req) {
             selectedDate: url.searchParams.get("date") || "",
           }),
         );
+      if (action === "daily-archive")
+        return json(
+          await getDailyArchive(sql, {
+            user: a,
+            params: Object.fromEntries(url.searchParams),
+          }),
+        );
+      if (action === "daily-analytics") {
+        requireValue(a.role === "student", 403, "denied");
+        return json(await getStudentDailyAnalytics(sql, a.id));
+      }
       if (dailyAdminGetActions.includes(action))
         return json(await dailyQuestionAdminAction(sql, action, Object.fromEntries(url.searchParams), a));
       if (discoveryGetActions.includes(action))
@@ -374,7 +413,7 @@ export async function api(req) {
         ? 12000000
         : ["enroll", "replace", "profile-image-upload", "public-content-asset", "quiz-save-full", "quiz-attempt-autosave", "quiz-attempt-submit", "reply-create"].includes(action)
           ? 2850000
-          : ["marks-csv-preview", "marks-csv-commit", "public-content-draft"].includes(action)
+          : ["marks-csv-preview", "marks-csv-commit", "public-content-draft", "admin-daily-bank-import"].includes(action)
             ? 600000
             : 20000;
     const b = await payload(req, limit);
@@ -429,6 +468,24 @@ export async function api(req) {
     if (action === "daily-submit") {
       const outcome = await submitDailyAttempt(sql, { user: a, body: b });
       return json(outcome.body, outcome.status);
+    }
+    if (action === "daily-hint-unlock") {
+      return json(
+        await unlockDailyHint(sql, {
+          user: a,
+          questionId: b.question_id,
+          hintLevel: b.hint_level,
+        }),
+      );
+    }
+    if (action === "daily-bookmark") {
+      return json(await toggleDailyBookmark(sql, { user: a, questionId: b.question_id }));
+    }
+    if (action === "daily-report") {
+      return json(await submitDailyReport(sql, { user: a, body: b }));
+    }
+    if (action === "daily-discuss") {
+      return json(await getOrCreateChallengeDiscussion(sql, { user: a, questionId: b.question_id }));
     }
     if (dailyAdminPostActions.includes(action))
       return json(await dailyQuestionAdminAction(sql, action, b, a));
