@@ -1277,6 +1277,104 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(19)`;
       }
+      if (!(await tx`select version from academy_migration where version=20`).length) {
+        await tx.unsafe(`
+          -- v20: Sprint 01.1 Real-World Photographic Media Cache, Attribution Metadata,
+          -- Media-Format Diversity Weights, Video Discovery, Bilingual Summaries & Synthetic Filtering
+
+          -- 1. Server-side External Media Cache (prevents flaky hotlinking & stores full license/attribution)
+          CREATE TABLE IF NOT EXISTS external_media_cache (
+            id serial PRIMARY KEY,
+            source_url text NOT NULL UNIQUE,
+            source_host text NOT NULL,
+            bytes bytea,
+            mime text NOT NULL DEFAULT '',
+            width int,
+            height int,
+            byte_size int NOT NULL DEFAULT 0,
+            sha256 text NOT NULL DEFAULT '',
+            photographer text NOT NULL DEFAULT '',
+            publisher text NOT NULL DEFAULT '',
+            article_url text NOT NULL DEFAULT '',
+            license text NOT NULL DEFAULT '',
+            attribution_text text NOT NULL DEFAULT '',
+            alt_text text NOT NULL DEFAULT '',
+            is_illustrative boolean NOT NULL DEFAULT false,
+            status text NOT NULL DEFAULT 'ready' CHECK(status IN ('ready','failed')),
+            error_message text NOT NULL DEFAULT '',
+            retrieved_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS external_media_cache_status_idx ON external_media_cache(status, id desc);
+
+          -- 2. Extend community_post for media-first cards, bilingual summaries, Guess-Before-You-Read & synthetic filtering
+          ALTER TABLE community_post
+            ADD COLUMN IF NOT EXISTS is_synthetic boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS cached_media_id int REFERENCES external_media_cache(id) ON DELETE SET NULL,
+            ADD COLUMN IF NOT EXISTS media_format text NOT NULL DEFAULT 'text'
+              CHECK(media_format IN ('photo_story','video','science_news','problem_poll','math_diagram','university_scholarship','financial_math','text')),
+            ADD COLUMN IF NOT EXISTS summary_en text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS summary_si text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS translation_source text NOT NULL DEFAULT 'original'
+              CHECK(translation_source IN ('original','teacher','reviewed','auto')),
+            ADD COLUMN IF NOT EXISTS discussion_prompt text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS guess_prompt text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS guess_reveal text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS video_duration_label text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS external_media_url text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS media_credit jsonb NOT NULL DEFAULT '{}'::jsonb,
+            ADD COLUMN IF NOT EXISTS starter_code text;
+
+          CREATE UNIQUE INDEX IF NOT EXISTS community_post_starter_code_uidx
+            ON community_post(starter_code)
+            WHERE starter_code IS NOT NULL;
+          CREATE INDEX IF NOT EXISTS community_post_media_fmt_idx
+            ON community_post(status, is_synthetic, media_format, created desc);
+
+          -- Classify existing synthetic hex-suffixed test challenges/videos cleanly without deleting DB history
+          UPDATE community_post
+          SET is_synthetic = true
+          WHERE title ~* '(Public Integral Challenge|Alpha Batch Video)\\s+[0-9a-f]{5,6}$';
+
+          -- Backfill media_format on existing posts accurately
+          UPDATE community_post
+          SET media_format = CASE
+            WHEN kind = 'poll' OR content_format IN ('can_you_solve','math_puzzle','poll') THEN 'problem_poll'
+            WHEN kind = 'video' OR content_format = 'short_video' OR external_url ~* '(youtube\\.com|youtu\\.be)' THEN 'video'
+            WHEN subject_category = 'universities_scholarships' OR content_format IN ('scholarship','university_spotlight') THEN 'university_scholarship'
+            WHEN subject_category = 'financial_maths' OR content_format IN ('financial_math','economic_viz') THEN 'financial_math'
+            WHEN kind = 'curated' AND is_evergreen = false THEN 'science_news'
+            WHEN visual_spec IS NOT NULL AND visual_spec <> '{}'::jsonb THEN 'math_diagram'
+            ELSE 'text'
+          END
+          WHERE media_format = 'text';
+
+          -- 3. Extend math_discovery_item with extracted media metadata & video IDs
+          ALTER TABLE math_discovery_item
+            ADD COLUMN IF NOT EXISTS image_url text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS cached_media_id int REFERENCES external_media_cache(id) ON DELETE SET NULL,
+            ADD COLUMN IF NOT EXISTS media_credit jsonb NOT NULL DEFAULT '{}'::jsonb,
+            ADD COLUMN IF NOT EXISTS media_fetch_status text NOT NULL DEFAULT 'none'
+              CHECK(media_fetch_status IN ('none','cached','failed','video_thumb')),
+            ADD COLUMN IF NOT EXISTS video_id text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS video_duration_label text NOT NULL DEFAULT '';
+
+          -- 4. Extend math_discovery_source with staggered schedule & retry backoff
+          ALTER TABLE math_discovery_source
+            ADD COLUMN IF NOT EXISTS next_refresh_at timestamptz,
+            ADD COLUMN IF NOT EXISTS failure_streak int NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS backoff_until timestamptz;
+
+          -- 5. Extend discovery_automation_config with configurable media-format distribution weights & video cadence
+          ALTER TABLE discovery_automation_config
+            ADD COLUMN IF NOT EXISTS media_weights jsonb NOT NULL DEFAULT '{"photo_story":30,"video":20,"science_news":15,"problem_poll":15,"math_diagram":10,"university_scholarship":5,"financial_math":5}'::jsonb,
+            ADD COLUMN IF NOT EXISTS video_interval_minutes int NOT NULL DEFAULT 45 CHECK(video_interval_minutes BETWEEN 15 AND 1440);
+
+          UPDATE discovery_automation_config
+          SET daily_post_target = 15
+          WHERE id = 1 AND daily_post_target = 10;
+        `);
+        await tx`insert into academy_migration(version) values(20)`;
+      }
     });
   } finally {
     await sql.end();

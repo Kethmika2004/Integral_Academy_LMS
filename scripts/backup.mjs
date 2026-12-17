@@ -92,6 +92,7 @@ export const TABLE_ORDER = [
   "discovery_automation_config",
   "discovery_import_log",
   "evergreen_library_usage",
+  "external_media_cache",
 ];
 
 function serializeValue(val) {
