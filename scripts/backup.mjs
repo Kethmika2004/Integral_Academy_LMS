@@ -93,6 +93,15 @@ export const TABLE_ORDER = [
   "discovery_import_log",
   "evergreen_library_usage",
   "external_media_cache",
+  "daily_question_bank",
+  "daily_question_version",
+  "daily_question_hint_usage",
+  "daily_question_bookmark",
+  "daily_question_report",
+  "daily_challenge_config",
+  "daily_scheduler_log",
+  "daily_achievement",
+  "daily_challenge_audit",
 ];
 
 function serializeValue(val) {

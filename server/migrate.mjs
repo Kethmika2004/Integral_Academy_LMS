@@ -1375,6 +1375,258 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(20)`;
       }
+      if (!(await tx`select version from academy_migration where version=21`).length) {
+        await tx.unsafe(`
+          -- v21: Sprint 02 Autonomous Question of the Day, Mathematical Question Engine,
+          -- Progressive Hints, Worked Solutions, Achievements, Certificates, Archive & Admin Manager
+
+          -- 1. Extend daily_question while preserving all existing published questions & student attempts
+          ALTER TABLE daily_question DROP CONSTRAINT IF EXISTS daily_question_status_check;
+          ALTER TABLE daily_question
+            ADD CONSTRAINT daily_question_status_check
+            CHECK (status IN ('draft','scheduled','published','paused','invalidated','archived'));
+
+          ALTER TABLE daily_question DROP CONSTRAINT IF EXISTS daily_question_difficulty_check;
+          ALTER TABLE daily_question
+            ADD CONSTRAINT daily_question_difficulty_check
+            CHECK (difficulty IN ('foundation','medium','hard','very_hard','supreme','standard','challenge'));
+
+          ALTER TABLE daily_question
+            ADD COLUMN IF NOT EXISTS challenge_number int,
+            ADD COLUMN IF NOT EXISTS version int NOT NULL DEFAULT 1,
+            ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT 'pure' CHECK(subject IN ('pure','applied')),
+            ADD COLUMN IF NOT EXISTS chapter text NOT NULL DEFAULT 'Integration',
+            ADD COLUMN IF NOT EXISTS subtopic text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS syllabus_scope text NOT NULL DEFAULT 'syllabus' CHECK(syllabus_scope IN ('syllabus','enrichment')),
+            ADD COLUMN IF NOT EXISTS estimated_minutes int NOT NULL DEFAULT 15 CHECK(estimated_minutes BETWEEN 1 AND 120),
+            ADD COLUMN IF NOT EXISTS diagram_spec jsonb NOT NULL DEFAULT '{}'::jsonb,
+            ADD COLUMN IF NOT EXISTS assumptions_en text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS assumptions_si text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS domain_restrictions text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS required_unit text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS answer_type text NOT NULL DEFAULT 'exact'
+              CHECK(answer_type IN ('exact','numeric','pair','roots','set','interval','vector','unit_numeric','mcq')),
+            ADD COLUMN IF NOT EXISTS tolerance double precision NOT NULL DEFAULT 1e-6,
+            ADD COLUMN IF NOT EXISTS exact_required boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS mcq_options_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS hints_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS solution_steps_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+            ADD COLUMN IF NOT EXISTS generation_source text NOT NULL DEFAULT 'manual'
+              CHECK(generation_source IN ('manual','curated','template','emergency_fallback','ai_adapter')),
+            ADD COLUMN IF NOT EXISTS template_id text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS template_version text NOT NULL DEFAULT '1.0',
+            ADD COLUMN IF NOT EXISTS seed text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS content_fingerprint text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS validation_method text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS validation_status text NOT NULL DEFAULT 'programmatically_validated'
+              CHECK(validation_status IN ('programmatically_validated','teacher_reviewed','teacher_approved','rejected','pending_review')),
+            ADD COLUMN IF NOT EXISTS validation_report jsonb NOT NULL DEFAULT '{}'::jsonb,
+            ADD COLUMN IF NOT EXISTS scoring_rules_frozen jsonb NOT NULL DEFAULT '{}'::jsonb,
+            ADD COLUMN IF NOT EXISTS is_sunday_supreme boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS priority_tier int NOT NULL DEFAULT 3 CHECK(priority_tier BETWEEN 1 AND 4),
+            ADD COLUMN IF NOT EXISTS published_at timestamptz,
+            ADD COLUMN IF NOT EXISTS invalidation_reason text NOT NULL DEFAULT '';
+
+          WITH numbered AS (
+            SELECT id, ROW_NUMBER() OVER (ORDER BY scheduled_date ASC, id ASC) AS rn
+            FROM daily_question
+            WHERE challenge_number IS NULL
+          )
+          UPDATE daily_question dq
+          SET challenge_number = n.rn
+          FROM numbered n
+          WHERE dq.id = n.id;
+
+          CREATE INDEX IF NOT EXISTS daily_question_status_date_idx ON daily_question(status, scheduled_date desc);
+          CREATE INDEX IF NOT EXISTS daily_question_subject_chapter_idx ON daily_question(subject, chapter, difficulty);
+          CREATE INDEX IF NOT EXISTS daily_question_fingerprint_idx ON daily_question(content_fingerprint) WHERE content_fingerprint <> '';
+
+          -- 2. Extend daily_question_attempt with hint tracking, solve timing & correction regrading
+          ALTER TABLE daily_question_attempt
+            ADD COLUMN IF NOT EXISTS hints_used_count int NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS assisted boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS solve_seconds int,
+            ADD COLUMN IF NOT EXISTS invalidated boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS regraded_at timestamptz;
+
+          -- 3. Extend daily_monthly_badge with verifiable certificate code
+          ALTER TABLE daily_monthly_badge
+            ADD COLUMN IF NOT EXISTS certificate_code text,
+            ADD COLUMN IF NOT EXISTS certificate_issued_at timestamptz NOT NULL DEFAULT now();
+
+          UPDATE daily_monthly_badge
+          SET certificate_code = 'IA-BPS-' || replace(month_key, '-', '') || '-' || lpad(id::text, 4, '0')
+          WHERE certificate_code IS NULL;
+
+          CREATE UNIQUE INDEX IF NOT EXISTS daily_monthly_badge_cert_uidx
+            ON daily_monthly_badge(certificate_code)
+            WHERE certificate_code IS NOT NULL;
+
+          -- 4. Persistent verified question bank (curated, template-generated, emergency fallback)
+          CREATE TABLE IF NOT EXISTS daily_question_bank (
+            id serial PRIMARY KEY,
+            bank_code text NOT NULL UNIQUE,
+            content_fingerprint text NOT NULL DEFAULT '',
+            generation_source text NOT NULL DEFAULT 'curated'
+              CHECK(generation_source IN ('manual','curated','template','emergency_fallback','ai_adapter')),
+            template_id text NOT NULL DEFAULT '',
+            template_version text NOT NULL DEFAULT '1.0',
+            seed text NOT NULL DEFAULT '',
+            subject text NOT NULL DEFAULT 'pure' CHECK(subject IN ('pure','applied')),
+            chapter text NOT NULL,
+            subtopic text NOT NULL DEFAULT '',
+            syllabus_scope text NOT NULL DEFAULT 'syllabus' CHECK(syllabus_scope IN ('syllabus','enrichment')),
+            difficulty text NOT NULL CHECK(difficulty IN ('foundation','medium','hard','very_hard','supreme')),
+            estimated_minutes int NOT NULL DEFAULT 15,
+            title_en text NOT NULL,
+            title_si text NOT NULL DEFAULT '',
+            prompt_en text NOT NULL,
+            prompt_si text NOT NULL DEFAULT '',
+            equation_latex text NOT NULL DEFAULT '',
+            diagram_spec jsonb NOT NULL DEFAULT '{}'::jsonb,
+            assumptions_en text NOT NULL DEFAULT '',
+            assumptions_si text NOT NULL DEFAULT '',
+            domain_restrictions text NOT NULL DEFAULT '',
+            required_unit text NOT NULL DEFAULT '',
+            answer_type text NOT NULL DEFAULT 'exact'
+              CHECK(answer_type IN ('exact','numeric','pair','roots','set','interval','vector','unit_numeric','mcq')),
+            answer_key text NOT NULL,
+            accepted_forms_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            tolerance double precision NOT NULL DEFAULT 1e-6,
+            exact_required boolean NOT NULL DEFAULT true,
+            mcq_options_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            hints_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            solution_en text NOT NULL DEFAULT '',
+            solution_si text NOT NULL DEFAULT '',
+            solution_steps_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+            validation_method text NOT NULL DEFAULT '',
+            validation_status text NOT NULL DEFAULT 'programmatically_validated'
+              CHECK(validation_status IN ('programmatically_validated','teacher_reviewed','teacher_approved','rejected','pending_review')),
+            validation_report jsonb NOT NULL DEFAULT '{}'::jsonb,
+            is_emergency_fallback boolean NOT NULL DEFAULT false,
+            archived boolean NOT NULL DEFAULT false,
+            used_count int NOT NULL DEFAULT 0,
+            last_used_date date,
+            created_by bigint REFERENCES account(id),
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS daily_question_bank_pool_idx
+            ON daily_question_bank(archived, is_emergency_fallback, validation_status, subject, difficulty);
+          CREATE INDEX IF NOT EXISTS daily_question_bank_fp_idx
+            ON daily_question_bank(content_fingerprint)
+            WHERE content_fingerprint <> '';
+
+          -- 5. Immutable question version snapshots (for correction/regrade workflow)
+          CREATE TABLE IF NOT EXISTS daily_question_version (
+            id serial PRIMARY KEY,
+            question_id int NOT NULL REFERENCES daily_question(id) ON DELETE CASCADE,
+            version int NOT NULL,
+            snapshot jsonb NOT NULL,
+            reason text NOT NULL DEFAULT '',
+            changed_by bigint REFERENCES account(id),
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS daily_question_version_q_idx ON daily_question_version(question_id, version desc);
+
+          -- 6. Progressive hint usage tracking (separate from attempts)
+          CREATE TABLE IF NOT EXISTS daily_question_hint_usage (
+            question_id int NOT NULL REFERENCES daily_question(id) ON DELETE CASCADE,
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            hint_level int NOT NULL CHECK(hint_level BETWEEN 1 AND 3),
+            unlocked_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (question_id, student, hint_level)
+          );
+
+          -- 7. Student saved/bookmarked daily challenges
+          CREATE TABLE IF NOT EXISTS daily_question_bookmark (
+            question_id int NOT NULL REFERENCES daily_question(id) ON DELETE CASCADE,
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (question_id, student)
+          );
+
+          -- 8. Student mathematical error / translation reports
+          CREATE TABLE IF NOT EXISTS daily_question_report (
+            id serial PRIMARY KEY,
+            question_id int NOT NULL REFERENCES daily_question(id) ON DELETE CASCADE,
+            reporter bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            kind text NOT NULL DEFAULT 'math_error'
+              CHECK(kind IN ('math_error','answer_grading','translation','diagram','typo','other')),
+            details text NOT NULL,
+            status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','reviewing','resolved','dismissed')),
+            resolution_note text NOT NULL DEFAULT '',
+            resolved_by bigint REFERENCES account(id),
+            created_at timestamptz NOT NULL DEFAULT now(),
+            resolved_at timestamptz
+          );
+          CREATE INDEX IF NOT EXISTS daily_question_report_status_idx ON daily_question_report(status, id desc);
+
+          -- 9. Singleton autonomous scheduler & competition settings
+          CREATE TABLE IF NOT EXISTS daily_challenge_config (
+            id int PRIMARY KEY CHECK(id = 1),
+            auto_generate_enabled boolean NOT NULL DEFAULT true,
+            horizon_days int NOT NULL DEFAULT 35 CHECK(horizon_days BETWEEN 7 AND 365),
+            replenish_threshold_days int NOT NULL DEFAULT 14 CHECK(replenish_threshold_days BETWEEN 3 AND 90),
+            pure_pct int NOT NULL DEFAULT 50 CHECK(pure_pct BETWEEN 0 AND 100),
+            applied_pct int NOT NULL DEFAULT 50 CHECK(applied_pct BETWEEN 0 AND 100),
+            weekly_difficulty_json jsonb NOT NULL DEFAULT '{"monday":"medium","tuesday":"medium","wednesday":"hard","thursday":"hard","friday":"very_hard","saturday":"very_hard","sunday":"supreme"}'::jsonb,
+            hints_qualify_for_award boolean NOT NULL DEFAULT true,
+            solution_release_policy text NOT NULL DEFAULT 'after_close'
+              CHECK(solution_release_policy IN ('after_close','after_attempt','manual')),
+            syllabus_version text NOT NULL DEFAULT '2019-lk-al',
+            enabled_chapters_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            spoiler_hold_active_comments boolean NOT NULL DEFAULT true,
+            last_scheduler_run_at timestamptz,
+            last_published_date date,
+            last_validation_at timestamptz,
+            failed_generations_count int NOT NULL DEFAULT 0,
+            updated_by bigint REFERENCES account(id),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+          INSERT INTO daily_challenge_config(id) VALUES(1) ON CONFLICT DO NOTHING;
+
+          -- 10. Persistent scheduler execution log
+          CREATE TABLE IF NOT EXISTS daily_scheduler_log (
+            id serial PRIMARY KEY,
+            trigger_type text NOT NULL DEFAULT 'scheduler',
+            target_date date,
+            status text NOT NULL DEFAULT 'ok' CHECK(status IN ('ok','warning','error')),
+            questions_scheduled int NOT NULL DEFAULT 0,
+            questions_published int NOT NULL DEFAULT 0,
+            validation_failures int NOT NULL DEFAULT 0,
+            fallback_used int NOT NULL DEFAULT 0,
+            message text NOT NULL DEFAULT '',
+            duration_ms int NOT NULL DEFAULT 0,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS daily_scheduler_log_created_idx ON daily_scheduler_log(created_at desc);
+
+          -- 11. Persistent 16-badge student daily achievements
+          CREATE TABLE IF NOT EXISTS daily_achievement (
+            id serial PRIMARY KEY,
+            student bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            badge_code text NOT NULL,
+            progress_value int NOT NULL DEFAULT 1,
+            metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+            unlocked_at timestamptz NOT NULL DEFAULT now(),
+            UNIQUE(student, badge_code)
+          );
+          CREATE INDEX IF NOT EXISTS daily_achievement_student_idx ON daily_achievement(student, unlocked_at desc);
+
+          -- 12. Administrative audit trail for daily challenge operations
+          CREATE TABLE IF NOT EXISTS daily_challenge_audit (
+            id serial PRIMARY KEY,
+            question_id int REFERENCES daily_question(id) ON DELETE SET NULL,
+            actor bigint REFERENCES account(id),
+            action text NOT NULL,
+            details jsonb NOT NULL DEFAULT '{}'::jsonb,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS daily_challenge_audit_created_idx ON daily_challenge_audit(created_at desc);
+        `);
+        await tx`insert into academy_migration(version) values(21)`;
+      }
     });
   } finally {
     await sql.end();
