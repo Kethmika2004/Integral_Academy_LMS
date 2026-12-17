@@ -1,19 +1,26 @@
-// External Educational Content Discovery, Private Teacher Review Queue & Automated Scheduler.
-// - Staff configure verified RSS, Atom, official JSON API, or link-curated educational sources.
-// - Fetching restricts to approved source destinations, blocks private LAN/metadata SSRF,
-//   validates every redirect hop against the source's allowed host, and supports conditional HTTP (ETag/304).
+// External Educational Content Discovery, Media Extraction, Private Teacher Review Queue & Automated Scheduler.
+// - Staff configure verified RSS, Atom, YouTube channel feeds, official JSON APIs, or link-curated portals.
+// - Extracts & caches real photographs server-side via `media-extractor.mjs` with SSRF/DNS/redirect/binary
+//   validation and full attribution metadata (photographer, publisher, license, illustrative flag).
 // - Newly added sources ALWAYS default to `teacher_approval` policy (invisible to students until approved).
 // - Only sources explicitly set to `auto_publish` by an admin publish automatically under the
-//   Asia/Colombo daily cap, with full attribution, relevance/moderation checks, and deduplication.
-// - When external sources are unavailable, the scheduler falls back to the 64-post academically
-//   checked evergreen library (clearly labeled as Evergreen Concept vs Real News).
+//   Asia/Colombo daily cap, with staggered schedules, conditional HTTP (ETag/304), and retry backoff.
 
 import { Problem, requireValue, text } from "./accounts.mjs";
+import { parseYouTubeId } from "./enrollment.mjs";
 import { emitFeedEvent } from "./feed-events.mjs";
+import {
+  extractImageFromXmlBlock,
+  extractOgImageFromArticle,
+  fetchAndCacheExternalMedia,
+  sanitizePlainText,
+} from "./media-extractor.mjs";
 import {
   CONTENT_FORMATS,
   DEFAULT_CATEGORY_WEIGHTS,
+  DEFAULT_MEDIA_WEIGHTS,
   EVERGREEN_EDUCATIONAL_LIBRARY,
+  MEDIA_FORMATS,
   SUBJECT_CATEGORIES,
   VERIFIED_SOURCE_PRESETS,
 } from "./educational-library.mjs";
@@ -129,10 +136,24 @@ function inferContentFormat(category, sourceTier, url) {
   return "math_discovery";
 }
 
+function inferMediaFormat(contentFormat, subjectCategory, { hasVideo, hasPhoto }) {
+  if (hasVideo || contentFormat === "short_video") return "video";
+  if (subjectCategory === "universities_scholarships" || contentFormat === "scholarship" || contentFormat === "university_spotlight") {
+    return "university_scholarship";
+  }
+  if (subjectCategory === "financial_maths" || contentFormat === "financial_math" || contentFormat === "economic_viz") {
+    return "financial_math";
+  }
+  if (contentFormat === "poll" || contentFormat === "can_you_solve" || contentFormat === "math_puzzle") {
+    return "problem_poll";
+  }
+  if (hasPhoto) return "science_news";
+  return "math_diagram";
+}
+
 function passesAutomatedModeration(title, summary) {
   const combined = `${title || ""} ${summary || ""}`.toLowerCase();
   if (String(title || "").trim().length < 6) return false;
-  // Block clickbait / gambling / adult / crypto-shill spam before auto-publishing
   const blockedPatterns = [
     /\bcasino\b/,
     /\bgambling\b/,
@@ -140,6 +161,7 @@ function passesAutomatedModeration(title, summary) {
     /\bcrypto\s+pump\b/,
     /\bguaranteed\s+returns\b/,
     /\bbuy\s+this\s+stock\b/,
+    /ignore\s+previous\s+instructions/i,
   ];
   return !blockedPatterns.some((re) => re.test(combined));
 }
@@ -183,7 +205,8 @@ function buildCuratedVisualSpec(item, source) {
 }
 
 /**
- * Parses RSS 2.0, Atom 1.0, or official JSON API feed documents into normalized discovery items.
+ * Parses RSS 2.0, Atom 1.0 (including YouTube channel Atom feeds), or official JSON API feed documents
+ * into normalized discovery items with extracted image URLs and YouTube video IDs.
  */
 export function parseFeedDocument(kind, rawText) {
   const body = String(rawText || "").trim();
@@ -203,19 +226,27 @@ export function parseFeedDocument(kind, rawText) {
     for (const item of list.slice(0, 100)) {
       if (!item || typeof item !== "object") continue;
       const canonical = canonicalizeItemUrl(item.canonical_url || item.url || item.link);
-      const title = String(item.title || "").trim().slice(0, 200);
+      const title = sanitizePlainText(item.title, 200);
       if (!canonical || !title) continue;
       const sourceItemId = String(item.id || item.guid || canonical).trim().slice(0, 240);
-      const rankLabel = String(item.rank_label || "").trim().slice(0, 80);
-      const rankWindow = String(item.rank_window || "").trim().slice(0, 40);
+      const rankLabel = sanitizePlainText(item.rank_label, 80);
+      const rankWindow = sanitizePlainText(item.rank_window, 40);
+      let videoId = "";
+      try {
+        videoId = parseYouTubeId(canonical);
+      } catch {
+        videoId = "";
+      }
       parsed.push({
         source_item_id: sourceItemId,
         canonical_url: canonical,
         title,
-        summary: String(item.summary || item.description || "").trim().slice(0, 1000),
-        author: String(item.author || "").trim().slice(0, 120),
+        summary: sanitizePlainText(item.summary || item.description, 1000),
+        author: sanitizePlainText(item.author, 120),
         published_at: parseOptionalDate(item.published_at || item.pubDate),
         expires_at: parseOptionalDate(item.expires_at || item.deadline),
+        image_url: typeof item.image_url === "string" ? item.image_url.trim().slice(0, 600) : "",
+        video_id: videoId,
         external_rank_label: rankLabel && rankWindow ? rankLabel : "",
         external_rank_window: rankLabel && rankWindow ? rankWindow : "",
         metadata: item.metadata && typeof item.metadata === "object" ? item.metadata : {},
@@ -232,7 +263,7 @@ export function parseFeedDocument(kind, rawText) {
   if (kind === "atom" || /<feed[\s>]/i.test(body)) {
     const entries = body.match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
     for (const block of entries.slice(0, 100)) {
-      const title = extractTag(block, ["title"]).slice(0, 200);
+      const title = sanitizePlainText(extractTag(block, ["title"]), 200);
       const linkAttr =
         block.match(/<link[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i)?.[1] ||
         block.match(/<link[^>]*href=["']([^"']+)["']/i)?.[1] ||
@@ -240,9 +271,20 @@ export function parseFeedDocument(kind, rawText) {
       const canonical = canonicalizeItemUrl(linkAttr);
       if (!canonical || !title) continue;
       const id = extractTag(block, ["id"]) || canonical;
-      const author = extractTag(block, ["name", "author"]).slice(0, 120);
-      const summary = extractTag(block, ["summary", "media:description", "content"]).slice(0, 1000);
+      const author = sanitizePlainText(extractTag(block, ["name", "author"]), 120);
+      const summary = sanitizePlainText(extractTag(block, ["media:description", "summary", "content"]), 1000);
       const pub = parseOptionalDate(extractTag(block, ["published", "updated"]));
+      let videoId = extractTag(block, ["yt:videoId"]).slice(0, 20);
+      if (!videoId) {
+        try {
+          videoId = parseYouTubeId(canonical);
+        } catch {
+          videoId = "";
+        }
+      }
+      const imageUrl =
+        extractImageFromXmlBlock(block) ||
+        (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "");
       parsed.push({
         source_item_id: id.slice(0, 240),
         canonical_url: canonical,
@@ -251,6 +293,8 @@ export function parseFeedDocument(kind, rawText) {
         author,
         published_at: pub,
         expires_at: null,
+        image_url: imageUrl,
+        video_id: videoId,
         external_rank_label: "",
         external_rank_window: "",
         metadata: {},
@@ -262,13 +306,20 @@ export function parseFeedDocument(kind, rawText) {
   // RSS 2.0
   const items = body.match(/<item[\s>][\s\S]*?<\/item>/gi) || [];
   for (const block of items.slice(0, 100)) {
-    const title = extractTag(block, ["title"]).slice(0, 200);
+    const title = sanitizePlainText(extractTag(block, ["title"]), 200);
     const canonical = canonicalizeItemUrl(extractTag(block, ["link"]));
     if (!canonical || !title) continue;
     const id = extractTag(block, ["guid"]) || canonical;
-    const author = extractTag(block, ["dc:creator", "author"]).slice(0, 120);
-    const summary = extractTag(block, ["description", "content:encoded"]).slice(0, 1000);
+    const author = sanitizePlainText(extractTag(block, ["dc:creator", "author"]), 120);
+    const summary = sanitizePlainText(extractTag(block, ["description", "content:encoded"]), 1000);
     const pub = parseOptionalDate(extractTag(block, ["pubDate", "dc:date"]));
+    let videoId = "";
+    try {
+      videoId = parseYouTubeId(canonical);
+    } catch {
+      videoId = "";
+    }
+    const imageUrl = extractImageFromXmlBlock(block);
     parsed.push({
       source_item_id: id.slice(0, 240),
       canonical_url: canonical,
@@ -277,6 +328,8 @@ export function parseFeedDocument(kind, rawText) {
       author,
       published_at: pub,
       expires_at: null,
+      image_url: imageUrl,
+      video_id: videoId,
       external_rank_label: "",
       external_rank_window: "",
       metadata: {},
@@ -293,7 +346,7 @@ export async function safeFetchApprovedFeed(
   feedUrl,
   allowedHost,
   {
-    timeoutMs = 6000,
+    timeoutMs = 7000,
     maxRedirects = 3,
     maxBytes = 1_500_000,
     fetchImpl = globalThis.fetch,
@@ -310,7 +363,7 @@ export async function safeFetchApprovedFeed(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const headers = {
       accept: "application/rss+xml, application/atom+xml, application/xml, application/json, text/xml",
-      "user-agent": "IntegralAcademyDiscovery/1.0",
+      "user-agent": "IntegralAcademyDiscovery/1.1 (+https://github.com/Kethmika2004/Integral_Academy_LMS)",
     };
     if (hop === 0 && etag) headers["if-none-match"] = etag;
     if (hop === 0 && lastModified) headers["if-modified-since"] = lastModified;
@@ -331,7 +384,12 @@ export async function safeFetchApprovedFeed(
 
     if (res.status === 304) {
       return returnMeta
-        ? { notModified: true, body: "", etag: res.headers.get("etag") || etag, lastModified: res.headers.get("last-modified") || lastModified }
+        ? {
+            notModified: true,
+            body: "",
+            etag: res.headers.get("etag") || etag,
+            lastModified: res.headers.get("last-modified") || lastModified,
+          }
         : "";
     }
 
@@ -386,6 +444,7 @@ async function countCuratedPublishedTodayColombo(sql) {
     select count(*)::int as n
     from community_post
     where status = 'published'
+      and coalesce(is_synthetic, false) = false
       and (kind = 'curated' or is_evergreen = true)
       and (created at time zone 'Asia/Colombo')::date = (now() at time zone 'Asia/Colombo')::date
   `;
@@ -401,11 +460,20 @@ async function autoPublishDiscoveryItem(sql, item, src, publisherId) {
     ? item.subject_category || src.subject_category
     : "pure_maths";
   const contentFmt = inferContentFormat(subjectCat, src.source_tier, item.canonical_url);
-  const visualSpec = buildCuratedVisualSpec({ ...item, subject_category: subjectCat, content_format: contentFmt }, src);
+  const hasVideo = Boolean(item.video_id) || /youtube\.com|youtu\.be/i.test(String(item.canonical_url || ""));
+  const hasPhoto = Boolean(item.cached_media_id) && !hasVideo;
+  const mediaFmt = inferMediaFormat(contentFmt, subjectCat, { hasVideo, hasPhoto });
+  // Only build a programmatic visual_spec when there is NO real photo and NO video embed!
+  const visualSpec = hasPhoto || hasVideo
+    ? {}
+    : buildCuratedVisualSpec({ ...item, subject_category: subjectCat, content_format: contentFmt }, src);
+  const mediaCredit = item.media_credit && typeof item.media_credit === "object" ? item.media_credit : {};
 
   const [createdPost] = await sql`
     insert into community_post(
-      author, kind, content_format, subject_category, visual_spec, metadata,
+      author, kind, content_format, subject_category, media_format,
+      visual_spec, metadata, cached_media_id, external_media_url, media_credit,
+      summary_en, video_duration_label,
       source_published_at, expires_at, is_evergreen,
       audience, paper_batch, topic, language, title, body,
       external_url, external_creator, external_source_name,
@@ -413,8 +481,10 @@ async function autoPublishDiscoveryItem(sql, item, src, publisherId) {
       source_verified, source_available
     )
     values(
-      ${publisherId}, 'curated', ${contentFmt}, ${subjectCat},
+      ${publisherId}, 'curated', ${contentFmt}, ${subjectCat}, ${mediaFmt},
       ${JSON.stringify(visualSpec)}::jsonb, ${JSON.stringify(item.metadata || {})}::jsonb,
+      ${item.cached_media_id || null}, ${item.image_url || ""}, ${JSON.stringify(mediaCredit)}::jsonb,
+      ${bodyText.slice(0, 500)}, ${item.video_duration_label || ""},
       ${item.published_at || null}, ${item.expires_at || null}, false,
       'academy', null, ${item.selected_topic || src.default_topic || ""},
       ${item.selected_language || src.default_language || "en"},
@@ -451,12 +521,20 @@ async function autoPublishDiscoveryItem(sql, item, src, publisherId) {
 }
 
 /**
- * Imports new items from one or all active approved sources into the private review queue
- * (or auto-publishes when a source is explicitly configured with policy = 'auto_publish').
+ * Imports new items from one or all active approved sources into the private review queue,
+ * extracts & caches permitted photographs/thumbnails safely, and auto-publishes ONLY for
+ * sources explicitly configured with policy = 'auto_publish'.
  */
 export async function importDiscoverySources(
   sql,
-  { sourceId = null, timeoutMs = 6000, fetchImpl = globalThis.fetch, triggerType = "manual" } = {},
+  {
+    sourceId = null,
+    timeoutMs = 7000,
+    fetchImpl = globalThis.fetch,
+    triggerType = "manual",
+    maxItemsPerSource = 25,
+    maxMediaFetchesPerSource = 6,
+  } = {},
 ) {
   const sources = sourceId
     ? await sql`select * from math_discovery_source where id = ${posId(sourceId)}`
@@ -469,7 +547,7 @@ export async function importDiscoverySources(
       `;
 
   const [cfg] = await sql`select * from discovery_automation_config where id = 1`;
-  const dailyTarget = Number(cfg?.daily_post_target || 10);
+  const dailyTarget = Number(cfg?.daily_post_target || 15);
   const publisherId = await getAcademyPublisherId(sql);
   let publishedToday = await countCuratedPublishedTodayColombo(sql);
 
@@ -481,6 +559,10 @@ export async function importDiscoverySources(
     let duplicates = 0;
     let vanished = 0;
     let autoPublishedCount = 0;
+    let mediaCachedCount = 0;
+
+    const intervalMin = Math.max(5, Number(src.refresh_interval_minutes || 30));
+
     try {
       const fetched = await safeFetchApprovedFeed(src.feed_url, src.allowed_host, {
         timeoutMs,
@@ -493,7 +575,12 @@ export async function importDiscoverySources(
       if (fetched.notModified) {
         await sql`
           update math_discovery_source
-          set last_fetched_at = now(), last_status = 'not_modified', last_error = ''
+          set last_fetched_at = now(),
+              next_refresh_at = now() + (${intervalMin} || ' minutes')::interval,
+              failure_streak = 0,
+              backoff_until = null,
+              last_status = 'not_modified',
+              last_error = ''
           where id = ${src.id}
         `;
         await sql`
@@ -507,6 +594,7 @@ export async function importDiscoverySources(
           imported: 0,
           duplicates: 0,
           auto_published: 0,
+          media_cached: 0,
           removed: 0,
           missing_upstream: 0,
           error: "",
@@ -514,9 +602,10 @@ export async function importDiscoverySources(
         continue;
       }
 
-      const items = parseFeedDocument(src.kind, fetched.body);
+      const items = parseFeedDocument(src.kind, fetched.body).slice(0, maxItemsPerSource);
       const seenItemIds = new Set();
       const seenCanonicalUrls = new Set();
+      let mediaAttempts = 0;
 
       for (const item of items) {
         seenItemIds.add(item.source_item_id);
@@ -524,13 +613,79 @@ export async function importDiscoverySources(
         const subjectCat = VALID_CATEGORIES.has(src.subject_category) ? src.subject_category : "pure_maths";
         const contentFmt = inferContentFormat(subjectCat, src.source_tier, item.canonical_url);
 
+        // Quick duplicate check BEFORE making external media/OG requests
+        const [dup] = await sql`
+          select id from math_discovery_item
+          where source_id = ${src.id}
+            and (source_item_id = ${item.source_item_id} or canonical_url = ${item.canonical_url})
+          limit 1
+        `;
+        if (dup) {
+          duplicates += 1;
+          await sql`
+            update math_discovery_item
+            set missing_upstream = false, last_seen_at = now()
+            where id = ${dup.id}
+          `;
+          continue;
+        }
+
+        // Extract & cache external image or YouTube thumbnail safely (bounded per refresh tick)
+        let imageUrl = item.image_url || "";
+        let cachedMediaId = null;
+        let mediaFetchStatus = "none";
+        let mediaCredit = {
+          publisher: src.attribution || src.name,
+          photographer: item.author || "",
+          article_url: item.canonical_url,
+          license: src.terms_note ? "Publisher RSS / Permitted Preview" : "Attributed Source",
+          is_illustrative: false,
+        };
+
+        if (!imageUrl && !item.video_id && src.source_tier === "news" && mediaAttempts < maxMediaFetchesPerSource) {
+          imageUrl = await extractOgImageFromArticle(item.canonical_url, src.allowed_host, {
+            timeoutMs: 4000,
+            fetchImpl,
+          });
+        }
+
+        if (imageUrl && mediaAttempts < maxMediaFetchesPerSource) {
+          mediaAttempts += 1;
+          const cached = await fetchAndCacheExternalMedia(sql, imageUrl, {
+            extraAllowedHost: src.allowed_host,
+            photographer: item.author || "",
+            publisher: src.attribution || src.name,
+            articleUrl: item.canonical_url,
+            license: item.video_id ? "Official YouTube Video Thumbnail" : "Official Publisher Feed Media",
+            attributionText: item.author ? `${item.author} · ${src.attribution}` : src.attribution,
+            altText: item.title,
+            isIllustrative: false,
+            timeoutMs: 6500,
+            fetchImpl,
+          });
+          if (cached.ok && cached.id) {
+            cachedMediaId = cached.id;
+            mediaFetchStatus = item.video_id ? "video_thumb" : "cached";
+            mediaCachedCount += 1;
+            mediaCredit = {
+              ...mediaCredit,
+              width: cached.meta?.width || null,
+              height: cached.meta?.height || null,
+              mime: cached.meta?.mime || "",
+            };
+          } else {
+            mediaFetchStatus = "failed";
+          }
+        }
+
         const inserted = await sql`
           insert into math_discovery_item(
             source_id, source_item_id, canonical_url, title, summary, author,
             published_at, expires_at, imported_at, last_seen_at, missing_upstream,
             external_rank_label, external_rank_window,
             status, selected_topic, selected_language,
-            subject_category, content_format, metadata
+            subject_category, content_format, metadata,
+            image_url, cached_media_id, media_credit, media_fetch_status, video_id
           )
           values(
             ${src.id}, ${item.source_item_id}, ${item.canonical_url}, ${item.title},
@@ -538,7 +693,9 @@ export async function importDiscoverySources(
             now(), now(), false,
             ${item.external_rank_label}, ${item.external_rank_window},
             'pending', ${src.default_topic || ""}, ${src.default_language || "en"},
-            ${subjectCat}, ${contentFmt}, ${JSON.stringify(item.metadata || {})}::jsonb
+            ${subjectCat}, ${contentFmt}, ${JSON.stringify(item.metadata || {})}::jsonb,
+            ${imageUrl}, ${cachedMediaId}, ${JSON.stringify(mediaCredit)}::jsonb,
+            ${mediaFetchStatus}, ${item.video_id || ""}
           )
           on conflict do nothing
           returning *
@@ -546,8 +703,6 @@ export async function importDiscoverySources(
         if (inserted.length > 0) {
           imported += 1;
           const row = inserted[0];
-          // Auto-publish ONLY when explicitly opted into `auto_publish`, moderation passes,
-          // opportunity isn't expired, and daily Colombo cap hasn't been reached!
           const notExpired = !row.expires_at || new Date(row.expires_at).getTime() > Date.now();
           if (
             src.policy === "auto_publish" &&
@@ -562,12 +717,6 @@ export async function importDiscoverySources(
           }
         } else {
           duplicates += 1;
-          await sql`
-            update math_discovery_item
-            set missing_upstream = false, last_seen_at = now()
-            where source_id = ${src.id}
-              and (source_item_id = ${item.source_item_id} or canonical_url = ${item.canonical_url})
-          `;
         }
       }
 
@@ -592,6 +741,9 @@ export async function importDiscoverySources(
         set last_fetched_at = now(),
             last_successful_fetch_at = now(),
             last_successful_count = ${items.length},
+            next_refresh_at = now() + (${intervalMin} || ' minutes')::interval,
+            failure_streak = 0,
+            backoff_until = null,
             etag = ${fetched.etag || src.etag || ""},
             last_modified = ${fetched.lastModified || src.last_modified || ""},
             last_status = 'ok',
@@ -615,15 +767,23 @@ export async function importDiscoverySources(
         imported,
         duplicates,
         auto_published: autoPublishedCount,
+        media_cached: mediaCachedCount,
         removed: vanished,
         missing_upstream: vanished,
         error: "",
       });
     } catch (err) {
-      const safeErr = String(err instanceof Error ? err.message : "import_failed").slice(0, 160);
+      const safeErr = sanitizePlainText(err instanceof Error ? err.message : "import_failed", 160);
+      const nextStreak = Number(src.failure_streak || 0) + 1;
+      const backoffMinutes = Math.min(360, Math.pow(2, Math.min(6, nextStreak)) * 5);
       await sql`
         update math_discovery_source
-        set last_fetched_at = now(), last_status = 'error', last_error = ${safeErr}
+        set last_fetched_at = now(),
+            failure_streak = ${nextStreak},
+            backoff_until = now() + (${backoffMinutes} || ' minutes')::interval,
+            next_refresh_at = now() + (${backoffMinutes} || ' minutes')::interval,
+            last_status = 'error',
+            last_error = ${safeErr}
         where id = ${src.id}
       `;
       await sql`
@@ -639,6 +799,7 @@ export async function importDiscoverySources(
         imported: 0,
         duplicates: 0,
         auto_published: 0,
+        media_cached: 0,
         removed: 0,
         missing_upstream: 0,
         error: safeErr,
@@ -677,7 +838,6 @@ export async function publishEvergreenFallbackBatch(sql, { count = 3, publisherI
     const remaining = unused.filter((u) => !published.some((p) => p.code === u.code));
     if (!remaining.length) break;
 
-    // Pick category furthest below its target weight ratio
     const totalUsed = [...categoryUsage.values()].reduce((a, b) => a + b, 0) + 1;
     let bestItem = remaining[0];
     let bestDeficit = -Infinity;
@@ -692,15 +852,20 @@ export async function publishEvergreenFallbackBatch(sql, { count = 3, publisherI
       }
     }
 
+    const mediaFmt = inferMediaFormat(bestItem.content_format, bestItem.subject_category, {
+      hasVideo: false,
+      hasPhoto: false,
+    });
+
     const [created] = await sql`
       insert into community_post(
-        author, kind, content_format, subject_category, visual_spec, metadata,
+        author, kind, content_format, subject_category, media_format, visual_spec, metadata,
         is_evergreen, audience, topic, language, title, body,
         external_source_name, external_creator, source_verified, source_available
       )
       values(
         ${actorId}, ${bestItem.kind || "article"}, ${bestItem.content_format},
-        ${bestItem.subject_category},
+        ${bestItem.subject_category}, ${mediaFmt},
         ${JSON.stringify(bestItem.visual_spec || {})}::jsonb,
         ${JSON.stringify(bestItem.metadata || {})}::jsonb,
         true, 'academy', ${bestItem.topic}, 'both',
@@ -741,14 +906,14 @@ export async function publishEvergreenFallbackBatch(sql, { count = 3, publisherI
 }
 
 /**
- * Persistent Asia/Colombo scheduled publication cycle:
- * 1) Publishes any due teacher-scheduled discovery items (`scheduled_for <= now()`).
- * 2) Refreshes due external sources according to tier intervals.
- * 3) If external sources are unavailable or below daily target, publishes balanced evergreen fallback items.
+ * Persistent Asia/Colombo scheduled publication cycle (runs autonomously in background without admin login):
+ * 1) Publishes due teacher-scheduled discovery items (`scheduled_for <= now()`).
+ * 2) Refreshes due active sources respecting per-tier intervals & retry backoff.
+ * 3) Falls back to balanced evergreen posts only if daily target still has remaining slots.
  */
 export async function runDiscoverySchedulerTick(
   sql,
-  { force = false, fallbackBatchSize = 2, skipExternalRefresh = false, timeoutMs = 6000, fetchImpl = globalThis.fetch } = {},
+  { force = false, fallbackBatchSize = 2, skipExternalRefresh = false, timeoutMs = 7000, fetchImpl = globalThis.fetch } = {},
 ) {
   await sql`insert into discovery_automation_config(id) values(1) on conflict do nothing`;
   const [cfg] = await sql`select * from discovery_automation_config where id = 1`;
@@ -782,7 +947,7 @@ export async function runDiscoverySchedulerTick(
     scheduledPublished += 1;
   }
 
-  // 2. Refresh due active sources (respecting per-tier intervals)
+  // 2. Refresh due active sources (respecting per-tier intervals and backoff)
   const importResults = [];
   if (!skipExternalRefresh) {
     const activeSources = await sql`
@@ -790,17 +955,22 @@ export async function runDiscoverySchedulerTick(
       where active = true
         and coalesce(policy, 'teacher_approval') <> 'disabled'
         and kind <> 'link_curated'
-      order by id asc
+      order by coalesce(last_fetched_at, '1970-01-01'::timestamptz) asc, id asc
     `;
     const nowMs = Date.now();
+    // Staggered refresh: process up to 6 due sources per cycle to stay polite to external hosts
+    let processed = 0;
     for (const src of activeSources) {
+      if (!force && src.backoff_until && new Date(src.backoff_until).getTime() > nowMs) continue;
       const tierDefault =
         src.source_tier === "scholarship"
           ? cfg.scholarship_interval_minutes
           : src.source_tier === "university_ranking"
             ? cfg.ranking_interval_minutes
-            : cfg.news_interval_minutes;
-      const intervalMin = Math.max(5, Number(src.refresh_interval_minutes || tierDefault || 30));
+            : src.source_tier === "video"
+              ? cfg.video_interval_minutes || 45
+              : cfg.news_interval_minutes;
+      const intervalMin = Math.max(5, Number(src.refresh_interval_minutes || tierDefault || 20));
       const lastMs = src.last_fetched_at ? new Date(src.last_fetched_at).getTime() : 0;
       if (force || nowMs - lastMs >= intervalMin * 60_000) {
         const res = await importDiscoverySources(sql, {
@@ -810,13 +980,15 @@ export async function runDiscoverySchedulerTick(
           triggerType: "scheduler",
         });
         importResults.push(...res.results);
+        processed += 1;
+        if (!force && processed >= 6) break;
       }
     }
   }
 
-  // 3. Fill remaining daily Asia/Colombo target with balanced evergreen fallback library if needed
+  // 3. Fill remaining daily Asia/Colombo target with balanced evergreen fallback if needed
   const publishedToday = await countCuratedPublishedTodayColombo(sql);
-  const remainingToday = Math.max(0, Number(cfg.daily_post_target || 10) - publishedToday);
+  const remainingToday = Math.max(0, Number(cfg.daily_post_target || 15) - publishedToday);
   const toFallback = Math.min(remainingToday, Math.max(0, fallbackBatchSize));
   const fallback =
     toFallback > 0
@@ -831,19 +1003,20 @@ export async function runDiscoverySchedulerTick(
     import_results: importResults,
     evergreen_published: fallback.published,
     published_today: publishedToday + fallback.published.length,
-    daily_target: Number(cfg.daily_post_target || 10),
+    daily_target: Number(cfg.daily_post_target || 15),
   };
 }
 
-// Guarded background scheduled refresh worker (auto-disabled under Vitest unless forceInTest is true)
+// Guarded background scheduled refresh worker (runs autonomously without admin opening dashboard!)
 let discoveryWorkerTimer = null;
+let discoveryWarmupTimer = null;
 let discoveryWorkerRunning = false;
 
 export function startDiscoveryRefreshWorker(
   sql,
   {
-    intervalMs = Number(process.env.IA_DISCOVERY_REFRESH_INTERVAL_MS || 1_200_000),
-    timeoutMs = 6000,
+    intervalMs = Number(process.env.IA_DISCOVERY_REFRESH_INTERVAL_MS || 600_000),
+    timeoutMs = 7000,
     fetchImpl = globalThis.fetch,
     forceInTest = false,
     onTick = null,
@@ -853,20 +1026,31 @@ export function startDiscoveryRefreshWorker(
   if (process.env.VITEST && !forceInTest) return false;
   if (process.env.IA_DISCOVERY_AUTO_REFRESH === "0" && !forceInTest) return false;
   const minInterval = forceInTest ? 20 : 60_000;
-  const safeInterval = Math.max(minInterval, Math.min(86_400_000, Number(intervalMs) || 1_200_000));
-  discoveryWorkerTimer = setInterval(async () => {
+  const safeInterval = Math.max(minInterval, Math.min(86_400_000, Number(intervalMs) || 600_000));
+
+  const runTick = async () => {
     if (discoveryWorkerRunning) return;
     discoveryWorkerRunning = true;
     try {
-      const res = await importDiscoverySources(sql, { timeoutMs, fetchImpl, triggerType: "worker" });
+      const res = forceInTest
+        ? await importDiscoverySources(sql, { timeoutMs, fetchImpl, triggerType: "worker" })
+        : await runDiscoverySchedulerTick(sql, { force: false, fallbackBatchSize: 1, timeoutMs, fetchImpl });
       if (typeof onTick === "function") onTick(res);
     } catch {
-      // Non-fatal background refresh error; retried on next scheduled tick
+      // Non-fatal background refresh error; retried on next tick
     } finally {
       discoveryWorkerRunning = false;
     }
-  }, safeInterval);
+  };
+
+  discoveryWorkerTimer = setInterval(runTick, safeInterval);
   if (typeof discoveryWorkerTimer.unref === "function") discoveryWorkerTimer.unref();
+
+  if (!forceInTest) {
+    // Non-blocking startup tick after 45s so fresh deployments refresh automatically
+    discoveryWarmupTimer = setTimeout(runTick, 45_000);
+    if (typeof discoveryWarmupTimer.unref === "function") discoveryWarmupTimer.unref();
+  }
   return true;
 }
 
@@ -875,57 +1059,91 @@ export function stopDiscoveryRefreshWorker() {
     clearInterval(discoveryWorkerTimer);
     discoveryWorkerTimer = null;
   }
+  if (discoveryWarmupTimer) {
+    clearTimeout(discoveryWarmupTimer);
+    discoveryWarmupTimer = null;
+  }
 }
 
 export async function discoveryAdminAction(sql, action, b, user) {
   requireValue(["owner", "admin"].includes(user.role), 403, "denied");
 
   if (action === "admin-discovery-data") {
-    const [sources, items, configRows, logs, usedRows, publishedToday] = await Promise.all([
-      sql`
-        select s.*, a.login as created_by_login
-        from math_discovery_source s
-        join account a on a.id = s.created_by
-        order by s.id desc
-      `,
-      sql`
-        select
-          i.*,
-          s.name as source_name,
-          s.attribution as source_attribution,
-          s.kind as source_kind,
-          s.policy as source_policy,
-          pb.title as batch_title,
-          r.login as reviewed_by_login
-        from math_discovery_item i
-        join math_discovery_source s on s.id = i.source_id
-        left join paper_batch pb on pb.id = i.selected_batch
-        left join account r on r.id = i.reviewed_by
-        order by (i.status = 'pending') desc, i.id desc
-        limit 150
-      `,
-      sql`select * from discovery_automation_config where id = 1`,
-      sql`
-        select * from discovery_import_log
-        order by id desc
-        limit 60
-      `,
-      sql`select count(*)::int as n from evergreen_library_usage`,
-      countCuratedPublishedTodayColombo(sql),
-    ]);
+    const [sources, items, configRows, logs, usedRows, publishedToday, diagRows, mediaFailRows, dupSumRows, expiredRows] =
+      await Promise.all([
+        sql`
+          select s.*, a.login as created_by_login
+          from math_discovery_source s
+          join account a on a.id = s.created_by
+          order by s.id desc
+        `,
+        sql`
+          select
+            i.*,
+            s.name as source_name,
+            s.attribution as source_attribution,
+            s.kind as source_kind,
+            s.policy as source_policy,
+            pb.title as batch_title,
+            r.login as reviewed_by_login
+          from math_discovery_item i
+          join math_discovery_source s on s.id = i.source_id
+          left join paper_batch pb on pb.id = i.selected_batch
+          left join account r on r.id = i.reviewed_by
+          order by (i.status = 'pending') desc, i.id desc
+          limit 150
+        `,
+        sql`select * from discovery_automation_config where id = 1`,
+        sql`select * from discovery_import_log order by id desc limit 60`,
+        sql`select count(*)::int as n from evergreen_library_usage`,
+        countCuratedPublishedTodayColombo(sql),
+        sql`
+          select
+            count(*)::int as total_posts,
+            count(*) filter (where cached_media_id is not null or media_bytes is not null)::int as posts_with_photos,
+            count(*) filter (where media_format = 'video' or external_url ~* '(youtube\\.com|youtu\\.be)')::int as video_embeds,
+            count(*) filter (where is_evergreen = true)::int as evergreen_posts
+          from community_post
+          where status = 'published' and coalesce(is_synthetic, false) = false
+        `,
+        sql`select count(*)::int as n from external_media_cache where status = 'failed'`,
+        sql`select coalesce(sum(duplicate_count), 0)::int as n from discovery_import_log`,
+        sql`select count(*)::int as n from community_post where expires_at is not null and expires_at <= now()`,
+      ]);
+
+    const rawCfg = configRows[0];
+    const parseJsonField = (val, fallback) => {
+      if (!val) return fallback;
+      if (typeof val === "object" && !Array.isArray(val)) return val;
+      try {
+        const parsed = JSON.parse(String(val));
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : fallback;
+      } catch {
+        return fallback;
+      }
+    };
+    const cfg = rawCfg
+      ? {
+          ...rawCfg,
+          category_weights: parseJsonField(rawCfg.category_weights, DEFAULT_CATEGORY_WEIGHTS),
+          media_weights: parseJsonField(rawCfg.media_weights, DEFAULT_MEDIA_WEIGHTS),
+        }
+      : {
+          automation_enabled: true,
+          daily_post_target: 15,
+          news_interval_minutes: 20,
+          video_interval_minutes: 45,
+          scholarship_interval_minutes: 360,
+          ranking_interval_minutes: 1440,
+          category_weights: DEFAULT_CATEGORY_WEIGHTS,
+          media_weights: DEFAULT_MEDIA_WEIGHTS,
+          exploration_pct: 15,
+        };
 
     return {
       sources,
       items,
-      config: configRows[0] || {
-        automation_enabled: true,
-        daily_post_target: 10,
-        news_interval_minutes: 20,
-        scholarship_interval_minutes: 360,
-        ranking_interval_minutes: 1440,
-        category_weights: DEFAULT_CATEGORY_WEIGHTS,
-        exploration_pct: 15,
-      },
+      config: cfg,
       logs,
       presets: VERIFIED_SOURCE_PRESETS,
       evergreen_stats: {
@@ -933,13 +1151,28 @@ export async function discoveryAdminAction(sql, action, b, user) {
         published_unique: Number(usedRows[0]?.n || 0),
         published_today_colombo: publishedToday,
       },
+      diagnostics: {
+        total_imported: items.length,
+        published_articles: Number(diagRows[0]?.total_posts || 0),
+        pending_approval: items.filter((i) => i.status === "pending").length,
+        articles_with_photos: Number(diagRows[0]?.posts_with_photos || 0),
+        available_video_embeds: Number(diagRows[0]?.video_embeds || 0),
+        evergreen_posts: Number(diagRows[0]?.evergreen_posts || 0),
+        failed_media_retrievals: Number(mediaFailRows[0]?.n || 0),
+        duplicates_skipped: Number(dupSumRows[0]?.n || 0),
+        expired_opportunities: Number(expiredRows[0]?.n || 0),
+        automation_enabled: Boolean(cfg.automation_enabled),
+        working_sources: sources.filter((s) => s.last_status === "ok" || s.last_status === "not_modified").length,
+        failed_sources: sources.filter((s) => s.last_status === "error").length,
+      },
     };
   }
 
   if (action === "discovery-config-save") {
     const automationEnabled = b.automation_enabled === undefined ? true : Boolean(b.automation_enabled);
-    const dailyTarget = Math.max(1, Math.min(30, Number(b.daily_post_target || 10)));
+    const dailyTarget = Math.max(1, Math.min(30, Number(b.daily_post_target || 15)));
     const newsMin = Math.max(5, Math.min(1440, Number(b.news_interval_minutes || 20)));
+    const videoMin = Math.max(15, Math.min(1440, Number(b.video_interval_minutes || 45)));
     const scholarshipMin = Math.max(30, Math.min(10080, Number(b.scholarship_interval_minutes || 360)));
     const rankingMin = Math.max(60, Math.min(10080, Number(b.ranking_interval_minutes || 1440)));
     const explorationPct = Math.max(0, Math.min(40, Number(b.exploration_pct ?? 15)));
@@ -954,24 +1187,37 @@ export async function discoveryAdminAction(sql, action, b, user) {
       categoryWeights = cleaned;
     }
 
+    let mediaWeights = { ...DEFAULT_MEDIA_WEIGHTS };
+    if (b.media_weights && typeof b.media_weights === "object") {
+      const cleaned = {};
+      for (const mf of MEDIA_FORMATS) {
+        const val = Number(b.media_weights[mf.key] ?? mf.defaultPct);
+        cleaned[mf.key] = Math.max(0, Math.min(100, Number.isFinite(val) ? Math.round(val) : mf.defaultPct));
+      }
+      mediaWeights = cleaned;
+    }
+
     await sql`
       insert into discovery_automation_config(
         id, automation_enabled, daily_post_target,
-        news_interval_minutes, scholarship_interval_minutes, ranking_interval_minutes,
-        category_weights, exploration_pct, updated_by, updated_at
+        news_interval_minutes, video_interval_minutes, scholarship_interval_minutes, ranking_interval_minutes,
+        category_weights, media_weights, exploration_pct, updated_by, updated_at
       )
       values(
         1, ${automationEnabled}, ${dailyTarget},
-        ${newsMin}, ${scholarshipMin}, ${rankingMin},
-        ${JSON.stringify(categoryWeights)}::jsonb, ${explorationPct}, ${user.id}, now()
+        ${newsMin}, ${videoMin}, ${scholarshipMin}, ${rankingMin},
+        ${JSON.stringify(categoryWeights)}::jsonb, ${JSON.stringify(mediaWeights)}::jsonb,
+        ${explorationPct}, ${user.id}, now()
       )
       on conflict (id) do update
       set automation_enabled = excluded.automation_enabled,
           daily_post_target = excluded.daily_post_target,
           news_interval_minutes = excluded.news_interval_minutes,
+          video_interval_minutes = excluded.video_interval_minutes,
           scholarship_interval_minutes = excluded.scholarship_interval_minutes,
           ranking_interval_minutes = excluded.ranking_interval_minutes,
           category_weights = excluded.category_weights,
+          media_weights = excluded.media_weights,
           exploration_pct = excluded.exploration_pct,
           updated_by = excluded.updated_by,
           updated_at = now()
@@ -1042,35 +1288,74 @@ export async function discoveryAdminAction(sql, action, b, user) {
       requireValue(Boolean(metadata.ranking_year), 400, "ranking_year");
     }
 
-    const visualSpec = buildCuratedVisualSpec(
-      {
-        subject_category: subjectCategory,
-        content_format: contentFormat,
-        selected_topic: topic,
-        canonical_url: validated.url,
-        expires_at: expiresAt,
-      },
-      { name: publisher, attribution: publisher, source_tier: contentFormat === "scholarship" ? "scholarship" : "news" },
-    );
-    if (metadata.ranking_publisher && metadata.ranking_year) {
+    let cachedMediaId = null;
+    let mediaCredit = {};
+    if (typeof b.image_url === "string" && b.image_url.trim()) {
+      const cached = await fetchAndCacheExternalMedia(sql, b.image_url.trim(), {
+        extraAllowedHost: validated.host,
+        photographer: author,
+        publisher,
+        articleUrl: validated.url,
+        license: String(b.license || "Licensed / Attributed Source"),
+        attributionText: author ? `${author} · ${publisher}` : publisher,
+        altText: title,
+        isIllustrative: Boolean(b.is_illustrative),
+      });
+      if (cached.ok && cached.id) {
+        cachedMediaId = cached.id;
+        mediaCredit = {
+          photographer: author,
+          publisher,
+          license: String(b.license || "Licensed / Attributed Source"),
+          is_illustrative: Boolean(b.is_illustrative),
+        };
+      }
+    }
+
+    const hasVideo = /youtube\.com|youtu\.be/i.test(validated.url);
+    const mediaFmt = inferMediaFormat(contentFormat, subjectCategory, {
+      hasVideo,
+      hasPhoto: Boolean(cachedMediaId),
+    });
+
+    const visualSpec =
+      cachedMediaId || hasVideo
+        ? {}
+        : buildCuratedVisualSpec(
+            {
+              subject_category: subjectCategory,
+              content_format: contentFormat,
+              selected_topic: topic,
+              canonical_url: validated.url,
+              expires_at: expiresAt,
+            },
+            { name: publisher, attribution: publisher, source_tier: contentFormat === "scholarship" ? "scholarship" : "news" },
+          );
+    if (visualSpec.template && metadata.ranking_publisher && metadata.ranking_year) {
       visualSpec.ranking_publisher = metadata.ranking_publisher;
       visualSpec.ranking_year = metadata.ranking_year;
       visualSpec.badge = `${metadata.ranking_publisher} · ${metadata.ranking_year}`;
     }
 
     const credit = author ? `${author} · ${publisher}`.slice(0, 140) : publisher.slice(0, 140);
+    const summarySi = typeof b.summary_si === "string" ? b.summary_si.trim().slice(0, 1500) : "";
 
     const [created] = await sql`
       insert into community_post(
-        author, kind, content_format, subject_category, visual_spec, metadata,
+        author, kind, content_format, subject_category, media_format,
+        visual_spec, metadata, cached_media_id, external_media_url, media_credit,
+        summary_en, summary_si, translation_source,
         source_published_at, expires_at, is_evergreen,
         audience, paper_batch, topic, language, title, body,
         external_url, external_creator, external_source_name,
         source_verified, source_available
       )
       values(
-        ${user.id}, 'curated', ${contentFormat}, ${subjectCategory},
+        ${user.id}, 'curated', ${contentFormat}, ${subjectCategory}, ${mediaFmt},
         ${JSON.stringify(visualSpec)}::jsonb, ${JSON.stringify(metadata)}::jsonb,
+        ${cachedMediaId}, ${typeof b.image_url === "string" ? b.image_url.trim().slice(0, 600) : ""},
+        ${JSON.stringify(mediaCredit)}::jsonb,
+        ${commentary.slice(0, 500)}, ${summarySi}, ${summarySi ? "teacher" : "original"},
         ${sourcePublishedAt}, ${expiresAt}, false,
         ${audience}, ${paperBatch}, ${topic}, ${language}, ${title}, ${commentary},
         ${validated.url}, ${credit}, ${publisher},
@@ -1133,7 +1418,7 @@ export async function discoveryAdminAction(sql, action, b, user) {
       return { ok: true, id: rows[0].id, allowed_host: rows[0].allowed_host, policy: rows[0].policy };
     }
 
-    // Newly added sources ALWAYS default to `teacher_approval` unless explicitly edited later
+    // Newly added sources ALWAYS default to `teacher_approval` unless explicitly disabled
     const initialPolicy = b.policy === "disabled" ? "disabled" : "teacher_approval";
     const [created] = await sql`
       insert into math_discovery_source(
@@ -1247,10 +1532,17 @@ export async function discoveryAdminAction(sql, action, b, user) {
         ? `${item.author} · ${item.source_attribution}`.slice(0, 140)
         : item.source_attribution.slice(0, 140);
       const bodyText = teachingNote || item.summary || `Recommended from ${item.source_name}.`;
-      const visualSpec = buildCuratedVisualSpec(
-        { ...item, subject_category: subjectCategory, content_format: contentFormat, selected_topic: topic, expires_at: expiresAt },
-        { name: item.source_name, attribution: item.source_attribution, source_tier: item.source_tier },
-      );
+      const hasVideo = Boolean(item.video_id) || /youtube\.com|youtu\.be/i.test(String(item.canonical_url || ""));
+      const hasPhoto = Boolean(item.cached_media_id) && !hasVideo;
+      const mediaFmt = inferMediaFormat(contentFormat, subjectCategory, { hasVideo, hasPhoto });
+      const visualSpec =
+        hasPhoto || hasVideo
+          ? {}
+          : buildCuratedVisualSpec(
+              { ...item, subject_category: subjectCategory, content_format: contentFormat, selected_topic: topic, expires_at: expiresAt },
+              { name: item.source_name, attribution: item.source_attribution, source_tier: item.source_tier },
+            );
+      const mediaCredit = item.media_credit && typeof item.media_credit === "object" ? item.media_credit : {};
 
       let postId = item.published_post_id;
       if (postId) {
@@ -1259,7 +1551,10 @@ export async function discoveryAdminAction(sql, action, b, user) {
           set audience = ${audience}, paper_batch = ${paperBatch}, topic = ${topic},
               language = ${language}, title = ${editedTitle}, body = ${bodyText},
               content_format = ${contentFormat}, subject_category = ${subjectCategory},
-              visual_spec = ${JSON.stringify(visualSpec)}::jsonb,
+              media_format = ${mediaFmt}, visual_spec = ${JSON.stringify(visualSpec)}::jsonb,
+              cached_media_id = ${item.cached_media_id || null},
+              external_media_url = ${item.image_url || ""},
+              media_credit = ${JSON.stringify(mediaCredit)}::jsonb,
               source_published_at = ${item.published_at || null},
               expires_at = ${expiresAt}, pinned = ${pinned},
               external_url = ${item.canonical_url}, external_creator = ${credit},
@@ -1273,7 +1568,8 @@ export async function discoveryAdminAction(sql, action, b, user) {
       } else {
         const [createdPost] = await tx`
           insert into community_post(
-            author, kind, content_format, subject_category, visual_spec,
+            author, kind, content_format, subject_category, media_format,
+            visual_spec, cached_media_id, external_media_url, media_credit,
             source_published_at, expires_at, is_evergreen, pinned,
             audience, paper_batch, topic, language, title, body,
             external_url, external_creator, external_source_name,
@@ -1281,8 +1577,9 @@ export async function discoveryAdminAction(sql, action, b, user) {
             source_verified, source_available
           )
           values(
-            ${user.id}, 'curated', ${contentFormat}, ${subjectCategory},
+            ${user.id}, 'curated', ${contentFormat}, ${subjectCategory}, ${mediaFmt},
             ${JSON.stringify(visualSpec)}::jsonb,
+            ${item.cached_media_id || null}, ${item.image_url || ""}, ${JSON.stringify(mediaCredit)}::jsonb,
             ${item.published_at || null}, ${expiresAt}, false, ${pinned},
             ${audience}, ${paperBatch}, ${topic}, ${language},
             ${editedTitle}, ${bodyText}, ${item.canonical_url}, ${credit},

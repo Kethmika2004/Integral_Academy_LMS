@@ -5,6 +5,7 @@ import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
 import { hasPaperBatchAccess } from "./papers.mjs";
 import { communityAction, publicPostView, servePostMedia, serveReplyMedia } from "./community.mjs";
 import { createFeedSseResponse } from "./feed-events.mjs";
+import { serveCachedMedia } from "./media-extractor.mjs";
 import { messagingAction } from "./messaging.mjs";
 import { startPushDeliveryWorker, stopPushDeliveryWorker } from "./push-worker.mjs";
 import {
@@ -275,6 +276,9 @@ export async function api(req) {
       }
       if (action.startsWith("reply-media/")) {
         return await serveReplyMedia(sql, action.slice("reply-media/".length), a, cache);
+      }
+      if (action.startsWith("cached-media/")) {
+        return await serveCachedMedia(sql, action.slice("cached-media/".length), a, cache);
       }
       requireValue(a, 401, "credentials");
       if (action === "feed-stream") {
