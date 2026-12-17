@@ -818,6 +818,19 @@ The platform incorporates multiple application-level security controls.
 
 ---
 
+### Autonomous Daily Challenge & Mathematical Question Engine
+
+Integral Academy includes a deterministic, self-sustaining daily mathematics challenge system built for Sri Lankan G.C.E. A/L Combined Mathematics (2019 NIE syllabus) with a strict `$0.00` paid AI spending cap:
+
+- **Hybrid Mathematical Question Engine** (`server/math-question-engine.mjs`, `server/math-templates-pure.mjs`, `server/math-templates-applied.mjs`, `server/al-syllabus-taxonomy.mjs`): 64 distinct parameterised templates (32 Pure + 32 Applied), curated challenges, 12 reserved emergency fallbacks, and 430+ independently validated bilingual instances.
+- **Independent Verification**: Every generated question is verified independently via numerical integration (adaptive Simpson), physics/conservation cross-checks, structured grader validation, and zero-answer-leak guards. Programmatically validated items are explicitly labeled `programmatically_validated` and never conflated with human `teacher_approved` status.
+- **Autonomous Asia/Colombo Midnight Scheduler** (`server/daily-scheduler.mjs`): Uses PostgreSQL advisory locks (`pg_advisory_xact_lock`) to rotate today's challenge at 12:00 AM `Asia/Colombo`, maintain a 35-day pre-scheduled horizon (configurable ≥ 30 days) balancing Pure/Applied topics and Mon–Sun difficulty progression (with Sunday Supreme Challenges), recover automatically after downtime/restarts, and finalize closed-month championships with verifiable certificates (`IA-BPS-YYYYMM-XXXX`).
+- **Safe Structured Grading** (`server/math-eval.mjs`): Grades `exact`, `numeric`, `unit_numeric`, `pair`, `roots`/`set`, `interval`, `vector`, and `mcq` without `eval()`. Formatting errors and missing/wrong physical units consume zero attempts, and exact symbolic expressions reject rounded decimal approximations.
+- **Student & Admin Experience**: Deterministic SVG diagrams (`MathDiagramSvg.tsx`), Math Keyboard + live KaTeX preview (`MathKeyboard.tsx`), 3-stage progressive hints, structured worked solutions, dedicated Question Archive (`/archive`), 16 custom SVG achievement badges + 365-day activity heatmap + downloadable SVG certificates (`DailyAchievementsSection.tsx`), Expo mobile parity, and a 10-tab Admin Daily Challenge Manager (`AdminDailyQuestionDesk.tsx`).
+- **Recovery Procedure**: After restoring a database backup or restarting following downtime, the scheduler automatically catches up on startup and on the first request (`GET /api/daily-today` or `GET /api/daily-calendar`), or manually via Admin Dashboard → Daily Challenge Manager → **Replenish & Run Scheduler**.
+
+---
+
 ## Documentation
 
 | Document | Description |

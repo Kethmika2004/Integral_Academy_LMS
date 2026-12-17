@@ -329,14 +329,27 @@ export type DailyStudentProgress = {
   solved_in_practice: boolean;
 };
 
+export type DailyHintItem = {
+  level: number;
+  label_en: string;
+  label_si: string;
+  text_en: string;
+  text_si: string;
+};
+
 export type DailyChallengePublic = {
   id: number;
+  challenge_number?: number;
   scheduled_date: string;
   is_today: boolean;
   is_live_day: boolean;
   is_archived: boolean;
+  subject?: "pure" | "applied";
+  chapter?: string;
   topic: string;
-  difficulty: "foundation" | "standard" | "challenge";
+  difficulty: "foundation" | "medium" | "hard" | "very_hard" | "supreme" | "standard" | "challenge";
+  estimated_minutes?: number;
+  is_sunday_supreme?: boolean;
   title_en: string;
   title_si: string;
   prompt_en: string;
@@ -344,8 +357,13 @@ export type DailyChallengePublic = {
   equation_latex: string;
   notation_hint_en: string;
   notation_hint_si: string;
+  required_unit?: string;
+  answer_type?: string;
   hint_en: string;
   hint_si: string;
+  hints_count?: number;
+  unlocked_hints?: DailyHintItem[];
+  bookmarked?: boolean;
   solution_released: boolean;
   solution_en: string;
   solution_si: string;
@@ -361,25 +379,36 @@ export type DailyCalendarDay = {
   selectable: boolean;
   state: DailyAttemptStatus | "unscheduled" | "future";
   question_id: number | null;
+  challenge_number?: number | null;
   topic: string;
   difficulty: string;
+  is_sunday_supreme?: boolean;
 };
 
 export type DailyCalendarData = {
   today_colombo: string;
+  countdown?: {
+    next_midnight_iso: string;
+    server_now: string;
+    seconds_until_next_challenge: number;
+  };
   month_key: string;
   year: number;
   month: number;
   month_status: "in_progress" | "closed";
   selected_date: string;
   days: DailyCalendarDay[];
+  streaks?: {
+    first_attempt: { current: number; longest: number };
+    practice: { current: number; longest: number };
+  };
   summary: {
     first_attempt_solves: number;
     practice_solves: number;
     attempted_days: number;
     scheduled_days: number;
   };
-  my_badge: (Omit<MonthlySolverBadge, "id"> & { id?: string }) | null;
+  my_badge: (Omit<MonthlySolverBadge, "id"> & { id?: string; certificate_code?: string }) | null;
   month_winners: {
     label: string;
     is_me: boolean;

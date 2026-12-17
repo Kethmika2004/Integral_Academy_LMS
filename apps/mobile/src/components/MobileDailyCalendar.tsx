@@ -77,6 +77,9 @@ export function MobileDailyCalendar({
   const [loading, setLoading] = useState(true);
   const [answer, setAnswer] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [countdownSec, setCountdownSec] = useState<number | null>(null);
+  const [unlockingHint, setUnlockingHint] = useState(false);
+  const [showSolution, setShowSolution] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "tick" | "practice" | "wrong" | "format"; text: string } | null>(
     null,
   );
@@ -92,6 +95,9 @@ export function MobileDailyCalendar({
         const action = qs.length ? `daily-calendar?${qs.join("&")}` : "daily-calendar";
         const res = await apiCall<DailyCalendarData>(apiUrl, action, token);
         setData(res);
+        if (res.countdown?.seconds_until_next_challenge != null) {
+          setCountdownSec(res.countdown.seconds_until_next_challenge);
+        }
       } catch {
         // Keep previous state visible if offline
       } finally {
@@ -100,6 +106,44 @@ export function MobileDailyCalendar({
     },
     [apiUrl, token],
   );
+
+  useEffect(() => {
+    const nextIso = data?.countdown?.next_midnight_iso;
+    if (!nextIso) return;
+    const targetMs = Date.parse(nextIso);
+    if (!Number.isFinite(targetMs)) return;
+    const id = setInterval(() => {
+      setCountdownSec(Math.max(0, Math.ceil((targetMs - Date.now()) / 1000)));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [data?.countdown?.next_midnight_iso]);
+
+  async function unlockNextHint() {
+    const q = data?.selected_question;
+    if (!q || unlockingHint) return;
+    const nextLevel = (q.unlocked_hints?.length || 0) + 1;
+    if (nextLevel > (q.hints_count || 3)) return;
+    setUnlockingHint(true);
+    try {
+      await apiCall(apiUrl, "daily-hint-unlock", token, { question_id: q.id, hint_level: nextLevel });
+      await load(data.month_key, q.scheduled_date);
+    } catch {
+      // ignore offline
+    } finally {
+      setUnlockingHint(false);
+    }
+  }
+
+  async function toggleBookmark() {
+    const q = data?.selected_question;
+    if (!q || !data) return;
+    try {
+      await apiCall(apiUrl, "daily-bookmark", token, { question_id: q.id });
+      await load(data.month_key, q.scheduled_date);
+    } catch {
+      // ignore offline
+    }
+  }
 
   useEffect(() => {
     void load();
@@ -207,12 +251,28 @@ export function MobileDailyCalendar({
     <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
       <View style={styles.rowBetween}>
         <Text style={[styles.eyebrow, { color: palette.warm }]}>
-          {w("QUESTION OF THE DAY", "අද දවසේ ගැටලුව")}
+          {q?.is_sunday_supreme
+            ? w("★ SUNDAY SUPREME CHALLENGE", "★ ඉරිදා අග්‍ර අභියෝගය")
+            : w("QUESTION OF THE DAY", "අද දවසේ ගැටලුව")}
+          {q?.challenge_number ? ` #${String(q.challenge_number).padStart(3, "0")}` : ""}
         </Text>
         <Text style={{ color: palette.muted, fontSize: 11.5, fontWeight: "700" }}>
-          {data.selected_date}
+          {countdownSec !== null
+            ? `${String(Math.floor(countdownSec / 3600)).padStart(2, "0")}:${String(Math.floor((countdownSec % 3600) / 60)).padStart(2, "0")}:${String(countdownSec % 60).padStart(2, "0")}`
+            : data.selected_date}
         </Text>
       </View>
+
+      {data.streaks ? (
+        <View style={[styles.tagRow, { marginTop: 6 }]}>
+          <Text style={[styles.tag, { color: palette.success, backgroundColor: palette.bgSoft }]}>
+            🔥 {data.streaks.first_attempt.current}d {w("streak", "රැල්ල")}
+          </Text>
+          <Text style={[styles.tag, { color: palette.primary, backgroundColor: palette.bgSoft }]}>
+            🏆 {w("Best", "හොඳම")}: {data.streaks.first_attempt.longest}d
+          </Text>
+        </View>
+      ) : null}
 
       {q ? (
         <View style={{ marginTop: 8, gap: 8 }}>
@@ -284,9 +344,89 @@ export function MobileDailyCalendar({
                   </Text>
                 </Pressable>
               </View>
+              <View style={styles.tagRow}>
+                {["sqrt(", "pi", "/", "^2", "ln(", "sin(", "cos(", "()"].map((sym) => (
+                  <Pressable
+                    key={sym}
+                    onPress={() => setAnswer((prev) => prev + sym)}
+                    style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      backgroundColor: palette.bgSoft,
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 11.5, fontWeight: "700" }}>{sym}</Text>
+                  </Pressable>
+                ))}
+                {q.required_unit ? (
+                  <Pressable
+                    onPress={() => setAnswer((prev) => `${prev} ${q.required_unit}`)}
+                    style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: palette.warm,
+                      backgroundColor: palette.bgSoft,
+                    }}
+                  >
+                    <Text style={{ color: palette.warm, fontSize: 11.5, fontWeight: "800" }}>
+                      +{q.required_unit}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <View style={styles.rowBetween}>
+                {(q.hints_count || 0) > (q.unlocked_hints?.length || 0) ? (
+                  <Pressable
+                    onPress={unlockNextHint}
+                    disabled={unlockingHint}
+                    style={{ paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, backgroundColor: palette.bgSoft }}
+                  >
+                    <Text style={{ color: palette.warm, fontSize: 11.5, fontWeight: "700" }}>
+                      💡 {w(`Hint ${(q.unlocked_hints?.length || 0) + 1}/${q.hints_count}`, `ඉඟිය ${(q.unlocked_hints?.length || 0) + 1}/${q.hints_count}`)}
+                    </Text>
+                  </Pressable>
+                ) : <View />}
+                <Pressable
+                  onPress={toggleBookmark}
+                  style={{ paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, backgroundColor: palette.bgSoft }}
+                >
+                  <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700" }}>
+                    {q.bookmarked ? w("★ Saved", "★ සුරකින ලදී") : w("☆ Save", "☆ සුරකින්න")}
+                  </Text>
+                </Pressable>
+              </View>
+              {(q.unlocked_hints || []).map((h) => (
+                <View key={h.level} style={{ padding: 8, borderRadius: 10, backgroundColor: palette.bgSoft }}>
+                  <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "800" }}>
+                    {lang === "si" ? h.label_si : h.label_en}
+                  </Text>
+                  <Text style={{ color: palette.text, fontSize: 12, marginTop: 2 }}>
+                    {lang === "si" ? h.text_si : h.text_en}
+                  </Text>
+                </View>
+              ))}
               <Text style={{ color: palette.muted, fontSize: 11 }}>
                 {lang === "si" ? q.notation_hint_si : q.notation_hint_en}
               </Text>
+              {q.solution_released && (q.solution_en || q.solution_si) ? (
+                <View style={{ marginTop: 4 }}>
+                  <Pressable onPress={() => setShowSolution((v) => !v)}>
+                    <Text style={{ color: palette.success, fontSize: 12, fontWeight: "800" }}>
+                      {showSolution ? w("Hide worked solution", "විසඳුම සඟවන්න") : w("View worked solution", "නිල විසඳුම බලන්න")}
+                    </Text>
+                  </Pressable>
+                  {showSolution ? (
+                    <Text style={{ color: palette.text, fontSize: 12, marginTop: 4, lineHeight: 18 }}>
+                      {lang === "si" ? q.solution_si || q.solution_en : q.solution_en || q.solution_si}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
             </>
           )}
 
