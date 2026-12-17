@@ -50,49 +50,126 @@ export function FeedScreen({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const [loadMoreError, setLoadMoreError] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [activeThreadPostId, setActiveThreadPostId] = useState<number | null>(null);
   const [whyOpenId, setWhyOpenId] = useState<number | null>(null);
   const [revealedGuessIds, setRevealedGuessIds] = useState<Record<number, boolean>>({});
+  const [expandedPostIds, setExpandedPostIds] = useState<Record<number, boolean>>({});
   const [dataSaver, setDataSaver] = useState(true);
   const [newPostsCount, setNewPostsCount] = useState(0);
   const [searchQ, setSearchQ] = useState("");
   const [searchResults, setSearchResults] = useState<MobileStudentSearchItem[]>([]);
   const lastServerTimeRef = useRef<string>(new Date().toISOString());
   const refreshNonceRef = useRef<number>(0);
+  const inFlightRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const sessionIdRef = useRef("");
+  const snapshotAtRef = useRef("");
+  const requestedCursorsRef = useRef<Set<string>>(new Set());
+
+  const refreshSinglePost = useCallback(
+    async (postId: number) => {
+      try {
+        const res = await apiCall<{ post: CommunityPost }>(apiUrl, `public-post?id=${postId}`, token);
+        if (res?.post) {
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === postId
+                ? {
+                    ...res.post,
+                    why_recommended: p.why_recommended,
+                    why_factors: p.why_factors,
+                  }
+                : p,
+            ),
+          );
+        }
+      } catch {
+        // ignore non-fatal single-post refresh failure
+      }
+    },
+    [apiUrl, token],
+  );
 
   const load = useCallback(
-    async (cursor = "0", append = false, manualRefresh = false) => {
-      setError("");
-      if (append) setLoadingMore(true);
-      else setLoading(true);
-      if (manualRefresh) refreshNonceRef.current += 1;
+    async (cursor = "0", append = false, manualRefresh = false, retry = false) => {
+      if (append) {
+        if (inFlightRef.current) return;
+        if (!retry && requestedCursorsRef.current.has(cursor)) return;
+        requestedCursorsRef.current.add(cursor);
+        inFlightRef.current = true;
+        setLoadingMore(true);
+        setLoadMoreError("");
+      } else {
+        inFlightRef.current = true;
+        requestedCursorsRef.current.clear();
+        sessionIdRef.current = "";
+        snapshotAtRef.current = "";
+        if (manualRefresh) refreshNonceRef.current += 1;
+        setError("");
+        setLoadMoreError("");
+        setLoading(true);
+        setLoadingMore(false);
+      }
+      const seq = ++requestSeqRef.current;
       try {
         const sort = tab === "for_you" ? "recommended" : "latest";
         const nonceParam = refreshNonceRef.current > 0 ? `&refresh_nonce=${refreshNonceRef.current}` : "";
+        const sessionParam =
+          append && sessionIdRef.current
+            ? `&session_id=${encodeURIComponent(sessionIdRef.current)}&snapshot_at=${encodeURIComponent(snapshotAtRef.current)}`
+            : "";
         const [f, lb] = await Promise.all([
-          apiCall<FeedData>(apiUrl, `feed?tab=${tab}&sort=${sort}&limit=15&cursor=${cursor}${nonceParam}`, token),
+          apiCall<FeedData>(
+            apiUrl,
+            `feed?tab=${tab}&sort=${sort}&limit=15&cursor=${cursor}${nonceParam}${sessionParam}`,
+            token,
+          ),
           append ? Promise.resolve(null) : apiCall<LeaderboardData>(apiUrl, "leaderboard", token),
         ]);
+        if (seq !== requestSeqRef.current) return;
         setEligibleBatches(f.eligible_batches || []);
-        setNextCursor(f.next_cursor || null);
-        setHasMore(Boolean(f.has_more));
+        if (f.session_id) sessionIdRef.current = f.session_id;
+        if (f.snapshot_at) snapshotAtRef.current = f.snapshot_at;
         if (f.server_time) lastServerTimeRef.current = f.server_time;
+        const incoming = f.posts || [];
+        const nextCur = f.next_cursor || null;
+        const canContinue = Boolean(f.has_more && nextCur && nextCur !== cursor && (!append || incoming.length > 0));
+        setNextCursor(canContinue ? nextCur : null);
+        setHasMore(canContinue);
         if (append) {
           setPosts((prev) => {
             const seen = new Set(prev.map((p) => p.id));
-            return [...prev, ...(f.posts || []).filter((p) => !seen.has(p.id))];
+            const added = incoming.filter((p) => !seen.has(p.id));
+            return added.length > 0 ? [...prev, ...added] : prev;
           });
         } else {
-          setPosts(f.posts || []);
+          const seen = new Set<number>();
+          const unique = incoming.filter((p) => {
+            if (seen.has(p.id)) return false;
+            seen.add(p.id);
+            return true;
+          });
+          setPosts(unique);
           setNewPostsCount(0);
         }
         if (lb) setBoards(lb);
       } catch (e) {
-        setError(explainError(e, lang));
+        if (seq !== requestSeqRef.current) return;
+        const msg = explainError(e, lang);
+        if (append) {
+          requestedCursorsRef.current.delete(cursor);
+          setLoadMoreError(msg);
+        } else {
+          setError(msg);
+        }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (seq === requestSeqRef.current) {
+          inFlightRef.current = false;
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [apiUrl, token, tab, lang],
@@ -164,7 +241,7 @@ export function FeedScreen({
   async function toggleReaction(post: CommunityPost, kind: "like" | "insightful" | "helpful") {
     try {
       await apiCall(apiUrl, "react", token, { post: post.id, kind });
-      await load("0", false);
+      await refreshSinglePost(post.id);
     } catch (e) {
       setError(explainError(e, lang));
     }
@@ -173,7 +250,7 @@ export function FeedScreen({
   async function toggleBookmark(post: CommunityPost) {
     try {
       await apiCall(apiUrl, "bookmark", token, { post: post.id });
-      await load("0", false);
+      await refreshSinglePost(post.id);
     } catch (e) {
       setError(explainError(e, lang));
     }
@@ -182,7 +259,7 @@ export function FeedScreen({
   async function votePoll(postId: number, optionIndex: number) {
     try {
       await apiCall(apiUrl, "poll-vote", token, { post: postId, option_index: optionIndex });
-      await load("0", false);
+      await refreshSinglePost(postId);
     } catch (e) {
       setError(explainError(e, lang));
     }
@@ -424,11 +501,39 @@ export function FeedScreen({
             <Text style={[styles.cardTitle, { color: palette.text, marginTop: 8 }]}>
               {formatMathPreview(post.title)}
             </Text>
-            <Text style={{ color: palette.text, fontSize: 13.5, lineHeight: 20, marginTop: 6 }}>
-              {formatMathPreview(
-                lang === "si" && post.summary_si ? post.summary_si : post.summary_en || post.body,
-              )}
-            </Text>
+            {(() => {
+              const rawFull =
+                lang === "si" && post.summary_si
+                  ? post.summary_si
+                  : post.body && post.body.length >= (post.summary_en || "").length
+                    ? post.body
+                    : post.summary_en || post.body;
+              const formatted = formatMathPreview(rawFull);
+              const isLong = formatted.length > 280;
+              const expanded = Boolean(expandedPostIds[post.id]);
+              return (
+                <View style={{ marginTop: 6 }}>
+                  <Text
+                    style={{ color: palette.text, fontSize: 13.5, lineHeight: 21 }}
+                    numberOfLines={isLong && !expanded ? 5 : undefined}
+                  >
+                    {formatted}
+                  </Text>
+                  {isLong ? (
+                    <Pressable
+                      onPress={() =>
+                        setExpandedPostIds((prev) => ({ ...prev, [post.id]: !prev[post.id] }))
+                      }
+                      style={{ marginTop: 4 }}
+                    >
+                      <Text style={{ color: palette.primary, fontWeight: "700", fontSize: 12 }}>
+                        {expanded ? w("Show less", "අඩුවෙන් පෙන්වන්න") : w("Read more", "තවත් කියවන්න")}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              );
+            })()}
 
             {/* Cached Real-World Photograph or YouTube Video Card */}
             {post.external_youtube_id ? (
@@ -568,18 +673,52 @@ export function FeedScreen({
         );
       })}
 
-      {/* Cursor Pagination Load More */}
-      {hasMore && nextCursor && (
+      {/* Cursor Pagination Load More / Error Retry / Clean End-of-Feed State */}
+      {loadMoreError && nextCursor ? (
+        <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.danger, alignItems: "center", gap: 8 }]}>
+          <Text style={{ color: palette.danger, fontSize: 12.5, fontWeight: "700", textAlign: "center" }}>
+            {loadMoreError}
+          </Text>
+          <Pressable
+            onPress={() => void load(nextCursor, true, false, true)}
+            style={[styles.loadMoreBtn, { borderColor: palette.primary, backgroundColor: palette.bgSoft, paddingHorizontal: 18 }]}
+          >
+            <Text style={{ color: palette.primary, fontWeight: "700", fontSize: 12 }}>
+              {w("Retry loading", "නැවත උත්සාහ කරන්න")}
+            </Text>
+          </Pressable>
+        </View>
+      ) : hasMore && nextCursor ? (
         <Pressable
           disabled={loadingMore}
           onPress={() => void load(nextCursor, true)}
           style={[styles.loadMoreBtn, { borderColor: palette.border, backgroundColor: palette.card }]}
         >
           <Text style={{ color: palette.primary, fontWeight: "700", fontSize: 12.5 }}>
-            {loadingMore ? w("Loading…", "පූරණය වෙමින්…") : w("Load more posts", "තවත් සටහන් බලන්න")}
+            {loadingMore ? w("Loading more posts…", "තවත් සටහන් පූරණය වෙමින්…") : w("Load more posts", "තවත් සටහන් බලන්න")}
           </Text>
         </Pressable>
-      )}
+      ) : !loading && posts.length > 0 ? (
+        <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, alignItems: "center", gap: 6 }]}>
+          <Text style={{ color: palette.text, fontWeight: "800", fontSize: 13.5 }}>
+            ✓ {w("You're all caught up!", "ඔබ සියල්ල කියවා අවසන්!")}
+          </Text>
+          <Text style={{ color: palette.muted, fontSize: 12, textAlign: "center", lineHeight: 18 }}>
+            {w(
+              "You've explored everything available for now. Check back soon for more discoveries.",
+              "දැනට ඇති සියලුම සටහන් ඔබ නරඹා ඇත. තවත් නව සොයාගැනීම් සඳහා ළඟදීම නැවත පිවිසෙන්න.",
+            )}
+          </Text>
+          <Pressable
+            onPress={() => void load("0", false, true)}
+            style={[styles.loadMoreBtn, { borderColor: palette.border, backgroundColor: palette.bgSoft, paddingHorizontal: 18, marginTop: 4 }]}
+          >
+            <Text style={{ color: palette.primary, fontWeight: "700", fontSize: 12 }}>
+              ↻ {w("Refresh Feed", "පුවරුව යාවත්කාලීන කරන්න")}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       <CommunityComposerModal
         visible={composerOpen}
@@ -605,7 +744,9 @@ export function FeedScreen({
         palette={palette}
         dataSaver={dataSaver}
         onClose={() => setActiveThreadPostId(null)}
-        onChanged={() => load("0", false)}
+        onChanged={async () => {
+          if (activeThreadPostId !== null) await refreshSinglePost(activeThreadPostId);
+        }}
       />
     </ScrollView>
   );

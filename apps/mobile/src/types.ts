@@ -203,6 +203,9 @@ export type FeedData = {
   posts: CommunityPost[];
   next_cursor?: string | null;
   has_more?: boolean;
+  total_available?: number;
+  session_id?: string;
+  snapshot_at?: string;
   server_time?: string;
 };
 

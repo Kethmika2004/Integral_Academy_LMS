@@ -50,7 +50,15 @@ import { useWords } from "./Forms";
 import { openTutorProblem } from "./MathsTutor";
 import { EducationalVisualCard } from "./EducationalVisualCard";
 import { PostComposerModal, type ComposerInitialKind } from "./PostComposerModal";
-import { call, type CommunityPoll, type CommunityPost, type CommunityReply, type FeedData, type Viewer } from "@/lib/client";
+import {
+  call,
+  type CommunityPoll,
+  type CommunityPost,
+  type CommunityReply,
+  type FeedData,
+  type PublicPostResponse,
+  type Viewer,
+} from "@/lib/client";
 import { usePrefs } from "@/lib/prefs";
 
 type FeedTab = "for_you" | "following" | "latest" | "problems" | "saved";
@@ -74,16 +82,36 @@ function relativeTime(iso: string, w: ReturnType<typeof useWords>) {
 function safeTruncateTex(raw: string, maxLen: number) {
   if (raw.length <= maxLen) return raw;
   let cut = raw.slice(0, maxLen);
-  // Avoid cutting inside an open $$...$$ block or $...$ inline LaTeX span
-  const withoutBlocks = cut.replace(/\$\$[\s\S]*?\$\$/g, "");
-  const openBlockIdx = cut.lastIndexOf("$$");
-  if ((withoutBlocks.match(/\$\$/g) || []).length % 2 === 1 && openBlockIdx > 0) {
-    cut = cut.slice(0, openBlockIdx);
+
+  // Never cut inside an open $$...$$, $...$, \[...\], or \(...\) math span
+  const withoutDouble = cut.replace(/\$\$[\s\S]*?\$\$/g, "");
+  if ((withoutDouble.match(/\$\$/g) || []).length % 2 === 1) {
+    const openBlockIdx = cut.lastIndexOf("$$");
+    if (openBlockIdx > 0) cut = cut.slice(0, openBlockIdx);
   }
   const singleCount = (cut.replace(/\$\$/g, "").match(/\$/g) || []).length;
   if (singleCount % 2 === 1) {
     const lastDollar = cut.lastIndexOf("$");
     if (lastDollar > 0) cut = cut.slice(0, lastDollar);
+  }
+  const openBracket = cut.lastIndexOf("\\[");
+  const closeBracket = cut.lastIndexOf("\\]");
+  if (openBracket > closeBracket && openBracket > 0) {
+    cut = cut.slice(0, openBracket);
+  }
+  const openParen = cut.lastIndexOf("\\(");
+  const closeParen = cut.lastIndexOf("\\)");
+  if (openParen > closeParen && openParen > 0) {
+    cut = cut.slice(0, openParen);
+  }
+
+  // Snap cleanly to the nearest word boundary so words aren't chopped in half
+  const trimmed = cut.trimEnd();
+  if (raw.length > trimmed.length && /\S/.test(raw[trimmed.length] || "")) {
+    const lastSpace = trimmed.lastIndexOf(" ");
+    if (lastSpace > maxLen * 0.55) {
+      cut = trimmed.slice(0, lastSpace);
+    }
   }
   return `${cut.trimEnd()}…`;
 }
@@ -172,23 +200,37 @@ function CachedPhotoBlock({
   ].filter(Boolean);
   const creditLine = credit?.attribution_text || creditParts.join(" · ");
 
-  // Respect natural portrait vs landscape proportions cleanly without awkward cropping
+  // Reserve exact aspect ratio BEFORE load to eliminate layout shifts and scroll jumps!
+  const naturalRatio =
+    credit?.width && credit?.height && credit.height > 0 ? credit.width / credit.height : 16 / 10;
   const isPortrait = Boolean(credit?.width && credit?.height && credit.height > credit.width * 1.05);
+  const clampedRatio = isPortrait
+    ? Math.max(0.75, Math.min(0.95, naturalRatio))
+    : Math.max(1.25, Math.min(1.9, naturalRatio));
 
   return (
     <figure className="!m-0 space-y-1.5">
-      <div className="group relative overflow-hidden rounded-2xl border border-border/80 bg-secondary/35">
-        {!loaded && <div className="aspect-video w-full animate-pulse bg-secondary/70" />}
+      <div
+        className="group relative overflow-hidden rounded-2xl border border-border/80 bg-secondary/35"
+        style={{
+          aspectRatio: `${clampedRatio}`,
+          maxHeight: isPortrait ? "480px" : "430px",
+        }}
+      >
+        {!loaded && <div className="size-full animate-pulse bg-secondary/70" />}
         <img
           src={post.cached_media_url}
           alt={credit?.alt_text || post.title}
+          width={credit?.width || undefined}
+          height={credit?.height || undefined}
           loading="lazy"
+          decoding="async"
           onLoad={() => setLoaded(true)}
           onError={() => setFailed(true)}
           onClick={() => onOpenLightbox(post.cached_media_url!, credit?.alt_text || post.title, creditLine)}
-          className={`w-full cursor-zoom-in transition duration-300 group-hover:scale-[1.01] ${
-            loaded ? "opacity-100" : "absolute inset-0 opacity-0"
-          } ${isPortrait ? "mx-auto max-h-[520px] object-contain bg-slate-950/90" : "max-h-[430px] object-cover"}`}
+          className={`absolute inset-0 size-full cursor-zoom-in transition duration-300 group-hover:scale-[1.01] ${
+            loaded ? "opacity-100" : "opacity-0"
+          } ${isPortrait ? "object-contain bg-slate-950/90" : "object-cover"}`}
         />
         {loaded && (
           <button
@@ -828,20 +870,35 @@ function SocialPostCard({
         ? "insightful"
         : null;
 
-  // Bilingual summary preference (keep original authentic text, let students flip EN <-> SI cleanly!)
-  const hasBilingualSummaries = Boolean(post.summary_si && (post.summary_en || post.body));
+  // Bilingual summary preference (preserve full scientific mini-article in English; toggle EN <-> SI cleanly)
+  const fullEnglishBody =
+    post.body && post.body.length >= (post.summary_en || "").length ? post.body : post.summary_en || post.body;
+  const hasBilingualSummaries = Boolean(post.summary_si && fullEnglishBody);
   const preferredBody = hasBilingualSummaries
     ? lang === "si"
       ? showAlternateLang
-        ? post.summary_en || post.body
+        ? fullEnglishBody
         : post.summary_si!
       : showAlternateLang
         ? post.summary_si!
-        : post.summary_en || post.body
-    : post.body;
+        : fullEnglishBody
+    : fullEnglishBody;
 
-  const isLongBody = preferredBody.length > 360;
-  const displayedBody = isLongBody && !expandedText ? safeTruncateTex(preferredBody, 355) : preferredBody;
+  const isLongBody = preferredBody.length > 340 || preferredBody.split(/\n{2,}/).length > 2;
+  const displayedBody = isLongBody && !expandedText ? safeTruncateTex(preferredBody, 330) : preferredBody;
+  const bodyParagraphs = useMemo(
+    () =>
+      displayedBody
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean),
+    [displayedBody],
+  );
+  const isPreprint = Boolean(post.metadata?.["is_preprint"]);
+  const officialStatusBadge =
+    typeof post.metadata?.["official_status"] === "string"
+      ? (post.metadata["official_status"] as string)
+      : "";
 
   // Organize comments into top-level + nested children
   const { topReplies, childMap } = useMemo(() => {
@@ -1313,17 +1370,37 @@ function SocialPostCard({
             <RichTex text={post.title} />
           </h3>
 
-          <div className="whitespace-pre-wrap text-[14px] leading-relaxed text-foreground/90">
-            <RichTex text={displayedBody} />
-            {isLongBody && (
-              <button
-                type="button"
-                onClick={() => setExpandedText((v) => !v)}
-                className="ml-1.5 font-semibold text-primary hover:underline"
-              >
-                {expandedText ? w("Show less", "අඩුවෙන් පෙන්වන්න") : w("Read more", "තවත් කියවන්න")}
-              </button>
-            )}
+          {(isPreprint || officialStatusBadge) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isPreprint && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/12 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-800 dark:text-amber-300">
+                  {w("Preprint · Not yet peer-reviewed", "පූර්ව-මුද්‍රණ පත්‍රිකාව · සමාලෝචනයට පෙර")}
+                </span>
+              )}
+              {officialStatusBadge && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[10.5px] font-bold text-primary">
+                  {officialStatusBadge}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-2.5 text-[14.5px] leading-[1.68] text-foreground/92">
+            {bodyParagraphs.map((para, idx) => (
+              <p key={idx} className="!m-0 whitespace-pre-wrap break-words">
+                <RichTex text={para} />
+                {isLongBody && idx === bodyParagraphs.length - 1 && (
+                  <button
+                    type="button"
+                    aria-expanded={expandedText}
+                    onClick={() => setExpandedText((v) => !v)}
+                    className="ml-1.5 inline font-semibold text-primary hover:underline"
+                  >
+                    {expandedText ? w("Show less", "අඩුවෙන් පෙන්වන්න") : w("Read more", "තවත් කියවන්න")}
+                  </button>
+                )}
+              </p>
+            ))}
           </div>
 
           {hasBilingualSummaries && (
@@ -1808,6 +1885,10 @@ function SocialPostCard({
 
 export function CommunityFeed() {
   const w = useWords();
+  const { lang } = usePrefs();
+  const langRef = useRef(lang);
+  langRef.current = lang;
+
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [tab, setTab] = useState<FeedTab>(() => {
     if (typeof window !== "undefined") {
@@ -1829,6 +1910,7 @@ export function CommunityFeed() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const [loadMoreError, setLoadMoreError] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerKind, setComposerKind] = useState<ComposerInitialKind>("question");
   const [pendingNewCount, setPendingNewCount] = useState(0);
@@ -1836,9 +1918,19 @@ export function CommunityFeed() {
   const [lastServerTime, setLastServerTime] = useState<string>(() => new Date().toISOString());
   const [activeVideoPostId, setActiveVideoPostId] = useState<number | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; credit: string } | null>(null);
+
+  // Bulletproof pagination & concurrency state machine (prevents loops, races, & scroll jumps)
   const refreshNonceRef = useRef(0);
   const viewedSentRef = useRef<Set<number>>(new Set());
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const inFlightRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const abortCtrlRef = useRef<AbortController | null>(null);
+  const sessionIdRef = useRef("");
+  const snapshotAtRef = useRef("");
+  const requestedCursorsRef = useRef<Set<string>>(new Set());
+  const lastServerTimeRef = useRef<string>(lastServerTime);
+  lastServerTimeRef.current = lastServerTime;
 
   const handleMarkViewed = useCallback((postId: number) => {
     if (viewedSentRef.current.has(postId)) return;
@@ -1858,12 +1950,67 @@ export function CommunityFeed() {
     };
   }, []);
 
+  // Refresh just a single post in-place (likes, bookmarks, comments, edits) WITHOUT resetting pagination or scroll!
+  const refreshSinglePost = useCallback(async (postId: number) => {
+    try {
+      const res = await call<PublicPostResponse>(`public-post?id=${postId}`);
+      if (res?.post) {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId
+              ? {
+                  ...res.post,
+                  ...(p.trending_in_batch !== undefined ? { trending_in_batch: p.trending_in_batch } : {}),
+                  ...(p.why_recommended !== undefined ? { why_recommended: p.why_recommended } : {}),
+                  ...(p.why_factors !== undefined ? { why_factors: p.why_factors } : {}),
+                }
+              : p,
+          ),
+        );
+      }
+    } catch {
+      // Non-fatal: keep existing post state if single-item refresh fails
+    }
+  }, []);
+
   const fetchPage = useCallback(
-    async ({ cursor = "0", append = false, manualRefresh = false } = {}) => {
-      if (append) setLoadingMore(true);
-      else setLoading(true);
-      if (manualRefresh) refreshNonceRef.current += 1;
-      setError("");
+    async ({
+      cursor = "0",
+      append = false,
+      manualRefresh = false,
+      retry = false,
+    }: {
+      cursor?: string;
+      append?: boolean;
+      manualRefresh?: boolean;
+      retry?: boolean;
+    } = {}) => {
+      if (append) {
+        // Strictly one active pagination request per feed context + never re-request an already fetched cursor!
+        if (inFlightRef.current) return;
+        if (!retry && requestedCursorsRef.current.has(cursor)) return;
+        requestedCursorsRef.current.add(cursor);
+        inFlightRef.current = true;
+        setLoadingMore(true);
+        setLoadMoreError("");
+      } else {
+        // Fresh feed context or manual refresh: abort any in-flight request cleanly and reset session guards
+        abortCtrlRef.current?.abort();
+        inFlightRef.current = true;
+        requestedCursorsRef.current.clear();
+        sessionIdRef.current = "";
+        snapshotAtRef.current = "";
+        if (manualRefresh) refreshNonceRef.current += 1;
+        setLoading(true);
+        setLoadingMore(false);
+        setError("");
+        setLoadMoreError("");
+      }
+
+      const seq = ++requestSeqRef.current;
+      const ctrl = new AbortController();
+      abortCtrlRef.current = ctrl;
+
       try {
         const params = new URLSearchParams({
           tab,
@@ -1873,37 +2020,79 @@ export function CommunityFeed() {
         });
         if (refreshNonceRef.current > 0) params.set("refresh_nonce", String(refreshNonceRef.current));
         if (topicFilter) params.set("topic", topicFilter);
-        const res = await call<FeedData>(`feed?${params.toString()}`);
+        if (append && sessionIdRef.current) params.set("session_id", sessionIdRef.current);
+        if (append && snapshotAtRef.current) params.set("snapshot_at", snapshotAtRef.current);
+
+        const res = await call<FeedData>(`feed?${params.toString()}`, undefined, { signal: ctrl.signal });
+
+        // Ignore stale responses if the user switched tabs or refreshed mid-flight
+        if (seq !== requestSeqRef.current) return;
+
         setEligibleBatches(res.eligible_batches || []);
         if (res.sidebar) setSidebar(res.sidebar);
-        setHasMore(Boolean(res.has_more));
-        setNextCursor(res.next_cursor || null);
+        if (res.session_id) sessionIdRef.current = res.session_id;
+        if (res.snapshot_at) snapshotAtRef.current = res.snapshot_at;
         if (res.server_time) setLastServerTime(res.server_time);
+
+        const incoming = res.posts || [];
+        const nextCur = res.next_cursor || null;
+        // Stop automatically if backend reports exhausted OR returned zero new items on a non-zero cursor
+        const canContinue = Boolean(res.has_more && nextCur && nextCur !== cursor && (!append || incoming.length > 0));
+        setHasMore(canContinue);
+        setNextCursor(canContinue ? nextCur : null);
+
         if (append) {
           setPosts((prev) => {
             const seen = new Set(prev.map((p) => p.id));
-            const added = (res.posts || []).filter((p) => !seen.has(p.id));
-            return [...prev, ...added];
+            const added = incoming.filter((p) => !seen.has(p.id));
+            return added.length > 0 ? [...prev, ...added] : prev;
           });
         } else {
-          setPosts(res.posts || []);
+          // Deduplicate even page 0 defensively by persistent post ID
+          const seen = new Set<number>();
+          const unique = incoming.filter((p) => {
+            if (seen.has(p.id)) return false;
+            seen.add(p.id);
+            return true;
+          });
+          setPosts(unique);
           setPendingNewCount(0);
         }
       } catch (e) {
-        setError(e instanceof Error ? e.message : w("Could not load feed.", "පුවරුව පූරණය කළ නොහැකි විය."));
+        if (seq !== requestSeqRef.current) return;
+        if (e instanceof Error && e.name === "AbortError") return;
+        const fallbackMsg =
+          langRef.current === "si"
+            ? "පුවරුව පූරණය කළ නොහැකි විය. නැවත උත්සාහ කරන්න."
+            : "Could not load posts. Please try again.";
+        const msg = e instanceof Error && e.message && e.message !== "unavailable" ? e.message : fallbackMsg;
+        if (append) {
+          // Release cursor so manual Retry can re-try, while loadMoreError stops IntersectionObserver auto-looping!
+          requestedCursorsRef.current.delete(cursor);
+          setLoadMoreError(msg);
+        } else {
+          setError(msg);
+        }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (seq === requestSeqRef.current) {
+          inFlightRef.current = false;
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [tab, topicFilter, w],
+    [tab, topicFilter],
   );
 
+  // Trigger initial load ONLY when feed context (tab / topicFilter) changes, and abort cleanly on unmount
   useEffect(() => {
     void fetchPage({ cursor: "0", append: false });
+    return () => {
+      abortCtrlRef.current?.abort();
+    };
   }, [fetchPage]);
 
-  // Real-time Server-Sent Events (SSE) subscription for new posts
+  // Real-time Server-Sent Events (SSE) subscription for new posts (NEVER resets pagination!)
   useEffect(() => {
     if (typeof window === "undefined" || typeof EventSource === "undefined") return;
     let es: EventSource | null = null;
@@ -1936,25 +2125,22 @@ export function CommunityFeed() {
     };
   }, [viewer?.id]);
 
-  // Online / Offline & tab-return freshness check (no aggressive polling!)
+  // Online / Offline & tab-return freshness check (registered once; reads latest lastServerTimeRef!)
   useEffect(() => {
-    const onOnline = () => {
-      setOnline(true);
-      void call<{ new_count: number }>(`feed-check?since=${encodeURIComponent(lastServerTime)}`)
+    const checkFresh = () => {
+      void call<{ new_count: number }>(`feed-check?since=${encodeURIComponent(lastServerTimeRef.current)}`)
         .then((r) => {
           if (r.new_count > 0) setPendingNewCount((c) => Math.max(c, r.new_count));
         })
         .catch(() => {});
     };
+    const onOnline = () => {
+      setOnline(true);
+      checkFresh();
+    };
     const onOffline = () => setOnline(false);
     const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void call<{ new_count: number }>(`feed-check?since=${encodeURIComponent(lastServerTime)}`)
-          .then((r) => {
-            if (r.new_count > 0) setPendingNewCount((c) => Math.max(c, r.new_count));
-          })
-          .catch(() => {});
-      }
+      if (document.visibilityState === "visible") checkFresh();
     };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
@@ -1964,23 +2150,23 @@ export function CommunityFeed() {
       window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [lastServerTime]);
+  }, []);
 
-  // Infinite Scroll Sentinel
+  // Stable Infinite Scroll Sentinel (stops cleanly when exhausted, offline, or after a pagination error!)
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !hasMore || loadingMore || !nextCursor) return;
+    if (!el || loading || !hasMore || loadingMore || !nextCursor || !online || Boolean(loadMoreError)) return;
     const obs = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting) {
+        if (entries[0]?.isIntersecting && !inFlightRef.current) {
           void fetchPage({ cursor: nextCursor, append: true });
         }
       },
-      { rootMargin: "240px" },
+      { rootMargin: "220px" },
     );
     obs.observe(el);
     return () => obs.disconnect();
-  }, [hasMore, loadingMore, nextCursor, fetchPage]);
+  }, [loading, hasMore, loadingMore, nextCursor, online, loadMoreError, fetchPage]);
 
   // Restore scroll position on return
   useEffect(() => {
@@ -2218,19 +2404,41 @@ export function CommunityFeed() {
                   onOpenLightbox={(src, alt, credit) => setLightbox({ src, alt, credit })}
                   onTopicClick={(t) => setTopicFilter(t)}
                   onViewed={handleMarkViewed}
-                  onChanged={() => void fetchPage({ cursor: "0", append: false })}
+                  onChanged={() => void refreshSinglePost(post.id)}
                   onHidden={(id) => setPosts((prev) => prev.filter((p) => p.id !== id))}
                 />
               ))}
 
-              {/* Infinite scroll sentinel & manual Load More */}
-              <div ref={sentinelRef} className="py-2 text-center">
+              {/* Infinite scroll sentinel, manual Load More, Error Retry, & Clean End-of-Feed State */}
+              <div ref={sentinelRef} className="py-3 text-center">
                 {loadingMore && (
-                  <span className="text-xs font-semibold text-muted-foreground">
-                    {w("Loading more posts…", "තවත් සටහන් පූරණය වෙමින්…")}
-                  </span>
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-card/85 px-4 py-2 text-xs font-semibold text-muted-foreground"
+                  >
+                    <RefreshCw className="size-3.5 animate-spin text-primary" />
+                    <span>{w("Loading more posts…", "තවත් සටහන් පූරණය වෙමින්…")}</span>
+                  </div>
                 )}
-                {!loadingMore && hasMore && nextCursor && (
+
+                {!loadingMore && loadMoreError && nextCursor && (
+                  <div
+                    role="alert"
+                    className="mx-auto flex max-w-md flex-col items-center gap-2 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs"
+                  >
+                    <p className="!m-0 font-semibold text-destructive">{loadMoreError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void fetchPage({ cursor: nextCursor, append: true, retry: true })}
+                      className="secondaryButton !px-3.5 !py-1.5 text-xs"
+                    >
+                      {w("Retry loading", "නැවත උත්සාහ කරන්න")}
+                    </button>
+                  </div>
+                )}
+
+                {!loadingMore && !loadMoreError && hasMore && nextCursor && (
                   <button
                     type="button"
                     onClick={() => void fetchPage({ cursor: nextCursor, append: true })}
@@ -2238,6 +2446,37 @@ export function CommunityFeed() {
                   >
                     {w("Load more posts", "තවත් සටහන් බලන්න")}
                   </button>
+                )}
+
+                {!loading && !loadingMore && !loadMoreError && !hasMore && posts.length > 0 && (
+                  <div
+                    data-testid="feed-caught-up"
+                    className="mx-auto max-w-md rounded-3xl border border-border/80 bg-card/85 px-6 py-5 text-center shadow-xs"
+                  >
+                    <p className="!m-0 flex items-center justify-center gap-1.5 text-sm font-bold text-foreground">
+                      <CheckCircle2 className="size-4 text-emerald-500" />
+                      <span>{w("You're all caught up!", "ඔබ සියල්ල කියවා අවසන්!")}</span>
+                    </p>
+                    <p className="!m-0 mt-1 text-xs leading-relaxed text-muted-foreground">
+                      {w(
+                        "You've explored everything available for now. Check back soon for more discoveries.",
+                        "දැනට ඇති සියලුම සටහන් ඔබ නරඹා ඇත. තවත් නව සොයාගැනීම් සඳහා ළඟදීම නැවත පිවිසෙන්න.",
+                      )}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof window !== "undefined") {
+                          window.scrollTo({ top: 0, behavior: "auto" });
+                        }
+                        void fetchPage({ cursor: "0", append: false, manualRefresh: true });
+                      }}
+                      className="secondaryButton !mt-3 inline-flex items-center gap-1.5 !px-4 !py-1.5 text-xs font-semibold"
+                    >
+                      <RefreshCw className="size-3.5" />
+                      {w("Refresh Feed", "පුවරුව යාවත්කාලීන කරන්න")}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

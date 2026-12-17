@@ -1,9 +1,9 @@
-import { useState, useEffect, type ReactNode, type InputHTMLAttributes } from "react";
+import { useCallback, useState, useEffect, type ReactNode, type InputHTMLAttributes } from "react";
 import { usePrefs } from "@/lib/prefs";
 import { call } from "@/lib/client";
 export function useWords() {
   const { lang } = usePrefs();
-  return (en: string, si: string) => (lang === "en" ? en : si);
+  return useCallback((en: string, si: string) => (lang === "en" ? en : si), [lang]);
 }
 const errors: Record<string, [string, string]> = {
   invalid: ["Check the details and try again.", "විස්තර පරීක්ෂා කර නැවත උත්සාහ කරන්න."],

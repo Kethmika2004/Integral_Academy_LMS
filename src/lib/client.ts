@@ -1,8 +1,13 @@
-export async function call<T = Record<string, string>>(action: string, data?: unknown): Promise<T> {
+export async function call<T = Record<string, string>>(
+  action: string,
+  data?: unknown,
+  opts?: { signal?: AbortSignal },
+): Promise<T> {
   const response = await fetch("/api/" + action, {
     method: data === undefined ? "GET" : "POST",
     credentials: "same-origin",
     cache: "no-store",
+    ...(opts?.signal ? { signal: opts.signal } : {}),
     ...(data === undefined
       ? {}
       : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),
@@ -522,6 +527,8 @@ export type FeedData = {
   next_cursor?: string | null;
   has_more?: boolean;
   total_available?: number;
+  session_id?: string;
+  snapshot_at?: string;
   server_time?: string;
   sidebar?: FeedSidebarData;
 };

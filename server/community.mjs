@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { Problem, requireValue, text } from "./accounts.mjs";
 import { parseYouTubeId } from "./enrollment.mjs";
 import { hasPaperBatchAccess, profileImageBytes } from "./papers.mjs";
@@ -6,6 +7,39 @@ import { CONTENT_FORMATS, SUBJECT_CATEGORIES } from "./educational-library.mjs";
 
 const VALID_SUBJECT_CATEGORIES = new Set(SUBJECT_CATEGORIES.map((c) => c.key));
 const VALID_CONTENT_FORMATS = new Set(CONTENT_FORMATS);
+
+// Bounded LRU session cache so cursor pagination stays 100% deterministic throughout a scroll session
+// without reshuffling previously loaded posts as `viewed` signals arrive.
+const FEED_SESSION_TTL_MS = 25 * 60 * 1000;
+const FEED_SESSION_MAX = 400;
+const feedSessionCache = new Map();
+
+function getFeedSession(key) {
+  const hit = feedSessionCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.createdAt > FEED_SESSION_TTL_MS) {
+    feedSessionCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  feedSessionCache.delete(key);
+  feedSessionCache.set(key, hit);
+  return hit;
+}
+
+function setFeedSession(key, value) {
+  if (feedSessionCache.has(key)) feedSessionCache.delete(key);
+  feedSessionCache.set(key, { ...value, createdAt: Date.now() });
+  while (feedSessionCache.size > FEED_SESSION_MAX) {
+    const oldestKey = feedSessionCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    feedSessionCache.delete(oldestKey);
+  }
+}
+
+export function clearFeedSessionCache() {
+  feedSessionCache.clear();
+}
 
 const posId = (v) => {
   const n = Number(v);
@@ -474,9 +508,10 @@ function rankRecommended(
       financial_math: 5,
     },
     refreshNonce = 0,
+    nowMs = Date.now(),
   },
 ) {
-  const now = Date.now();
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
   const isColdStart =
     preferredTopics.size === 0 && preferredCategories.size === 0 && viewedIds.size === 0;
 
@@ -486,6 +521,13 @@ function rankRecommended(
     const topicLower = (p.topic || "").toLowerCase();
     const cat = p.subject_category || "pure_maths";
     const mfmt = p.media_format || "text";
+    const replyCount = Array.isArray(p.replies) ? p.replies.length : Number(p.reply_count || 0);
+    const hasEndorsed = Array.isArray(p.replies)
+      ? p.replies.some((r) => r.endorsed || r.accepted_solution)
+      : Boolean(p.has_endorsed);
+    const likeCount = p.reactions ? p.reactions.like.count : Number(p.like_count || 0);
+    const insightfulCount = p.reactions ? p.reactions.insightful.count : Number(p.insightful_count || 0);
+    const helpfulCount = p.reactions ? p.reactions.helpful.count : Number(p.helpful_count || 0);
 
     const pinnedBoost = p.pinned ? 45 : 0;
     const topicMatch = topicLower && batchTopics.has(topicLower) ? 22 : 0;
@@ -494,11 +536,11 @@ function rankRecommended(
     const batchLabelMatch =
       studentBatchLabel && p.author_batch_label && p.author_batch_label === studentBatchLabel ? 10 : 0;
     const followBoost = p.author_follow_status === "following" ? 14 : 0;
-    const endorsedBoost = p.replies.some((r) => r.endorsed || r.accepted_solution) ? 20 : 0;
+    const endorsedBoost = hasEndorsed ? 20 : 0;
     const teacherBoost = p.source_verified && p.author_role !== "student" ? 12 : 0;
     const unansweredBoost =
       (p.kind === "question" || p.content_format === "can_you_solve" || p.content_format === "math_puzzle") &&
-      p.replies.length === 0
+      replyCount === 0
         ? 18
         : 0;
     const challengeBoost = p.kind === "challenge" ? 14 : 0;
@@ -506,11 +548,7 @@ function rankRecommended(
     const realPhotoBoost = p.cached_media_id || p.has_media ? 26 : 0;
     const videoBoost = p.external_youtube_id || mfmt === "video" ? 22 : 0;
     const evergreenDampener = p.is_evergreen ? -16 : 0;
-    const reactionScore = Math.min(
-      28,
-      (p.reactions.like.count + p.reactions.insightful.count * 2 + p.reactions.helpful.count * 2) *
-        1.5,
-    );
+    const reactionScore = Math.min(28, (likeCount + insightfulCount * 2 + helpfulCount * 2) * 1.5);
     const unseenBoost = !viewedIds.has(p.id) ? (refreshNonce > 0 ? 28 : 16) : refreshNonce > 0 ? -24 : -12;
     const interestedBoost = interestedIds.has(p.id) ? 22 : 0;
     const penalty =
@@ -624,7 +662,7 @@ function rankRecommended(
     };
   });
 
-  scored.sort((a, b) => b.score - a.score);
+  scored.sort((a, b) => b.score - a.score || b.post.id - a.post.id);
 
   // Media-format & publisher diversity pass:
   // 1) Target balanced presentation mix across the top 10 (30% photo_story, 20% video, 15% science_news,
@@ -835,22 +873,32 @@ async function buildSidebar(sql, user, batchIds, hydratedAll) {
 
   // 2. Suggested discussions (unanswered maths questions or teacher-endorsed solutions)
   const suggestedDiscussions = hydratedAll
-    .filter(
-      (p) =>
+    .filter((p) => {
+      const hasEndorsed = Array.isArray(p.replies)
+        ? p.replies.some((r) => r.endorsed || r.accepted_solution)
+        : Boolean(p.has_endorsed);
+      return (
         p.kind === "question" ||
         p.content_format === "can_you_solve" ||
         p.content_format === "math_puzzle" ||
-        p.replies.some((r) => r.endorsed || r.accepted_solution),
-    )
+        hasEndorsed
+      );
+    })
     .slice(0, 4)
-    .map((p) => ({
-      id: p.id,
-      title: p.title,
-      topic: p.topic,
-      reply_count: p.replies.length,
-      has_endorsed: p.replies.some((r) => r.endorsed || r.accepted_solution),
-      created: p.created,
-    }));
+    .map((p) => {
+      const replyCount = Array.isArray(p.replies) ? p.replies.length : Number(p.reply_count || 0);
+      const hasEndorsed = Array.isArray(p.replies)
+        ? p.replies.some((r) => r.endorsed || r.accepted_solution)
+        : Boolean(p.has_endorsed);
+      return {
+        id: p.id,
+        title: p.title,
+        topic: p.topic,
+        reply_count: replyCount,
+        has_endorsed: hasEndorsed,
+        created: p.created,
+      };
+    });
 
   // 3. Upcoming assessments (quizzes & assignments for student's eligible months/batches)
   let upcomingAssessments = [];
@@ -950,7 +998,7 @@ export async function communityAction(sql, action, b, user) {
   }
 
   if (action === "feed") {
-    // Support both new Sprint 01 `tab` (for_you|following|latest|problems|saved) and legacy `sort` + `filter`!
+    // Support both Sprint 01 `tab` (for_you|following|latest|problems|saved) and legacy `sort` + `filter`!
     const rawTab = String(b.tab || "").toLowerCase();
     let tab = rawTab;
     if (!["for_you", "following", "latest", "problems", "saved"].includes(tab)) {
@@ -964,7 +1012,9 @@ export async function communityAction(sql, action, b, user) {
     const filter = b.filter || "all";
     const topicFilter = typeof b.topic === "string" ? b.topic.trim().toLowerCase() : "";
     const categoryFilter = typeof b.category === "string" ? b.category.trim().toLowerCase() : "";
-    const cursorOffset = Math.max(0, Number.parseInt(String(b.cursor || "0"), 10) || 0);
+    const rawCursor = b.cursor === undefined || b.cursor === null ? "0" : String(b.cursor).trim();
+    const validCursor = /^\d{1,7}$/.test(rawCursor);
+    const cursorOffset = validCursor ? Number.parseInt(rawCursor, 10) : -1;
     const pageLimit = Math.max(5, Math.min(80, Number.parseInt(String(b.limit || "40"), 10) || 40));
     const refreshNonce = Math.max(0, Number.parseInt(String(b.refresh_nonce || b.refresh || "0"), 10) || 0);
 
@@ -990,252 +1040,445 @@ export async function communityAction(sql, action, b, user) {
         `;
     const batchIds = eligibleBatches.map((r) => Number(r.id));
 
-    // Apply audience, expiry, synthetic-fixture, hidden-post, and moderation filters BEFORE ranking!
-    const rawPosts = isAdmin
-      ? await sql`
-          select
-            p.id, p.author, p.kind, p.content_format, p.subject_category, p.media_format,
-            p.cached_media_id, p.external_media_url, p.media_credit,
-            p.summary_en, p.summary_si, p.translation_source,
-            p.discussion_prompt, p.guess_prompt, p.guess_reveal, p.video_duration_label,
-            p.visual_spec, p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
-            p.audience, p.paper_batch, p.topic, p.language,
-            p.title, p.body, p.hint, p.solution,
-            (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
-            p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
-            p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
-            p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
-            a.name as author_name, a.role as author_role,
-            a.username as author_username, a.batch_label as author_batch_label,
-            (a.avatar_bytes is not null) as author_has_avatar,
-            coalesce(st.show_batch, true) as author_show_batch,
-            f_out.status as author_follow_status,
-            ed.role as edited_by_role,
-            pb.title as batch_title
-          from community_post p
-          join account a on a.id = p.author
-          left join student_settings st on st.account = a.id
-          left join student_follow f_out on f_out.follower_id = ${user.id} and f_out.following_id = a.id
-          left join account ed on ed.id = p.edited_by
-          left join paper_batch pb on pb.id = p.paper_batch
-          where p.status = 'published'
-            and coalesce(p.is_synthetic, false) = false
-            and (p.expires_at is null or p.expires_at > now())
-          order by p.pinned desc, p.created desc, p.id desc
-          limit 160
-        `
-      : await sql`
-          select
-            p.id, p.author, p.kind, p.content_format, p.subject_category, p.media_format,
-            p.cached_media_id, p.external_media_url, p.media_credit,
-            p.summary_en, p.summary_si, p.translation_source,
-            p.discussion_prompt, p.guess_prompt, p.guess_reveal, p.video_duration_label,
-            p.visual_spec, p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
-            p.audience, p.paper_batch, p.topic, p.language,
-            p.title, p.body, p.hint, p.solution,
-            (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
-            p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
-            p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
-            p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
-            a.name as author_name, a.role as author_role,
-            a.username as author_username, a.batch_label as author_batch_label,
-            (a.avatar_bytes is not null) as author_has_avatar,
-            coalesce(st.show_batch, true) as author_show_batch,
-            f_out.status as author_follow_status,
-            ed.role as edited_by_role,
-            pb.title as batch_title
-          from community_post p
-          join account a on a.id = p.author
-          left join student_settings st on st.account = a.id
-          left join student_follow f_out on f_out.follower_id = ${user.id} and f_out.following_id = a.id
-          left join account ed on ed.id = p.edited_by
-          left join paper_batch pb on pb.id = p.paper_batch
-          where p.status = 'published'
-            and coalesce(p.is_synthetic, false) = false
-            and (p.expires_at is null or p.expires_at > now())
-            and not exists (
-              select 1 from student_block sb
-              where (sb.blocker_id = ${user.id} and sb.blocked_id = p.author)
-                 or (sb.blocker_id = p.author and sb.blocked_id = ${user.id})
-            )
-            and not exists (
-              select 1 from feed_preference_signal fp
-              where fp.account = ${user.id} and fp.post_id = p.id and fp.signal = 'hide'
-            )
-            and (
-              p.audience in ('public', 'academy')
-              or (p.audience = 'batch' and p.paper_batch = any(${batchIds}))
-            )
-          order by p.pinned desc, p.created desc, p.id desc
-          limit 160
-        `;
-
-    const hydratedAll = await hydratePosts(sql, rawPosts, user);
-    let hydrated = hydratedAll;
-
-    if (tab === "following" || filter === "following") {
-      hydrated = hydrated.filter((p) => p.author_follow_status === "following");
-    } else if (tab === "saved" || filter === "bookmarked") {
-      hydrated = hydrated.filter((p) => p.bookmarked);
-    } else if (tab === "problems") {
-      hydrated = hydrated.filter(
-        (p) =>
-          p.kind === "question" ||
-          p.kind === "challenge" ||
-          p.kind === "solution" ||
-          ["can_you_solve", "math_puzzle", "common_mistake"].includes(p.content_format),
-      );
-    } else if (filter === "challenges") {
-      hydrated = hydrated.filter((p) => p.kind === "challenge");
-    } else if (filter === "videos") {
-      hydrated = hydrated.filter((p) => p.kind === "video" || p.kind === "curated");
+    // Reject malformed/negative cursors safely without looping back to page 0 or crashing
+    if (!validCursor || cursorOffset < 0) {
+      return {
+        tab,
+        sort,
+        eligible_batches: eligibleBatches,
+        trending_supported: false,
+        posts: [],
+        next_cursor: null,
+        has_more: false,
+        total_available: 0,
+        session_id: "",
+        snapshot_at: new Date().toISOString(),
+        server_time: new Date().toISOString(),
+      };
     }
 
-    if (topicFilter) {
-      hydrated = hydrated.filter((p) => (p.topic || "").toLowerCase().includes(topicFilter));
-    }
-    if (categoryFilter && VALID_SUBJECT_CATEGORIES.has(categoryFilter)) {
-      hydrated = hydrated.filter((p) => p.subject_category === categoryFilter);
-    }
+    const rawSessionId =
+      typeof b.session_id === "string" && /^[a-z0-9-]{6,48}$/i.test(b.session_id.trim())
+        ? b.session_id.trim()
+        : "";
+    const parsedSnapshot =
+      typeof b.snapshot_at === "string" && b.snapshot_at.trim()
+        ? new Date(b.snapshot_at.trim())
+        : null;
+    const validSnapshotIso =
+      parsedSnapshot && !Number.isNaN(parsedSnapshot.getTime()) && parsedSnapshot.getTime() <= Date.now() + 60_000
+        ? parsedSnapshot.toISOString()
+        : null;
 
-    // Trending in your batch: ONLY when >= 3 distinct students recently engaged on a batch post within 7 days!
-    const trendingRows = batchIds.length
-      ? await sql`
-          with engagement as (
-            select p.id as post_id, r.author as student_id
-            from community_reply r
-            join community_post p on p.id = r.post
-            join account a on a.id = r.author
-            where p.status = 'published' and r.status = 'published'
-              and p.audience = 'batch' and p.paper_batch = any(${batchIds})
-              and a.role = 'student'
-              and r.created >= now() - interval '7 days'
-            union
-            select p.id as post_id, rx.account as student_id
-            from community_reaction rx
-            join community_post p on p.id = rx.post
-            join account a on a.id = rx.account
+    const sessionId =
+      cursorOffset === 0
+        ? `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`
+        : rawSessionId || `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
+    let snapshotAt = validSnapshotIso || "";
+    if (cursorOffset === 0 || !snapshotAt) {
+      // Use PostgreSQL's own clock so newly committed posts never miss the snapshot boundary due to Node/DB clock skew!
+      const [clockRow] = await sql`select now() as now_ts`;
+      snapshotAt = new Date(clockRow.now_ts).toISOString();
+    }
+    const sessionKey = `${user.id}:${tab}:${sort}:${filter}:${topicFilter}:${categoryFilter}:${sessionId}`;
+
+    let session = cursorOffset > 0 && rawSessionId ? getFeedSession(sessionKey) : null;
+    let sidebar = undefined;
+
+    if (!session) {
+      // Lightweight candidate scan (supports 500–2000+ posts cleanly without hydrating full bodies/replies up front!)
+      const candidateRows = isAdmin
+        ? await sql`
+            select
+              p.id, p.author, p.kind, p.content_format, p.subject_category, p.media_format,
+              p.cached_media_id, p.is_evergreen, p.pinned, p.audience, p.paper_batch, p.topic,
+              p.title, p.external_url, p.external_source_name, p.external_rank_label, p.external_rank_window,
+              p.source_verified, p.created, (p.media_bytes is not null) as has_media,
+              a.name as author_name, a.role as author_role, a.batch_label as author_batch_label,
+              f_out.status as author_follow_status,
+              exists(select 1 from community_bookmark cb where cb.account = ${user.id} and cb.post = p.id) as bookmarked,
+              (select count(*)::int from community_reply r where r.post = p.id and r.status = 'published') as reply_count,
+              exists(select 1 from community_reply r where r.post = p.id and r.status = 'published' and (r.endorsed or r.accepted_solution)) as has_endorsed,
+              (select count(*)::int from community_reaction rx where rx.post = p.id and rx.kind = 'like') as like_count,
+              (select count(*)::int from community_reaction rx where rx.post = p.id and rx.kind = 'insightful') as insightful_count,
+              (select count(*)::int from community_reaction rx where rx.post = p.id and rx.kind = 'helpful') as helpful_count
+            from community_post p
+            join account a on a.id = p.author
+            left join student_follow f_out on f_out.follower_id = ${user.id} and f_out.following_id = a.id
             where p.status = 'published'
-              and p.audience = 'batch' and p.paper_batch = any(${batchIds})
-              and a.role = 'student'
-              and rx.created >= now() - interval '7 days'
-          )
-          select post_id, count(distinct student_id)::int as distinct_students
-          from engagement
-          group by post_id
-          having count(distinct student_id) >= 3
-        `
-      : [];
-    const trendingIds = new Set(trendingRows.map((r) => Number(r.post_id)));
+              and coalesce(p.is_synthetic, false) = false
+              and p.created <= ${snapshotAt}::timestamptz
+              and (p.expires_at is null or p.expires_at > ${snapshotAt}::timestamptz)
+            order by p.pinned desc, p.created desc, p.id desc
+            limit 2000
+          `
+        : await sql`
+            select
+              p.id, p.author, p.kind, p.content_format, p.subject_category, p.media_format,
+              p.cached_media_id, p.is_evergreen, p.pinned, p.audience, p.paper_batch, p.topic,
+              p.title, p.external_url, p.external_source_name, p.external_rank_label, p.external_rank_window,
+              p.source_verified, p.created, (p.media_bytes is not null) as has_media,
+              a.name as author_name, a.role as author_role, a.batch_label as author_batch_label,
+              f_out.status as author_follow_status,
+              exists(select 1 from community_bookmark cb where cb.account = ${user.id} and cb.post = p.id) as bookmarked,
+              (select count(*)::int from community_reply r where r.post = p.id and r.status = 'published') as reply_count,
+              exists(select 1 from community_reply r where r.post = p.id and r.status = 'published' and (r.endorsed or r.accepted_solution)) as has_endorsed,
+              (select count(*)::int from community_reaction rx where rx.post = p.id and rx.kind = 'like') as like_count,
+              (select count(*)::int from community_reaction rx where rx.post = p.id and rx.kind = 'insightful') as insightful_count,
+              (select count(*)::int from community_reaction rx where rx.post = p.id and rx.kind = 'helpful') as helpful_count
+            from community_post p
+            join account a on a.id = p.author
+            left join student_follow f_out on f_out.follower_id = ${user.id} and f_out.following_id = a.id
+            where p.status = 'published'
+              and coalesce(p.is_synthetic, false) = false
+              and p.created <= ${snapshotAt}::timestamptz
+              and (p.expires_at is null or p.expires_at > ${snapshotAt}::timestamptz)
+              and not exists (
+                select 1 from student_block sb
+                where (sb.blocker_id = ${user.id} and sb.blocked_id = p.author)
+                   or (sb.blocker_id = p.author and sb.blocked_id = ${user.id})
+              )
+              and not exists (
+                select 1 from feed_preference_signal fp
+                where fp.account = ${user.id} and fp.post_id = p.id and fp.signal = 'hide'
+              )
+              and (
+                p.audience in ('public', 'academy')
+                or (p.audience = 'batch' and p.paper_batch = any(${batchIds}))
+              )
+            order by p.pinned desc, p.created desc, p.id desc
+            limit 2000
+          `;
 
-    // Load student preference signals & automation exploration percentage for personalized ranking
-    const [signals, savedTopicsRows, cfgRows, viewerRow] = await Promise.all([
-      sql`
-        select post_id, topic, subject_category, signal
-        from feed_preference_signal
-        where account = ${user.id}
-        order by created_at desc
-        limit 250
-      `,
-      sql`
-        select p.topic, p.subject_category
-        from community_bookmark b
-        join community_post p on p.id = b.post
-        where b.account = ${user.id}
-        limit 60
-      `,
-      sql`select exploration_pct, media_weights from discovery_automation_config where id = 1`,
-      sql`select batch_label, favorite_topics from account where id = ${user.id}`,
-    ]);
+      const normalizedAll = candidateRows.map((p) => {
+        let youtubeId = "";
+        if (p.external_url) {
+          try {
+            youtubeId = parseYouTubeId(p.external_url);
+          } catch {
+            youtubeId = "";
+          }
+        }
+        return {
+          ...p,
+          id: Number(p.id),
+          author_id: String(p.author),
+          author_follow_status:
+            p.author_follow_status === "accepted"
+              ? "following"
+              : p.author_follow_status === "pending"
+                ? "requested"
+                : "none",
+          external_youtube_id: youtubeId,
+          source_badge:
+            p.kind === "curated" && p.external_source_name ? `New from ${p.external_source_name}` : "",
+          external_popularity_badge:
+            p.external_rank_label && p.external_rank_window
+              ? `${p.external_rank_label} (${p.external_rank_window})`
+              : "",
+        };
+      });
 
-    const preferredTopics = new Set();
-    const preferredCategories = new Map();
-    const penalizedTopics = new Set();
-    const penalizedCategories = new Set();
-    const viewedIds = new Set();
-    const interestedIds = new Set();
-    const notInterestedIds = new Set();
-
-    const favTopics = viewerRow[0]?.favorite_topics || "";
-    if (favTopics) {
-      for (const piece of String(favTopics).split(",")) {
-        const clean = piece.trim().toLowerCase();
-        if (clean) preferredTopics.add(clean);
-      }
-    }
-    for (const row of savedTopicsRows) {
-      if (row.topic) preferredTopics.add(String(row.topic).toLowerCase());
-      if (row.subject_category) {
-        preferredCategories.set(
-          row.subject_category,
-          (preferredCategories.get(row.subject_category) || 0) + 1,
+      let filtered = normalizedAll;
+      if (tab === "following" || filter === "following") {
+        filtered = filtered.filter((p) => p.author_follow_status === "following");
+      } else if (tab === "saved" || filter === "bookmarked") {
+        filtered = filtered.filter((p) => p.bookmarked);
+      } else if (tab === "problems") {
+        filtered = filtered.filter(
+          (p) =>
+            p.kind === "question" ||
+            p.kind === "challenge" ||
+            p.kind === "solution" ||
+            ["can_you_solve", "math_puzzle", "common_mistake"].includes(p.content_format),
         );
+      } else if (filter === "challenges") {
+        filtered = filtered.filter((p) => p.kind === "challenge");
+      } else if (filter === "videos") {
+        filtered = filtered.filter((p) => p.kind === "video" || p.kind === "curated");
       }
-    }
-    for (const s of signals) {
-      if (s.signal === "viewed" && s.post_id) viewedIds.add(Number(s.post_id));
-      if (s.signal === "interested") {
-        if (s.post_id) interestedIds.add(Number(s.post_id));
-        if (s.topic) preferredTopics.add(String(s.topic).toLowerCase());
-        if (s.subject_category) {
+
+      if (topicFilter) {
+        filtered = filtered.filter((p) => (p.topic || "").toLowerCase().includes(topicFilter));
+      }
+      if (categoryFilter && VALID_SUBJECT_CATEGORIES.has(categoryFilter)) {
+        filtered = filtered.filter((p) => p.subject_category === categoryFilter);
+      }
+
+      const trendingRows = batchIds.length
+        ? await sql`
+            with engagement as (
+              select p.id as post_id, r.author as student_id
+              from community_reply r
+              join community_post p on p.id = r.post
+              join account a on a.id = r.author
+              where p.status = 'published' and r.status = 'published'
+                and p.audience = 'batch' and p.paper_batch = any(${batchIds})
+                and a.role = 'student'
+                and r.created >= ${snapshotAt}::timestamptz - interval '7 days'
+              union
+              select p.id as post_id, rx.account as student_id
+              from community_reaction rx
+              join community_post p on p.id = rx.post
+              join account a on a.id = rx.account
+              where p.status = 'published'
+                and p.audience = 'batch' and p.paper_batch = any(${batchIds})
+                and a.role = 'student'
+                and rx.created >= ${snapshotAt}::timestamptz - interval '7 days'
+            )
+            select post_id, count(distinct student_id)::int as distinct_students
+            from engagement
+            group by post_id
+            having count(distinct student_id) >= 3
+          `
+        : [];
+      const trendingIds = new Set(trendingRows.map((r) => Number(r.post_id)));
+
+      // Lock preference signals to `<= snapshotAt` so newly viewed posts NEVER reshuffle mid-session!
+      const [signals, savedTopicsRows, cfgRows, viewerRow] = await Promise.all([
+        sql`
+          select post_id, topic, subject_category, signal
+          from feed_preference_signal
+          where account = ${user.id}
+            and created_at <= ${snapshotAt}::timestamptz
+          order by created_at desc
+          limit 250
+        `,
+        sql`
+          select p.topic, p.subject_category
+          from community_bookmark b
+          join community_post p on p.id = b.post
+          where b.account = ${user.id}
+          limit 60
+        `,
+        sql`select exploration_pct, media_weights from discovery_automation_config where id = 1`,
+        sql`select batch_label, favorite_topics from account where id = ${user.id}`,
+      ]);
+
+      const preferredTopics = new Set();
+      const preferredCategories = new Map();
+      const penalizedTopics = new Set();
+      const penalizedCategories = new Set();
+      const viewedIds = new Set();
+      const interestedIds = new Set();
+      const notInterestedIds = new Set();
+
+      const favTopics = viewerRow[0]?.favorite_topics || "";
+      if (favTopics) {
+        for (const piece of String(favTopics).split(",")) {
+          const clean = piece.trim().toLowerCase();
+          if (clean) preferredTopics.add(clean);
+        }
+      }
+      for (const row of savedTopicsRows) {
+        if (row.topic) preferredTopics.add(String(row.topic).toLowerCase());
+        if (row.subject_category) {
           preferredCategories.set(
-            s.subject_category,
-            (preferredCategories.get(s.subject_category) || 0) + 2,
+            row.subject_category,
+            (preferredCategories.get(row.subject_category) || 0) + 1,
           );
         }
       }
-      if (s.signal === "not_interested" || s.signal === "fewer_like_this") {
-        if (s.post_id) notInterestedIds.add(Number(s.post_id));
-        if (s.topic) penalizedTopics.add(String(s.topic).toLowerCase());
-        if (s.subject_category) penalizedCategories.add(s.subject_category);
+      for (const s of signals) {
+        if (s.signal === "viewed" && s.post_id) viewedIds.add(Number(s.post_id));
+        if (s.signal === "interested") {
+          if (s.post_id) interestedIds.add(Number(s.post_id));
+          if (s.topic) preferredTopics.add(String(s.topic).toLowerCase());
+          if (s.subject_category) {
+            preferredCategories.set(
+              s.subject_category,
+              (preferredCategories.get(s.subject_category) || 0) + 2,
+            );
+          }
+        }
+        if (s.signal === "not_interested" || s.signal === "fewer_like_this") {
+          if (s.post_id) notInterestedIds.add(Number(s.post_id));
+          if (s.topic) penalizedTopics.add(String(s.topic).toLowerCase());
+          if (s.subject_category) penalizedCategories.add(s.subject_category);
+        }
+      }
+
+      const batchTopics = new Set(
+        normalizedAll
+          .filter((p) => p.paper_batch && batchIds.includes(p.paper_batch) && p.topic)
+          .map((p) => p.topic.toLowerCase()),
+      );
+
+      const ranked =
+        tab === "for_you" && sort === "recommended"
+          ? rankRecommended(filtered, {
+              batchTopics,
+              trendingIds,
+              preferredTopics,
+              preferredCategories,
+              penalizedTopics,
+              penalizedCategories,
+              viewedIds,
+              interestedIds,
+              notInterestedIds,
+              studentBatchLabel: viewerRow[0]?.batch_label || "",
+              explorationPct: Number(cfgRows[0]?.exploration_pct ?? 15),
+              mediaWeights: parseJsonObject(cfgRows[0]?.media_weights),
+              refreshNonce,
+              nowMs: new Date(snapshotAt).getTime(),
+            })
+          : filtered.map((p) => ({
+              ...p,
+              trending_in_batch: trendingIds.has(p.id),
+              why_recommended: p.pinned ? "Pinned by academy" : "",
+              why_factors: p.pinned ? ["Pinned announcement or featured study post"] : [],
+            }));
+
+      const metaById = new Map();
+      const orderedIds = [];
+      for (const item of ranked) {
+        orderedIds.push(item.id);
+        metaById.set(item.id, {
+          trending_in_batch: Boolean(item.trending_in_batch),
+          why_recommended: item.why_recommended || "",
+          why_factors: Array.isArray(item.why_factors) ? item.why_factors : [],
+        });
+      }
+
+      session = {
+        ids: orderedIds,
+        metaById,
+        trendingSupported: trendingIds.size > 0,
+        snapshotAt,
+      };
+      setFeedSession(sessionKey, session);
+
+      if (cursorOffset === 0) {
+        sidebar = await buildSidebar(sql, user, batchIds, normalizedAll);
       }
     }
 
-    const batchTopics = new Set(
-      hydratedAll
-        .filter((p) => p.paper_batch && batchIds.includes(p.paper_batch) && p.topic)
-        .map((p) => p.topic.toLowerCase()),
-    );
+    const totalAvailable = session.ids.length;
+    if (cursorOffset >= totalAvailable) {
+      return {
+        tab,
+        sort,
+        eligible_batches: eligibleBatches,
+        trending_supported: session.trendingSupported,
+        posts: [],
+        next_cursor: null,
+        has_more: false,
+        total_available: totalAvailable,
+        session_id: sessionId,
+        snapshot_at: session.snapshotAt,
+        server_time: new Date().toISOString(),
+        ...(sidebar ? { sidebar } : {}),
+      };
+    }
 
-    const ranked =
-      tab === "for_you" && sort === "recommended"
-        ? rankRecommended(hydrated, {
-            batchTopics,
-            trendingIds,
-            preferredTopics,
-            preferredCategories,
-            penalizedTopics,
-            penalizedCategories,
-            viewedIds,
-            interestedIds,
-            notInterestedIds,
-            studentBatchLabel: viewerRow[0]?.batch_label || "",
-            explorationPct: Number(cfgRows[0]?.exploration_pct ?? 15),
-            mediaWeights: parseJsonObject(cfgRows[0]?.media_weights),
-            refreshNonce,
-          })
-        : hydrated.map((p) => ({
-            ...p,
-            trending_in_batch: trendingIds.has(p.id),
-            why_recommended: p.pinned ? "Pinned by academy" : "",
-            why_factors: p.pinned ? ["Pinned announcement or featured study post"] : [],
-          }));
-
-    const paged = ranked.slice(cursorOffset, cursorOffset + pageLimit);
-    const hasMore = cursorOffset + pageLimit < ranked.length;
+    const sliceIds = session.ids.slice(cursorOffset, cursorOffset + pageLimit);
+    const hasMore = cursorOffset + pageLimit < totalAvailable;
     const nextCursor = hasMore ? String(cursorOffset + pageLimit) : null;
 
-    const sidebar = cursorOffset === 0 ? await buildSidebar(sql, user, batchIds, hydratedAll) : undefined;
+    // Hydrate ONLY the <= pageLimit rows for this exact page!
+    const pageRows = sliceIds.length
+      ? isAdmin
+        ? await sql`
+            select
+              p.id, p.author, p.kind, p.content_format, p.subject_category, p.media_format,
+              p.cached_media_id, p.external_media_url, p.media_credit,
+              p.summary_en, p.summary_si, p.translation_source,
+              p.discussion_prompt, p.guess_prompt, p.guess_reveal, p.video_duration_label,
+              p.visual_spec, p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
+              p.audience, p.paper_batch, p.topic, p.language,
+              p.title, p.body, p.hint, p.solution,
+              (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
+              p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
+              p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
+              p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
+              a.name as author_name, a.role as author_role,
+              a.username as author_username, a.batch_label as author_batch_label,
+              (a.avatar_bytes is not null) as author_has_avatar,
+              coalesce(st.show_batch, true) as author_show_batch,
+              f_out.status as author_follow_status,
+              ed.role as edited_by_role,
+              pb.title as batch_title
+            from community_post p
+            join account a on a.id = p.author
+            left join student_settings st on st.account = a.id
+            left join student_follow f_out on f_out.follower_id = ${user.id} and f_out.following_id = a.id
+            left join account ed on ed.id = p.edited_by
+            left join paper_batch pb on pb.id = p.paper_batch
+            where p.id = any(${sliceIds})
+              and p.status = 'published'
+              and coalesce(p.is_synthetic, false) = false
+          `
+        : await sql`
+            select
+              p.id, p.author, p.kind, p.content_format, p.subject_category, p.media_format,
+              p.cached_media_id, p.external_media_url, p.media_credit,
+              p.summary_en, p.summary_si, p.translation_source,
+              p.discussion_prompt, p.guess_prompt, p.guess_reveal, p.video_duration_label,
+              p.visual_spec, p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
+              p.audience, p.paper_batch, p.topic, p.language,
+              p.title, p.body, p.hint, p.solution,
+              (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
+              p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
+              p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
+              p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
+              a.name as author_name, a.role as author_role,
+              a.username as author_username, a.batch_label as author_batch_label,
+              (a.avatar_bytes is not null) as author_has_avatar,
+              coalesce(st.show_batch, true) as author_show_batch,
+              f_out.status as author_follow_status,
+              ed.role as edited_by_role,
+              pb.title as batch_title
+            from community_post p
+            join account a on a.id = p.author
+            left join student_settings st on st.account = a.id
+            left join student_follow f_out on f_out.follower_id = ${user.id} and f_out.following_id = a.id
+            left join account ed on ed.id = p.edited_by
+            left join paper_batch pb on pb.id = p.paper_batch
+            where p.id = any(${sliceIds})
+              and p.status = 'published'
+              and coalesce(p.is_synthetic, false) = false
+              and not exists (
+                select 1 from student_block sb
+                where (sb.blocker_id = ${user.id} and sb.blocked_id = p.author)
+                   or (sb.blocker_id = p.author and sb.blocked_id = ${user.id})
+              )
+              and not exists (
+                select 1 from feed_preference_signal fp
+                where fp.account = ${user.id} and fp.post_id = p.id and fp.signal = 'hide'
+              )
+              and (
+                p.audience in ('public', 'academy')
+                or (p.audience = 'batch' and p.paper_batch = any(${batchIds}))
+              )
+          `
+      : [];
+
+    const hydratedPage = await hydratePosts(sql, pageRows, user);
+    const byId = new Map(hydratedPage.map((p) => [p.id, p]));
+    const orderedPage = [];
+    for (const id of sliceIds) {
+      const found = byId.get(id);
+      if (!found) continue;
+      const meta = session.metaById.get(id);
+      orderedPage.push({
+        ...found,
+        trending_in_batch: meta?.trending_in_batch ?? false,
+        why_recommended: meta?.why_recommended ?? "",
+        why_factors: meta?.why_factors ?? [],
+      });
+    }
 
     return {
       tab,
       sort,
       eligible_batches: eligibleBatches,
-      trending_supported: trendingIds.size > 0,
-      posts: paged,
+      trending_supported: session.trendingSupported,
+      posts: orderedPage,
       next_cursor: nextCursor,
       has_more: hasMore,
-      total_available: ranked.length,
+      total_available: totalAvailable,
+      session_id: sessionId,
+      snapshot_at: session.snapshotAt,
       server_time: new Date().toISOString(),
       ...(sidebar ? { sidebar } : {}),
     };
