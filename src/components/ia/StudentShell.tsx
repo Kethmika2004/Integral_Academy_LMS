@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
+  Archive,
   Award,
   Bookmark,
   BookOpen,
@@ -153,6 +154,7 @@ export function StudentShell({ children }: { children: ReactNode }) {
     { href: "/classes", label: w("My Classes", "මගේ පන්ති"), icon: BookOpen, match: (p: string) => p.startsWith("/classes") },
     { href: "/enrollments", label: w("Enrollments", "ලියාපදිංචි"), icon: GraduationCap, match: (p: string) => p.startsWith("/enrollments") },
     { href: "/papers", label: w("Papers", "ප්‍රශ්න පත්‍ර"), icon: FileText, match: (p: string) => p.startsWith("/papers") },
+    { href: "/archive", label: w("Question Archive", "ගැටලු ලේඛනාගාරය"), icon: Archive, match: (p: string) => p.startsWith("/archive") },
     {
       href: "/assessments",
       label: w("Quizzes & Assignments", "කෙටි පරීක්ෂණ සහ පැවරුම්"),

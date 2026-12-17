@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
+import { Route as ArchiveRouteImport } from './routes/archive'
 import { Route as AssessmentsRouteImport } from './routes/assessments'
 import { Route as ClassesRouteImport } from './routes/classes'
 import { Route as EnrollmentsRouteImport } from './routes/enrollments'
@@ -37,6 +38,11 @@ const IndexRoute = IndexRouteImport.update({
 const AdminRoute = AdminRouteImport.update({
   id: '/admin',
   path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArchiveRoute = ArchiveRouteImport.update({
+  id: '/archive',
+  path: '/archive',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AssessmentsRoute = AssessmentsRouteImport.update({
@@ -128,6 +134,7 @@ const UHandleRoute = UHandleRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/archive': typeof ArchiveRoute
   '/assessments': typeof AssessmentsRoute
   '/classes': typeof ClassesRoute
   '/enrollments': typeof EnrollmentsRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/archive': typeof ArchiveRoute
   '/assessments': typeof AssessmentsRoute
   '/classes': typeof ClassesRoute
   '/enrollments': typeof EnrollmentsRoute
@@ -171,6 +179,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/archive': typeof ArchiveRoute
   '/assessments': typeof AssessmentsRoute
   '/classes': typeof ClassesRoute
   '/enrollments': typeof EnrollmentsRoute
@@ -194,6 +203,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/admin'
+    | '/archive'
     | '/assessments'
     | '/classes'
     | '/enrollments'
@@ -215,6 +225,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/admin'
+    | '/archive'
     | '/assessments'
     | '/classes'
     | '/enrollments'
@@ -236,6 +247,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/admin'
+    | '/archive'
     | '/assessments'
     | '/classes'
     | '/enrollments'
@@ -258,6 +270,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
+  ArchiveRoute: typeof ArchiveRoute
   AssessmentsRoute: typeof AssessmentsRoute
   ClassesRoute: typeof ClassesRoute
   EnrollmentsRoute: typeof EnrollmentsRoute
@@ -291,6 +304,13 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/archive': {
+      id: '/archive'
+      path: '/archive'
+      fullPath: '/archive'
+      preLoaderRoute: typeof ArchiveRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/assessments': {
@@ -418,6 +438,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
+  ArchiveRoute: ArchiveRoute,
   AssessmentsRoute: AssessmentsRoute,
   ClassesRoute: ClassesRoute,
   EnrollmentsRoute: EnrollmentsRoute,

@@ -31,6 +31,7 @@ import { MarksTrendChart } from "./MarksTrendChart";
 import { ProfileMilestones } from "./ProfileMilestones";
 import { TopicRadarChart } from "./TopicRadarChart";
 import { ActivityHeatmap } from "./ActivityHeatmap";
+import { DailyAchievementsSection } from "./DailyAchievementsSection";
 import { ProfilePhotoModal } from "./ProfilePhotoModal";
 import { CompareProgressModal } from "./CompareProgressModal";
 import {
@@ -716,6 +717,8 @@ export function StudentProfileView({ handle = "me" }: { handle?: string }) {
                 )}
               </section>
 
+              {is_owner && <DailyAchievementsSection mode="achievements" studentName={profile.name} />}
+
               <section className="card space-y-4">
                 <h2 className="!my-0 text-lg">{w("Milestones & Monthly Awards", "සන්ධිස්ථාන සහ මාසික සම්මාන")}</h2>
                 <ProfileMilestones
@@ -760,6 +763,8 @@ export function StudentProfileView({ handle = "me" }: { handle?: string }) {
           {/* TAB 4: ACADEMIC PERFORMANCE (OWNER ONLY) */}
           {tab === "analytics" && is_owner && (
             <div className="space-y-6">
+              <DailyAchievementsSection mode="analytics" studentName={profile.name} />
+
               <section className="card space-y-4">
                 <h2 className="!my-0 text-lg">{w("12-Month Learning Activity Heatmap", "මාස 12 ඉගෙනුම් ක්‍රියාකාරකම් සිතියම")}</h2>
                 <ActivityHeatmap days={data.heatmap || []} />
