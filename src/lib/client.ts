@@ -728,26 +728,109 @@ export type DailyStudentProgress = {
   latest_attempts: DailyAttemptItem[];
 };
 
+export type DailyHintItem = {
+  level: number;
+  kind?: string;
+  label_en: string;
+  label_si: string;
+  text_en: string;
+  text_si: string;
+};
+
+export type DailySolutionSteps = {
+  understanding_en?: string;
+  understanding_si?: string;
+  concept_en?: string;
+  concept_si?: string;
+  method_en?: string;
+  method_si?: string;
+  steps_en?: string;
+  steps_si?: string;
+  final_answer_en?: string;
+  final_answer_si?: string;
+  verification_en?: string;
+  verification_si?: string;
+  alternative_en?: string;
+  alternative_si?: string;
+  common_mistakes_en?: string;
+  common_mistakes_si?: string;
+  takeaway_en?: string;
+  takeaway_si?: string;
+};
+
+export type DailyMidnightCountdown = {
+  today_colombo: string;
+  next_date_colombo: string;
+  server_now: string;
+  next_midnight_iso: string;
+  seconds_until_next_challenge: number;
+};
+
+export type DailyStreakSummary = {
+  first_attempt: { current: number; longest: number };
+  practice: { current: number; longest: number };
+};
+
+export type DailyAchievementItem = {
+  code: string;
+  category: string;
+  icon: string;
+  title_en: string;
+  title_si: string;
+  desc_en: string;
+  desc_si: string;
+  target: number;
+  unlocked: boolean;
+  unlocked_at: string | null;
+  progress: number;
+  current_value: number;
+  pct: number;
+};
+
 export type DailyChallengePublic = {
   id: number;
+  challenge_number?: number;
+  version?: number;
   scheduled_date: string;
   is_today: boolean;
   is_live_day: boolean;
+  is_paused?: boolean;
+  is_invalidated?: boolean;
   is_archived: boolean;
+  subject?: "pure" | "applied";
+  chapter?: string;
+  subtopic?: string;
+  syllabus_scope?: "syllabus" | "enrichment";
   topic: string;
-  difficulty: "foundation" | "standard" | "challenge";
+  difficulty: "foundation" | "medium" | "hard" | "very_hard" | "supreme" | "standard" | "challenge";
+  estimated_minutes?: number;
+  is_sunday_supreme?: boolean;
   title_en: string;
   title_si: string;
   prompt_en: string;
   prompt_si: string;
   equation_latex: string;
+  diagram_spec?: Record<string, unknown> | null;
+  assumptions_en?: string;
+  assumptions_si?: string;
+  domain_restrictions?: string;
   notation_hint_en: string;
   notation_hint_si: string;
+  required_unit?: string;
+  answer_type?: "exact" | "numeric" | "unit_numeric" | "pair" | "roots" | "set" | "interval" | "vector" | "mcq";
+  exact_required?: boolean;
+  mcq_options?: { key: string; label_en: string; label_si?: string }[] | null;
   hint_en: string;
   hint_si: string;
+  hints_count?: number;
+  unlocked_hint_levels?: number[];
+  unlocked_hints?: DailyHintItem[];
+  hints_qualify_for_award?: boolean;
+  bookmarked?: boolean;
   solution_released: boolean;
   solution_en: string;
   solution_si: string;
+  solution_steps?: DailySolutionSteps | null;
   post_id: number | null;
   my_progress: DailyStudentProgress | null;
 };
@@ -760,30 +843,36 @@ export type DailyCalendarDay = {
   selectable: boolean;
   state: DailyAttemptStatus | "unscheduled" | "future";
   question_id: number | null;
+  challenge_number?: number | null;
   topic: string;
+  subject?: string;
   difficulty: string;
+  is_sunday_supreme?: boolean;
 };
 
 export type DailyCalendarData = {
   today_colombo: string;
+  countdown?: DailyMidnightCountdown;
   month_key: string;
   year: number;
   month: number;
   month_status: "in_progress" | "closed";
   selected_date: string;
   days: DailyCalendarDay[];
+  streaks?: DailyStreakSummary;
   summary: {
     first_attempt_solves: number;
     practice_solves: number;
     attempted_days: number;
     scheduled_days: number;
   };
-  my_badge: (Omit<MonthlySolverBadge, "id"> & { id?: string }) | null;
+  my_badge: (Omit<MonthlySolverBadge, "id"> & { id?: string; certificate_code?: string }) | null;
   month_winners: {
     label: string;
     is_me: boolean;
     is_private: boolean;
     qualifying_count: number;
+    certificate_code?: string;
   }[];
   selected_question: DailyChallengePublic | null;
 };
@@ -802,9 +891,13 @@ export type DailySubmitResult = {
   is_live_day?: boolean;
   is_correct?: boolean;
   earned_tick?: boolean;
+  assisted?: boolean;
+  hints_used_count?: number;
   status?: DailyAttemptStatus;
   my_progress?: DailyStudentProgress;
   month_first_attempt_solves?: number;
+  streaks?: DailyStreakSummary;
+  newly_unlocked_achievements?: DailyAchievementItem[];
   feedback_en?: string;
   feedback_si?: string;
   message_en?: string;
@@ -812,6 +905,69 @@ export type DailySubmitResult = {
   solution_released?: boolean;
   solution_en?: string;
   solution_si?: string;
+  solution_steps?: DailySolutionSteps | null;
+};
+
+export type DailyArchiveItem = {
+  id: number;
+  challenge_number: number;
+  scheduled_date: string;
+  is_today: boolean;
+  subject: "pure" | "applied";
+  chapter: string;
+  subtopic: string;
+  difficulty: string;
+  estimated_minutes: number;
+  title_en: string;
+  title_si: string;
+  prompt_en: string;
+  prompt_si: string;
+  equation_latex: string;
+  is_sunday_supreme: boolean;
+  solution_released: boolean;
+  post_id: number | null;
+  state: DailyAttemptStatus;
+  attempt_count: number;
+  bookmarked: boolean;
+};
+
+export type DailyArchiveData = {
+  today_colombo: string;
+  total: number;
+  items: DailyArchiveItem[];
+  filters: {
+    chapters: string[];
+    years: string[];
+  };
+};
+
+export type DailyStudentAnalyticsData = {
+  today_colombo: string;
+  overview: {
+    total_attempted: number;
+    total_solved: number;
+    total_first_attempt_correct: number;
+    total_ticks: number;
+    first_attempt_accuracy_pct: number;
+    avg_solve_seconds: number | null;
+    hints_used_total: number;
+    current_first_attempt_streak: number;
+    longest_first_attempt_streak: number;
+    current_practice_streak: number;
+    longest_practice_streak: number;
+  };
+  subject_breakdown: {
+    pure: { attempted: number; solved: number; first_correct: number };
+    applied: { attempted: number; solved: number; first_correct: number };
+  };
+  difficulty_breakdown: Record<string, { attempted: number; solved: number; first_correct: number }>;
+  monthly_trend: { month_key: string; attempted: number; solved: number; ticks: number }[];
+  strongest_chapters: { chapter: string; subject: string; attempted: number; solved: number; first_correct: number; accuracy_pct: number }[];
+  weakest_chapters: { chapter: string; subject: string; attempted: number; solved: number; first_correct: number; accuracy_pct: number }[];
+  recommendations: { kind: string; title_en: string; title_si: string; body_en: string; body_si: string }[];
+  heatmap: { date: string; level: number; status: string; chapter: string; subject: string }[];
+  achievements: DailyAchievementItem[];
+  certificates: { month_key: string; year: number; month: number; qualifying_count: number; certificate_code: string; awarded_at: string }[];
 };
 
 export type AdminDailyQuestionRow = {

@@ -4,6 +4,7 @@ import { ArrowRight, CalendarDays, Check, CircleCheck, Flame, Lightbulb, Lock, S
 import { SectionTitle } from "@/components/ia/bits";
 import { useRevealOnce } from "@/components/ia/HomepageMathAtmosphere";
 import { RichTex, Tex } from "@/components/ia/Tex";
+import { MathDiagramSvg } from "@/components/ia/MathDiagramSvg";
 import {
   callRaw,
   type DailyChallengePublic,
@@ -55,7 +56,10 @@ function formatColomboDate(dateStr: string | undefined, lang: "en" | "si") {
 
 function difficultyLabel(diff: string, lang: "en" | "si") {
   if (diff === "foundation") return lang === "si" ? "මූලික" : "Foundation";
-  if (diff === "standard") return lang === "si" ? "සාමාන්‍ය" : "Standard";
+  if (diff === "medium" || diff === "standard") return lang === "si" ? "මධ්‍යම" : "Medium";
+  if (diff === "hard" || diff === "challenge") return lang === "si" ? "දුෂ්කර" : "Hard";
+  if (diff === "very_hard") return lang === "si" ? "ඉතා දුෂ්කර" : "Very Hard";
+  if (diff === "supreme") return lang === "si" ? "ඉරිදා අග්‍ර අභියෝගය" : "Sunday Supreme";
   return lang === "si" ? "අභියෝගාත්මක" : "Challenge";
 }
 
@@ -241,9 +245,18 @@ export function HomepageDailyQuestionBand({
               {/* Left: Metadata, prompt & focal equation */}
               <div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {question.challenge_number ? (
+                    <span className="rounded-md bg-[#FAF6EE]/15 px-2 py-0.5 font-mono text-xs font-bold text-[#FAF6EE]">
+                      #{String(question.challenge_number).padStart(3, "0")}
+                    </span>
+                  ) : null}
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#2563EB]/30 px-3 py-1 text-xs font-semibold text-[#93C5FD]">
                     <Sparkles className="size-3.5" aria-hidden="true" />
-                    {question.topic}
+                    {question.subject === "applied"
+                      ? lang === "si" ? "ව්‍යවහාරික" : "Applied"
+                      : lang === "si" ? "ශුද්ධ" : "Pure"}
+                    {" • "}
+                    {question.chapter || question.topic}
                   </span>
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#F5A623]/20 px-3 py-1 text-xs font-semibold text-[#F5A623]">
                     <Flame className="size-3.5" aria-hidden="true" />
@@ -263,24 +276,38 @@ export function HomepageDailyQuestionBand({
                   )}
                 </div>
 
-                <p
+                <div
                   className={
                     lang === "si"
                       ? "mt-4 text-base font-medium leading-[1.8] text-[#FAF6EE]/94 sm:text-lg"
                       : "mt-4 text-base font-medium leading-relaxed text-[#FAF6EE]/94 sm:text-lg"
                   }
                 >
-                  {lang === "si" ? question.prompt_si || question.prompt_en : question.prompt_en}
-                </p>
+                  <RichTex text={lang === "si" ? question.prompt_si || question.prompt_en : question.prompt_en} />
+                </div>
 
                 {question.equation_latex && (
                   <div className="mt-4 overflow-x-auto rounded-2xl border border-[#F5A623]/30 bg-[#010528]/82 px-5 py-5 text-center shadow-inner">
                     <div className="text-xl sm:text-2xl">
                       <Tex block>{question.equation_latex}</Tex>
                     </div>
-                    <p className="mt-2 text-xs text-[#FAF6EE]/65">
-                      {lang === "si" ? "රේඩියන භාවිත කරන්න." : "Use radians."}
-                    </p>
+                    {(question.assumptions_en || question.assumptions_si) && (
+                      <p className="mt-2 text-xs text-[#FAF6EE]/70">
+                        <RichTex
+                          text={
+                            lang === "si"
+                              ? question.assumptions_si || question.assumptions_en || ""
+                              : question.assumptions_en || ""
+                          }
+                        />
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {question.diagram_spec && Object.keys(question.diagram_spec).length > 0 && (
+                  <div className="mt-3 text-[#FAF6EE]">
+                    <MathDiagramSvg spec={question.diagram_spec} lang={lang} />
                   </div>
                 )}
 
