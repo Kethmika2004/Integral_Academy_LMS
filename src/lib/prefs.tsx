@@ -75,10 +75,23 @@ function resolveTheme(mode: ThemeMode): Theme {
   return "light";
 }
 
-export function PrefsProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>("en");
-  const [themeMode, setThemeModeState] = useState<ThemeMode>("light");
-  const [theme, setTheme] = useState<Theme>("light");
+function writePrefCookie(name: string, value: string) {
+  if (typeof document === "undefined") return;
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; SameSite=Lax`;
+}
+
+export function PrefsProvider({
+  children,
+  initialLang = "en",
+  initialTheme = "light",
+}: {
+  children: ReactNode;
+  initialLang?: Lang;
+  initialTheme?: Theme;
+}) {
+  const [lang, setLangState] = useState<Lang>(initialLang);
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(initialTheme);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
   const [reduceMotion, setReduceMotionState] = useState(false);
   const [dataSaver, setDataSaverState] = useState(false);
   const [density, setDensityState] = useState<Density>("comfortable");
@@ -91,19 +104,29 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     const rm = localStorage.getItem("ia-reduce-motion");
     const ds = localStorage.getItem("ia-data-saver");
     const dn = localStorage.getItem("ia-density");
-    if (l === "en" || l === "si") setLangState(l);
+    if (l === "en" || l === "si") {
+      setLangState(l);
+      writePrefCookie("ia_lang", l);
+    } else {
+      writePrefCookie("ia_lang", initialLang);
+    }
     if (thMode === "light" || thMode === "dark" || thMode === "system") {
+      const resolved = resolveTheme(thMode);
       setThemeModeState(thMode);
-      setTheme(resolveTheme(thMode));
+      setTheme(resolved);
+      writePrefCookie("ia_theme", resolved);
     } else if (th === "dark" || th === "light") {
       setThemeModeState(th);
       setTheme(th);
+      writePrefCookie("ia_theme", th);
+    } else {
+      writePrefCookie("ia_theme", initialTheme);
     }
     if (rm === "1") setReduceMotionState(true);
     if (ds === "1") setDataSaverState(true);
     if (dn === "compact" || dn === "comfortable") setDensityState(dn);
     setLoaded(true);
-  }, []);
+  }, [initialLang, initialTheme]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -136,6 +159,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   const setLang = useCallback((l: Lang) => {
     setLangState(l);
     localStorage.setItem("ia-lang", l);
+    writePrefCookie("ia_lang", l);
   }, []);
 
   const setThemeMode = useCallback((m: ThemeMode) => {
@@ -144,6 +168,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     setTheme(resolved);
     localStorage.setItem("ia-theme-mode", m);
     localStorage.setItem("ia-theme", resolved);
+    writePrefCookie("ia_theme", resolved);
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -153,6 +178,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
       setTheme(next);
       localStorage.setItem("ia-theme-mode", next);
       localStorage.setItem("ia-theme", next);
+      writePrefCookie("ia_theme", next);
       return next;
     });
   }, []);

@@ -1890,16 +1890,7 @@ export function CommunityFeed() {
   langRef.current = lang;
 
   const [viewer, setViewer] = useState<Viewer | null>(null);
-  const [tab, setTab] = useState<FeedTab>(() => {
-    if (typeof window !== "undefined") {
-      const q = new URLSearchParams(window.location.search).get("tab");
-      if (q === "saved") return "saved";
-      if (q === "following") return "following";
-      if (q === "problems") return "problems";
-      if (q === "latest") return "latest";
-    }
-    return "for_you";
-  });
+  const [tab, setTab] = useState<FeedTab>("for_you");
   const [topicFilter, setTopicFilter] = useState("");
   const [dataSaver, setDataSaver] = useState(true);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
@@ -1914,8 +1905,9 @@ export function CommunityFeed() {
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerKind, setComposerKind] = useState<ComposerInitialKind>("question");
   const [pendingNewCount, setPendingNewCount] = useState(0);
-  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
-  const [lastServerTime, setLastServerTime] = useState<string>(() => new Date().toISOString());
+  // Always start online=true during SSR & initial hydration (Node 21+ defines global `navigator` with `onLine === undefined`!)
+  const [online, setOnline] = useState(true);
+  const [lastServerTime, setLastServerTime] = useState<string>("");
   const [activeVideoPostId, setActiveVideoPostId] = useState<number | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; credit: string } | null>(null);
 
@@ -2124,6 +2116,19 @@ export function CommunityFeed() {
       es?.close();
     };
   }, [viewer?.id]);
+
+  // Sync URL ?tab=... and initial navigator.onLine cleanly post-hydration (zero SSR mismatch!)
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const q = new URLSearchParams(window.location.search).get("tab");
+      if (q === "saved" || q === "following" || q === "problems" || q === "latest") {
+        setTab(q);
+      }
+    }
+    if (typeof navigator !== "undefined" && typeof navigator.onLine === "boolean") {
+      setOnline(navigator.onLine);
+    }
+  }, []);
 
   // Online / Offline & tab-return freshness check (registered once; reads latest lastServerTimeRef!)
   useEffect(() => {

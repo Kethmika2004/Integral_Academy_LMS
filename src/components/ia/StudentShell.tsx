@@ -34,14 +34,13 @@ export function StudentShell({ children }: { children: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [me, setMe] = useState<Viewer | null>(null);
-  const [pathname, setPathname] = useState(() =>
-    typeof window === "undefined" ? "/student" : window.location.pathname + window.location.search,
-  );
+  const [pathname, setPathname] = useState("/student");
   const hamburgerRef = useRef<HTMLButtonElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
-  const lastActivityRef = useRef<number>(Date.now());
+  const lastActivityRef = useRef<number>(0);
 
   useEffect(() => {
+    lastActivityRef.current = Date.now();
     setReady(true);
     setPathname(window.location.pathname + window.location.search);
   }, []);

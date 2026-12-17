@@ -10,8 +10,10 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 
+import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { DemoProvider } from "@/lib/demo";
-import { PrefsProvider } from "../lib/prefs";
+import { PrefsProvider, type Lang, type Theme } from "../lib/prefs";
 import { Toaster } from "../components/ui/sonner";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -76,7 +78,23 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   );
 }
 
+const readInitialPrefs = createServerFn({ method: "GET" }).handler(async () => {
+  try {
+    const req = getRequest();
+    const cookie = req?.headers.get("cookie") || "";
+    const langMatch = cookie.match(/(?:^|;\s*)ia_lang=(en|si)(?:;|$)/);
+    const themeMatch = cookie.match(/(?:^|;\s*)ia_theme=(light|dark)(?:;|$)/);
+    return {
+      lang: (langMatch?.[1] === "si" ? "si" : "en") as Lang,
+      theme: (themeMatch?.[1] === "dark" ? "dark" : "light") as Theme,
+    };
+  } catch {
+    return { lang: "en" as Lang, theme: "light" as Theme };
+  }
+});
+
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  loader: async () => await readInitialPrefs(),
   head: () => ({
     // Replace these placeholders with the app's name and description when first building the app.
     // Each content route, / included, must still set its own head(). Never add og:image or
@@ -114,13 +132,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 });
 
 function RootShell({ children }: { children: ReactNode }) {
+  const data = Route.useLoaderData();
+  const initialLang = data?.lang === "si" ? "si" : "en";
+  const initialTheme = data?.theme === "dark" ? "dark" : "light";
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang={initialLang} className={initialTheme === "dark" ? "dark" : undefined} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "try{var t=localStorage.getItem('ia-theme'),l=localStorage.getItem('ia-lang'),d=document.documentElement;if(t==='light'||t==='dark')d.classList.toggle('dark',t==='dark');if(l==='en'||l==='si')d.lang=l;}catch(e){}",
+              "try{var d=document.documentElement,m=localStorage.getItem('ia-theme-mode'),t=localStorage.getItem('ia-theme'),l=localStorage.getItem('ia-lang'),rm=localStorage.getItem('ia-reduce-motion'),ds=localStorage.getItem('ia-data-saver'),dn=localStorage.getItem('ia-density');var resolved=m==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):(m==='dark'||m==='light'?m:(t==='dark'||t==='light'?t:''));if(resolved==='dark'||resolved==='light'){d.classList.toggle('dark',resolved==='dark');document.cookie='ia_theme='+resolved+'; path=/; max-age=31536000; SameSite=Lax';}if(l==='en'||l==='si'){d.lang=l;document.cookie='ia_lang='+l+'; path=/; max-age=31536000; SameSite=Lax';}if(rm==='1')d.dataset.reduceMotion='true';if(ds==='1')d.dataset.dataSaver='true';if(dn==='compact'||dn==='comfortable')d.dataset.density=dn;}catch(e){}",
           }}
         />
         <HeadContent />
@@ -135,11 +156,12 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const data = Route.useLoaderData();
 
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <PrefsProvider>
+      <PrefsProvider initialLang={data?.lang ?? "en"} initialTheme={data?.theme ?? "light"}>
         <DemoProvider><Outlet /></DemoProvider>
         <Toaster position="top-center" />
       </PrefsProvider>

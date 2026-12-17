@@ -113,20 +113,16 @@ export function DailyChallengeWorkspace({
 } = {}) {
   const { lang } = usePrefs();
   const [calendarCollapsedMobile, setCalendarCollapsedMobile] = useState(false);
-  const [monthKey, setMonthKey] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      const qotd = new URLSearchParams(window.location.search).get("qotd") || "";
-      if (/^\d{4}-\d{2}-\d{2}$/.test(qotd)) return qotd.slice(0, 7);
+  const [monthKey, setMonthKey] = useState<string>("");
+  const [selectedDate, setSelectedDate] = useState<string>("");
+
+  useEffect(() => {
+    const qotd = new URLSearchParams(window.location.search).get("qotd") || "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(qotd)) {
+      setMonthKey(qotd.slice(0, 7));
+      setSelectedDate(qotd);
     }
-    return "";
-  });
-  const [selectedDate, setSelectedDate] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      const qotd = new URLSearchParams(window.location.search).get("qotd") || "";
-      if (/^\d{4}-\d{2}-\d{2}$/.test(qotd)) return qotd;
-    }
-    return "";
-  });
+  }, []);
 
   const [data, setData] = useState<DailyCalendarData | null>(null);
   const [loading, setLoading] = useState(true);
