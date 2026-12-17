@@ -19,6 +19,7 @@ import { fetchAndCacheExternalMedia, sanitizePlainText } from "../server/media-e
 import { importDiscoverySources } from "../server/discovery.mjs";
 import { VERIFIED_SOURCE_PRESETS } from "../server/educational-library.mjs";
 import { REAL_WORLD_INTERACTIVE_POSTS, REAL_WORLD_PHOTO_STORIES } from "../server/real-world-catalog.mjs";
+import { SCIENTIFIC_ARTICLES_CATALOG } from "../server/scientific-articles-catalog.mjs";
 
 const UA = "IntegralAcademyLMS/1.1 (Educational LMS; https://github.com/Kethmika2004/Integral_Academy_LMS)";
 
@@ -126,6 +127,17 @@ const TRUSTED_STARTER_AUTO_PUBLISH_NAMES = new Set([
   "Real Engineering (YouTube)",
   "SmarterEveryDay (YouTube)",
   "Mathologer (YouTube)",
+  // Sprint 01.2 Live-Verified Nobel, Mathematics & AI Research Feeds
+  "NobelPrize.org Official Feed",
+  "Nobel Prize Official Open API",
+  "Abel Prize Official Feed",
+  "Nature — Mathematics & Computing",
+  "Science Magazine News",
+  "Scientific American",
+  "Google DeepMind Research Blog",
+  "OpenAI Research & News",
+  "Microsoft Research",
+  "NVIDIA Research & AI Blog",
 ]);
 
 async function main() {
@@ -218,7 +230,20 @@ async function main() {
     for (let idx = 0; idx < REAL_WORLD_PHOTO_STORIES.length; idx += 1) {
       const story = REAL_WORLD_PHOTO_STORIES[idx];
       const [exists] = await sql`select id, cached_media_id from community_post where starter_code = ${story.starter_code}`;
-      if (exists && exists.cached_media_id) continue;
+      if (exists && exists.cached_media_id) {
+        // Refresh upgraded Sprint 01.2 mini-article captions in-place without duplicating
+        await sql`
+          update community_post
+          set title = ${story.title},
+              body = ${story.summary_en},
+              summary_en = ${story.summary_en},
+              summary_si = ${story.summary_si || ""},
+              discussion_prompt = ${story.discussion_prompt || ""},
+              updated = now()
+          where id = ${exists.id}
+        `;
+        continue;
+      }
 
       let mediaMeta = null;
       if (story.media_source.type === "nasa") {
@@ -341,6 +366,103 @@ async function main() {
     }
     console.log(`INTERACTIVE_AND_OPPORTUNITIES_CREATED=${interactiveCreated}`);
 
+    // 4b. Seed Featured Sprint 01.2 Scientific Mini-Articles (Millennium Problems, AI & Maths,
+    //     AI Evaluation, Nobel Prizes, Real-World Physics, Fascinating Maths, Engineering).
+    //     Only `featured_immediate: true` articles (12–14 items) publish immediately; the remaining
+    //     articles roll out progressively via the evergreen scheduler (never dumping everything at once!).
+    let scientificArticlesCreated = 0;
+    const featuredArticles = SCIENTIFIC_ARTICLES_CATALOG.filter((a) => a.featured_immediate);
+    for (let idx = 0; idx < featuredArticles.length; idx += 1) {
+      const art = featuredArticles[idx];
+      const [exists] = await sql`select id from community_post where starter_code = ${art.code}`;
+      if (exists) continue;
+
+      let cachedMediaId = null;
+      let externalMediaUrl = "";
+      let mediaCredit = {
+        publisher: art.publisher,
+        photographer: "",
+        license: "Public Domain / CC",
+        is_illustrative: true,
+      };
+
+      if (art.media_source) {
+        let mediaMeta = null;
+        if (art.media_source.type === "nasa") {
+          mediaMeta = await resolveNasaPhoto(art.media_source.query);
+          if (!mediaMeta) mediaMeta = await resolveWikimediaPhoto(art.media_source.query, null);
+        } else {
+          mediaMeta = await resolveWikimediaPhoto(art.media_source.query, art.media_source.fallbackTitle);
+        }
+        if (mediaMeta?.imageUrl) {
+          const cached = await fetchAndCacheExternalMedia(sql, mediaMeta.imageUrl, {
+            photographer: mediaMeta.photographer,
+            publisher: mediaMeta.publisher,
+            articleUrl: art.external_url,
+            license: mediaMeta.license,
+            attributionText: mediaMeta.attributionText,
+            altText: mediaMeta.altText || art.title,
+            isIllustrative: true,
+            timeoutMs: 9000,
+          });
+          if (cached.ok && cached.id) {
+            cachedMediaId = cached.id;
+            externalMediaUrl = mediaMeta.imageUrl;
+            photosCached += 1;
+            mediaCredit = {
+              photographer: mediaMeta.photographer,
+              publisher: mediaMeta.publisher,
+              license: mediaMeta.license,
+              attribution_text: mediaMeta.attributionText,
+              alt_text: mediaMeta.altText,
+              is_illustrative: true,
+              width: cached.meta?.width || null,
+              height: cached.meta?.height || null,
+            };
+          }
+        }
+      }
+
+      const minutesAgo = (idx + 1) * 38 + 8;
+      const [created] = await sql`
+        insert into community_post(
+          author, kind, content_format, subject_category, media_format,
+          visual_spec, metadata,
+          cached_media_id, external_media_url, media_credit,
+          summary_en, summary_si, translation_source,
+          discussion_prompt, starter_code, is_evergreen,
+          audience, topic, language, title, body,
+          external_url, external_creator, external_source_name,
+          source_verified, source_available, created
+        )
+        values(
+          ${owner.id}, 'article', ${art.content_format}, ${art.subject_category},
+          ${cachedMediaId ? "photo_story" : art.media_format || "math_diagram"},
+          ${JSON.stringify(cachedMediaId ? {} : art.visual_spec || {})}::jsonb,
+          ${JSON.stringify(art.metadata || {})}::jsonb,
+          ${cachedMediaId}, ${externalMediaUrl}, ${JSON.stringify(mediaCredit)}::jsonb,
+          ${art.body}, ${art.summary_si || ""}, 'teacher',
+          ${art.discussion_prompt || ""}, ${art.code}, true,
+          'academy', ${art.topic}, 'both', ${art.title}, ${art.body},
+          ${art.external_url || ""}, ${mediaCredit.attribution_text || art.publisher}, ${art.publisher},
+          true, true, now() - (${minutesAgo} || ' minutes')::interval
+        )
+        on conflict do nothing
+        returning id
+      `;
+      if (created?.id) {
+        await sql`
+          insert into evergreen_library_usage(code, post_id, subject_category, published_at, publish_count)
+          values(${art.code}, ${created.id}, ${art.subject_category}, now(), 1)
+          on conflict (code) do nothing
+        `;
+        scientificArticlesCreated += 1;
+      }
+    }
+    console.log(
+      `SCIENTIFIC_ARTICLES_CREATED=${scientificArticlesCreated} TOTAL_CATALOG=${SCIENTIFIC_ARTICLES_CATALOG.length}`,
+    );
+
     // 5. Run live imports across trusted verified science RSS & YouTube channels (2 items per channel for clean variety!)
     const trustedSources = await sql`
       select id, name, source_tier
@@ -376,8 +498,8 @@ async function main() {
       console.log(`LIVE_SRC | ${r.status.padEnd(12)} | +${r.imported} imp | ${r.auto_published || 0} pub | ${r.media_cached || 0} img | ${src.name} ${r.error ? "(" + r.error + ")" : ""}`);
     }
 
-    // Restore sensible ongoing daily target (15/day)
-    await sql`update discovery_automation_config set daily_post_target = 15, last_scheduler_run_at = now() where id = 1`;
+    // Restore sensible ongoing daily target (16/day — right in the 12-20/day target range)
+    await sql`update discovery_automation_config set daily_post_target = 16, last_scheduler_run_at = now() where id = 1`;
 
     // Final DB statistics report
     const [stats] = await sql`

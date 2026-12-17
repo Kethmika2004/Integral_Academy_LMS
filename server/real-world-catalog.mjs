@@ -11,13 +11,20 @@ export const REAL_WORLD_PHOTO_STORIES = [
     content_format: "physics_demo",
     media_format: "photo_story",
     topic: "Applied Maths · Circular Motion",
-    title: "Why Does a Formula 1 Car Need More Than Twice Its Weight in Downforce?",
-    summary_en:
-      "At 250 km/h through a corner, tyres rely on static friction $F \\le \\mu R$. Wings push the car downward with aerodynamic downforce $L$, increasing normal reaction $R = mg + L$ so the car survives enormous centripetal acceleration $a = \\frac{v^2}{r}$ without sliding off the track.",
+    title: "Could a Formula One Car Drive Upside Down? The Physics of Downforce",
+    summary_en: `Imagine driving a Formula One car through a tunnel and gradually moving from the road onto its ceiling. Could the car remain attached without falling?
+
+The answer lies in aerodynamic downforce. While an aircraft uses its wings to generate upward lift, a Formula One car uses inverted wings and shaped underfloor Venturi tunnels to push air upward and press the car downward toward the track.
+
+The magnitude of aerodynamic downforce can be approximated by:
+
+$$F = \\frac{1}{2}\\rho v^2 A C_L$$
+
+This means doubling speed can theoretically produce four times the downforce when other factors stay constant. At high speed, downforce exceeds the car's weight ($mg$), raising tyre normal reaction $R = mg + F$ so static friction $F_s \\le \\mu R$ survives extreme cornering acceleration $a = \\frac{v^2}{r}$. While inverted driving becomes theoretically possible, practical engineering hurdles such as fuel and oil delivery under inverted gravity remain.`,
     summary_si:
-      "පැයට කිලෝමීටර 250ක වේගයෙන් වංගුවක් ගන්නා විට ටයර්වල ඝර්ෂණය $F \\le \\mu R$ වැඩි කිරීමට වායුගතික පහළ බලය (downforce $L$) අභිලම්බ ප්‍රතික්‍රියාව $R = mg + L$ දෙගුණයකට වඩා වැඩි කරයි.",
+      "ෆෝමියුලා 1 රථයක් අධික වේගයෙන් ධාවනය වන විට එහි පියාපත් සහ පතුලේ වායු ප්‍රවාහය මගින් උත්පාදනය කරන පහළ තෙරපුම් බලය (downforce $F = \\frac{1}{2}\\rho v^2 A C_L$) රථයේ බර ඉක්මවා යයි. ඒ නිසා සෛද්ධාන්තිකව උමගක සිවිලිමේ පවා උඩු යටිකුරුව ධාවනය කළ හැකි මට්ටමේ ග්‍රහණයක් ලැබේ.",
     discussion_prompt:
-      "If an F1 car doubles its speed $v$ around the same curve of radius $r$, by what factor does the required centripetal acceleration $a = \\frac{v^2}{r}$ increase?",
+      "What would happen if the driver suddenly reduced speed while travelling along the ceiling of the tunnel?",
     guess_prompt: "Before revealing: if speed doubles ($2v$) on the same curve, does required centripetal force double or quadruple?",
     guess_reveal: "It QUADRUPLES ($4\\times$)! Because $a = \\frac{(2v)^2}{r} = 4\\frac{v^2}{r}$, aerodynamic downforce (which also scales with $v^2$!) is essential for high-speed corners.",
     media_source: { type: "wikimedia", query: "Formula 1 race car cornering", fallbackTitle: "File:Lewis Hamilton 2016 Malaysia FP2 1.jpg" },
@@ -31,8 +38,13 @@ export const REAL_WORLD_PHOTO_STORIES = [
     media_format: "photo_story",
     topic: "Engineering · Parabolas & Statics",
     title: "How Suspension Bridges Turn Uniform Roadway Weight Into a Pure Parabola",
-    summary_en:
-      "A hanging chain supporting only its own weight forms a catenary ($y = a\\cosh(x/a)$), but when vertical suspender cables transfer a horizontal uniform deck load $w$ per metre, equilibrium $\\frac{d^2y}{dx^2} = \\frac{w}{H}$ forces the main cable into an exact parabola $y = \\frac{wx^2}{2H}$!",
+    summary_en: `Look closely at the graceful curve of a suspension bridge's main steel cables. Many people assume every hanging cable forms the same shape, yet bridge statics reveals a fascinating surprise.
+
+A free chain supporting only its own weight hangs in a hyperbolic cosine curve called a **catenary** ($y = a\\cosh(x/a)$). On a suspension bridge, however, the heavy flat roadway deck carries a nearly uniform horizontal weight $w$ per metre, transferred upward through vertical suspender ropes. Balancing horizontal tension $H$ and vertical load $wx$ on a cable segment gives:
+
+$$\\frac{dy}{dx} = \\frac{wx}{H} \\implies y = \\frac{wx^2}{2H}$$
+
+A single integration turns static equilibrium into a pure parabola — the exact curve you study in A/L Coordinate Geometry!`,
     summary_si:
       "එල්ලෙන පාලමක තිරස් මාර්ග බර සිරස් කේබල් මගින් ඒකාකාරව බෙදා හැරෙන විට සමතුලිතතා සමීකරණය $\\frac{d^2y}{dx^2} = \\frac{w}{H}$ මගින් ප්‍රධාන කේබලය නිවැරදි පරාවලයක හැඩය ගනී.",
     discussion_prompt:
@@ -50,8 +62,13 @@ export const REAL_WORLD_PHOTO_STORIES = [
     media_format: "photo_story",
     topic: "Space & Calculus · Variable Mass",
     title: "Why 85% of a Rocket at Liftoff Is Fuel: The Tsiolkovsky Rocket Equation",
-    summary_en:
-      "Unlike a car, a rocket sheds mass continuously as propellant blasts downward. Integrating momentum conservation $m\\,dv = -v_e\\,dm$ yields $\\Delta v = v_e \\ln\\!\\left(\\frac{m_0}{m_f}\\right)$. Because of the logarithm, doubling payload requires exponentially more fuel!",
+    summary_en: `Stand beside an orbital rocket on the launch pad and almost everything you see is propellant — typically 85% to 90% of the vehicle's total liftoff mass. Why is reaching orbit so unforgiving?
+
+Unlike a car pushing against asphalt, a rocket accelerates in vacuum by throwing exhaust mass backward at speed $v_e$. Every extra kilogram of payload requires extra fuel to accelerate it, and that fuel itself requires even more fuel to lift off the pad! Applying conservation of momentum to a variable-mass system ($m\\,dv = -v_e\\,dm$) and integrating from initial mass $m_0$ to final dry mass $m_f$ gives Konstantin Tsiolkovsky's rocket equation:
+
+$$\\Delta v = v_e \\ln\\!\\left(\\frac{m_0}{m_f}\\right)$$
+
+Because the logarithm grows slowly, required fuel mass increases *exponentially* with target velocity — which is why orbital rockets jettison empty stages mid-flight.`,
     summary_si:
       "රොකට්ටුවක් ගුවන්ගත වන විට ඉන්ධන දහනය වී ස්කන්ධය අඩු වන බැවින් ගම්‍යතා සංස්ථිතිය අනුකලනය කිරීමෙන් $\\Delta v = v_e \\ln(m_0/m_f)$ ලැබේ.",
     discussion_prompt:
@@ -67,8 +84,13 @@ export const REAL_WORLD_PHOTO_STORIES = [
     media_format: "photo_story",
     topic: "Space & Astronomy · Gravitational Lensing",
     title: "Curved Spacetime as a Cosmic Magnifying Glass in Webb's Deep Field",
-    summary_en:
-      "Notice the stretched orange arcs around the bright galaxy cluster? Massive clusters bend light rays from galaxies billions of light-years behind them, acting as natural lenses whose deflection angle scales as $\\alpha = \\frac{4GM}{c^2 b}$.",
+    summary_en: `Look carefully at the bright galaxy cluster near the centre of the James Webb Space Telescope's deep-field photograph. Notice the stretched, glowing orange arcs curving around it? Those are not curved galaxies — they are distant background galaxies whose light was bent across billions of light-years.
+
+In General Relativity, mass and energy curve the geometry of spacetime itself. Photons follow the straightest possible paths (geodesics) through that curved space, deflecting around a massive cluster by angle:
+
+$$\\alpha = \\frac{4GM}{c^2 b}$$
+
+Because this gravitational lens magnifies faint objects far behind the cluster, astronomers can study galaxies that formed just a few hundred million years after the Big Bang — and map invisible dark matter by measuring how strongly the light bends.`,
     summary_si:
       "දැවැන්ත මන්දාකිණි පොකුරු මගින් අවකාශ-කාලය නැමීම නිසා පිටුපසින් ඇති දුරස්ථ මන්දාකිණිවල ආලෝකය වක්‍ර වී විශාලනය වේ (ගුරුත්වාකර්ෂණ කාචකරණය).",
     discussion_prompt:
@@ -84,8 +106,13 @@ export const REAL_WORLD_PHOTO_STORIES = [
     media_format: "photo_story",
     topic: "Science in Real Life · Stress Concentration",
     title: "Why Are Airplane Windows Always Rounded Instead of Square?",
-    summary_en:
-      "At 11 km altitude, cabin pressure pushes outward against thin fuselage skin on every flight cycle. Near an elliptical cutout of half-axes $a, b$, stress magnifies by $K_t = 1 + 2\\frac{a}{b}$. A sharp $90^\\circ$ square corner has radius $\\to 0$, concentrating stress until metal fatigue cracks form!",
+    summary_en: `Next time you board an airliner, glance at the cabin windows. Every pressurised commercial jet uses smoothly rounded oval corners — never sharp rectangles. That design rule was written through hard-won engineering calculus in the 1950s.
+
+At 11 kilometres altitude, thin outside air forces the fuselage to inflate slightly on every flight like an aluminium balloon. Elasticity theory proves that around an elliptical opening of half-axes $a$ and $b$, local stress concentrates by the factor:
+
+$$K_t = 1 + 2\\frac{a}{b}$$
+
+At a sharp $90^\\circ$ square corner, the corner curvature radius approaches zero ($b \\to 0$), causing theoretical stress to skyrocket and nucleate microscopic metal-fatigue cracks. Rounding window corners channels cabin pressure smoothly around the opening across tens of thousands of flights.`,
     summary_si:
       "හතරැස් කොනක වක්‍රතා අරය ශුන්‍යයට ආසන්න වන විට ප්‍රත්‍යාබල සාන්ද්‍රණය අධික වී ලෝහ ඉරිතැලීම් ඇති වේ. වටකුරු කවුළු මගින් පීඩනය සුමටව බෙදා හරී.",
     guess_prompt: "Guess before reading: why did 1950s engineers ban rectangular windows on pressurized jetliners?",
@@ -101,8 +128,11 @@ export const REAL_WORLD_PHOTO_STORIES = [
     media_format: "photo_story",
     topic: "Physics of Sports · Fluid Dynamics",
     title: "Why Does a Cricket Ball Swing Through the Air — and Reverse Swing Later?",
-    summary_en:
-      "Keeping one side of a cricket ball shiny and the other rough creates asymmetric boundary layers: turbulent air clings longer on the rough side while laminar air separates early on the smooth side, creating a sideways pressure difference that curves the ball's path!",
+    summary_en: `Have you ever watched a Sri Lankan fast bowler make a new red leather ball drift sharply away from the batter — and then, 35 overs later with an older ball, make it swing the exact opposite way?
+
+The secret is asymmetric boundary-layer physics. Bowlers polish one hemisphere smooth while letting the other roughen naturally. On a new ball angled slightly at the seam, laminar air separates early on the smooth side while turbulent air trips over the seam and clings longer on the rough side, deflecting the wake sideways and creating a net pressure force toward the rough side.
+
+Later, when the rough side becomes sufficiently scuffed and ball speed exceeds ~135 km/h, turbulence trips earlier ahead of the seam, flipping the wake asymmetry and triggering **reverse swing** — pure fluid dynamics in action on the pitch.`,
     summary_si:
       "ක්‍රිකට් පන්දුවේ එක් පැත්තක් ඔප දමා අනෙක් පැත්ත රළුව තැබීමෙන් දෙපස වායු ප්‍රවාහයේ පීඩන වෙනසක් ඇති වී පන්දුව අහසේ වක්‍රව ගමන් කරයි.",
     discussion_prompt:
@@ -118,8 +148,13 @@ export const REAL_WORLD_PHOTO_STORIES = [
     media_format: "photo_story",
     topic: "Applied Maths · Vertical Circular Motion",
     title: "Why Modern Roller Coaster Loops Are Teardrop-Shaped Instead of Perfect Circles",
-    summary_en:
-      "On a circular loop of radius $r$, staying safe at the top ($v_{\\text{top}} \\ge \\sqrt{gr}$) requires $v_{\\text{bottom}} \\ge \\sqrt{5gr}$, creating a bone-crushing $6g$ normal force at the bottom! Clothoid (teardrop) loops use a smaller radius at the top and larger radius at the bottom to keep rider g-forces comfortable.",
+    summary_en: `Early 19th-century roller coasters tried building perfectly circular vertical loops — and quickly injured riders with crushing forces at the bottom of the circle. Modern coasters always use a tall teardrop shape called a **clothoid loop**.
+
+A/L Applied Mathematics explains why in two lines! To avoid losing contact at the top of a circle of radius $r$, energy conservation requires minimum entry speed $v_{\\text{bottom}} = \\sqrt{5gr}$. Plugging that into vertical circular motion $N - mg = \\frac{mv^2}{r}$ yields:
+
+$$N_{\\text{bottom}} = mg + \\frac{m(5gr)}{r} = 6mg$$
+
+Six times your own body weight is brutally uncomfortable! By using a tighter radius $r_{\\text{top}}$ at the peak (where speed is slowest) and a wider radius $r_{\\text{bottom}}$ at the base (where speed is highest), a clothoid loop keeps rider g-forces near a smooth, thrilling $3.5g$ throughout.`,
     summary_si:
       "සම්පූර්ණ වෘත්තාකාර ලූපයක පහළදී $6g$ තරම් අධික බලයක් දැනේ. කඳුළු හැඩැති (clothoid) ලූපයක ඉහළ අරය කුඩා කර පහළ අරය විශාල කිරීමෙන් ගමන ආරක්ෂිත කරයි.",
     discussion_prompt:
@@ -135,8 +170,13 @@ export const REAL_WORLD_PHOTO_STORIES = [
     media_format: "photo_story",
     topic: "Space & Relativity · Black Holes",
     title: "The Event Horizon Shadow: Computing a Black Hole's Schwarzschild Radius",
-    summary_en:
-      "Setting Newtonian escape velocity $\\sqrt{\\frac{2GM}{r}} = c$ gives the exact General Relativity Schwarzschild radius $r_s = \\frac{2GM}{c^2}$! For Earth's mass, $r_s \\approx 9\\text{ mm}$ — smaller than a marble; for supermassive M87*, the shadow spans billions of kilometres.",
+    summary_en: `In 2019, the Event Horizon Telescope linked radio dishes across the globe into an Earth-sized virtual interferometer to capture the first direct image of a supermassive black hole's shadow at the heart of galaxy M87 — 55 million light-years away.
+
+Even light cannot escape once it crosses the event horizon. Remarkably, setting the classical Newtonian escape velocity $\\sqrt{\\frac{2GM}{r}}$ equal to the speed of light $c$ produces the exact General Relativity formula for a non-rotating black hole's **Schwarzschild radius**:
+
+$$r_s = \\frac{2GM}{c^2}$$
+
+If you compressed Earth's entire mass to its Schwarzschild radius, it would shrink to roughly 9 millimetres — smaller than a marble. For M87* (6.5 billion solar masses), that dark boundary stretches wider than our entire solar system.`,
     summary_si:
       "විමුක්ති ප්‍රවේගය ආලෝකයේ වේගය $c$ ට සමාන වන අරය $r_s = \\frac{2GM}{c^2}$ කළු කුහරයක සිද්ධි ක්ෂිතිජය (Event Horizon) නිර්ණය කරයි.",
     discussion_prompt:
@@ -169,8 +209,13 @@ export const REAL_WORLD_PHOTO_STORIES = [
     media_format: "photo_story",
     topic: "Engineering & Calculus · Betz's Limit",
     title: "Why No Wind Turbine Can Ever Capture More Than 59.3% of Wind Energy",
-    summary_en:
-      "Wind power scales with the CUBE of wind speed ($P = \\frac{1}{2}\\rho A v^3$) and the SQUARE of blade length. Maximizing power extraction $C_p(a) = 4a(1-a)^2$ using differentiation $\\frac{dC_p}{da} = 0$ proves the theoretical maximum is exactly $\\frac{16}{27} \\approx 59.3\\%$ (Betz's Law)!",
+    summary_en: `Could we design a super-efficient wind turbine that captures 90% of the wind's kinetic energy? Physics says no — and a quick A/L differentiation problem proves the exact universal ceiling.
+
+Think about what would happen if a turbine captured 100% of wind energy: the air behind the blades would stop completely, blocking fresh wind from entering! In 1919, Albert Betz modelled the airflow speed reduction fraction $a$ across the rotor disc and showed that power extraction follows $P = \\frac{1}{2}\\rho A v^3 C_p(a)$ where:
+
+$$C_p(a) = 4a(1 - a)^2$$
+
+Differentiating $\\frac{dC_p}{da} = 4(1-a)(1 - 3a) = 0$ reveals the unique maximum at $a = \\frac{1}{3}$, yielding $C_{p,\\max} = \\frac{16}{27} \\approx 59.3\\%$ — **Betz's Law**. No blade shape or material can ever beat that calculus limit!`,
     summary_si:
       "$C_p(a) = 4a(1-a)^2$ ශ්‍රිතය අවකලනය කිරීමෙන් ඕනෑම සුළං ටර්බයිනයකට ලබාගත හැකි උපරිම කාර්යක්ෂමතාව $\\frac{16}{27} \\approx 59.3\\%$ (බෙට්ස් නියමය) බව ඔප්පු කළ හැක.",
     discussion_prompt:
@@ -220,8 +265,13 @@ export const REAL_WORLD_PHOTO_STORIES = [
     media_format: "photo_story",
     topic: "Maths Behind Technology · Linear Algebra",
     title: "Inside a Quantum Computer: Complex Vectors & Unitary Matrices at 15 Millikelvin",
-    summary_en:
-      "Every qubit state lives on the Bloch sphere as a complex unit vector $|\\psi\\rangle = \\alpha|0\\rangle + \\beta|1\\rangle$ with $|\\alpha|^2 + |\\beta|^2 = 1$. Quantum logic gates are literally $2\\times 2$ unitary matrices — directly extending the complex numbers and matrix algebra you learn in A/L Pure Mathematics!",
+    summary_en: `Deep inside a gleaming gold dilution refrigerator cooled to 15 millikelvin — colder than intergalactic space — superconducting circuits perform computations using the exact complex numbers and matrices you study in A/L Pure Mathematics.
+
+While a classical computer bit is strictly $0$ or $1$, a **qubit** exists in a complex linear superposition state on the unit sphere:
+
+$$|\\psi\\rangle = \\alpha|0\\rangle + \\beta|1\\rangle, \\qquad |\\alpha|^2 + |\\beta|^2 = 1$$
+
+Quantum logic gates are literally $2\\times 2$ unitary matrices ($U^{\\dagger}U = I$) that rotate this complex vector without changing its total probability length. When measured, the qubit collapses to $|0\\rangle$ with probability $|\\alpha|^2$ or $|1\\rangle$ with probability $|\\beta|^2$. Mastering complex algebra and linear transformations is the real gateway to quantum engineering.`,
     summary_si:
       "ක්වොන්ටම් පරිගණකවල කියුබිට් (qubit) අවස්ථා සංකීර්ණ සංඛ්‍යා සහ න්‍යාස වීජ ගණිතය මගින් නිරූපණය වේ ($|\\alpha|^2 + |\\beta|^2 = 1$).",
     discussion_prompt:

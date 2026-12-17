@@ -24,29 +24,31 @@ export function Tex({
   );
 }
 
-function renderMathSegments(segment: string) {
-  const parts = segment.split(/(\$\$[^$]+\$\$|\$[^$]+\$)/g);
+function renderFormattedText(segment: string) {
+  const parts = segment.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
   return parts.map((p, i) =>
-    p.startsWith("$$") ? (
-      <Tex key={i} block>{p.slice(2, -2)}</Tex>
-    ) : p.startsWith("$") && p.length > 1 ? (
-      <Tex key={i}>{p.slice(1, -1)}</Tex>
+    p.startsWith("**") && p.endsWith("**") && p.length > 4 ? (
+      <strong key={i}>{p.slice(2, -2)}</strong>
+    ) : p.startsWith("*") && p.endsWith("*") && p.length > 2 ? (
+      <em key={i}>{p.slice(1, -1)}</em>
     ) : (
       <span key={i}>{p}</span>
     ),
   );
 }
 
-/** Renders text with **bold** spans, inline $...$, and block $$...$$ maths. */
+/** Renders text with inline $...$, block $$...$$ maths, **bold**, and *italic* spans. */
 export function RichTex({ text, className }: { text: string; className?: string }) {
-  const boldParts = text.split(/(\*\*[^*]+\*\*)/g);
+  const parts = text.split(/(\$\$[^$]+\$\$|\$[^$]+\$)/g);
   return (
     <span className={className}>
-      {boldParts.map((bp, j) =>
-        bp.startsWith("**") && bp.endsWith("**") && bp.length > 4 ? (
-          <strong key={j}>{renderMathSegments(bp.slice(2, -2))}</strong>
+      {parts.map((p, i) =>
+        p.startsWith("$$") ? (
+          <Tex key={i} block>{p.slice(2, -2)}</Tex>
+        ) : p.startsWith("$") && p.length > 1 ? (
+          <Tex key={i}>{p.slice(1, -1)}</Tex>
         ) : (
-          <span key={j}>{renderMathSegments(bp)}</span>
+          <span key={i}>{renderFormattedText(p)}</span>
         ),
       )}
     </span>
