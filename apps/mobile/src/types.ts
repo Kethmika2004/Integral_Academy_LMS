@@ -158,6 +158,16 @@ export type CommunityPost = {
   source_verified: boolean;
   trending_in_batch?: boolean;
   why_recommended?: string;
+  why_factors?: string[];
+  content_format?: string;
+  subject_category?: string;
+  is_evergreen?: boolean;
+  pinned?: boolean;
+  poll?: {
+    options: { index: number; label: string; votes: number; pct: number }[];
+    total_votes: number;
+    my_vote: number | null;
+  } | null;
   created: string;
   updated?: string;
   bookmarked: boolean;
@@ -170,10 +180,14 @@ export type CommunityPost = {
 };
 
 export type FeedData = {
+  tab?: "for_you" | "following" | "latest" | "problems" | "saved";
   sort: "latest" | "recommended";
   eligible_batches?: { id: number; title: string }[];
   trending_supported?: boolean;
   posts: CommunityPost[];
+  next_cursor?: string | null;
+  has_more?: boolean;
+  server_time?: string;
 };
 
 export type GroupItem = {

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Linking,
   Pressable,
   RefreshControl,
@@ -21,6 +22,8 @@ import { formatMathPreview } from "../mathPreview";
 import type { Palette } from "../theme";
 import type { CommunityPost, FeedData, LeaderboardData, MobileStudentSearchItem } from "../types";
 
+type MobileFeedTab = "for_you" | "following" | "latest" | "problems" | "saved";
+
 export function FeedScreen({
   apiUrl,
   token,
@@ -37,40 +40,82 @@ export function FeedScreen({
   onAskTutor: (ctx: { contextKey: string; postId?: number | null; title: string }) => void;
 }) {
   const w = makeWords(lang);
-  const [sort, setSort] = useState<"latest" | "recommended">("recommended");
-  const [filter, setFilter] = useState<"all" | "following" | "bookmarked">("all");
-  const [feed, setFeed] = useState<FeedData | null>(null);
+  const [tab, setTab] = useState<MobileFeedTab>("for_you");
+  const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const [eligibleBatches, setEligibleBatches] = useState<{ id: number; title: string }[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   const [boards, setBoards] = useState<LeaderboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [activeThreadPostId, setActiveThreadPostId] = useState<number | null>(null);
+  const [whyOpenId, setWhyOpenId] = useState<number | null>(null);
   const [dataSaver, setDataSaver] = useState(true);
+  const [newPostsCount, setNewPostsCount] = useState(0);
   const [searchQ, setSearchQ] = useState("");
   const [searchResults, setSearchResults] = useState<MobileStudentSearchItem[]>([]);
+  const lastServerTimeRef = useRef<string>(new Date().toISOString());
 
-  const load = useCallback(async () => {
-    setError("");
-    setLoading(true);
-    try {
-      const [f, lb] = await Promise.all([
-        apiCall<FeedData>(apiUrl, `feed?sort=${sort}&filter=${filter}`, token),
-        apiCall<LeaderboardData>(apiUrl, "leaderboard", token),
-      ]);
-      setFeed(f);
-      setBoards(lb);
-    } catch (e) {
-      setError(explainError(e, lang));
-    } finally {
-      setLoading(false);
-    }
-  }, [apiUrl, token, sort, filter, lang]);
+  const load = useCallback(
+    async (cursor = "0", append = false) => {
+      setError("");
+      if (append) setLoadingMore(true);
+      else setLoading(true);
+      try {
+        const sort = tab === "for_you" ? "recommended" : "latest";
+        const [f, lb] = await Promise.all([
+          apiCall<FeedData>(apiUrl, `feed?tab=${tab}&sort=${sort}&limit=15&cursor=${cursor}`, token),
+          append ? Promise.resolve(null) : apiCall<LeaderboardData>(apiUrl, "leaderboard", token),
+        ]);
+        setEligibleBatches(f.eligible_batches || []);
+        setNextCursor(f.next_cursor || null);
+        setHasMore(Boolean(f.has_more));
+        if (f.server_time) lastServerTimeRef.current = f.server_time;
+        if (append) {
+          setPosts((prev) => {
+            const seen = new Set(prev.map((p) => p.id));
+            return [...prev, ...(f.posts || []).filter((p) => !seen.has(p.id))];
+          });
+        } else {
+          setPosts(f.posts || []);
+          setNewPostsCount(0);
+        }
+        if (lb) setBoards(lb);
+      } catch (e) {
+        setError(explainError(e, lang));
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [apiUrl, token, tab, lang],
+  );
 
   useEffect(() => {
-    void load();
+    void load("0", false);
   }, [load]);
 
-  // Sync mobile active study heartbeat (anti-double-count server slots)
+  // Check for unseen posts when returning to the mobile app (no wasteful 1s polling!)
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void apiCall<{ new_count: number }>(
+          apiUrl,
+          `feed-check?since=${encodeURIComponent(lastServerTimeRef.current)}`,
+          token,
+        )
+          .then((res) => {
+            if (res.new_count > 0) setNewPostsCount(res.new_count);
+          })
+          .catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, [apiUrl, token]);
+
+  // Sync mobile active study heartbeat
   useEffect(() => {
     void apiCall(apiUrl, "study-heartbeat", token, { active: true, source: "mobile" }).catch(() => {});
     const id = setInterval(() => {
@@ -105,7 +150,7 @@ export function FeedScreen({
         await apiCall(apiUrl, "social-unfollow", token, { target_id: Number(item.id) });
       }
       await runStudentSearch(searchQ);
-      await load();
+      await load("0", false);
     } catch {
       // ignore
     }
@@ -114,7 +159,7 @@ export function FeedScreen({
   async function toggleReaction(post: CommunityPost, kind: "like" | "insightful" | "helpful") {
     try {
       await apiCall(apiUrl, "react", token, { post: post.id, kind });
-      await load();
+      await load("0", false);
     } catch (e) {
       setError(explainError(e, lang));
     }
@@ -123,9 +168,27 @@ export function FeedScreen({
   async function toggleBookmark(post: CommunityPost) {
     try {
       await apiCall(apiUrl, "bookmark", token, { post: post.id });
-      await load();
+      await load("0", false);
     } catch (e) {
       setError(explainError(e, lang));
+    }
+  }
+
+  async function votePoll(postId: number, optionIndex: number) {
+    try {
+      await apiCall(apiUrl, "poll-vote", token, { post: postId, option_index: optionIndex });
+      await load("0", false);
+    } catch (e) {
+      setError(explainError(e, lang));
+    }
+  }
+
+  async function hidePost(postId: number) {
+    try {
+      await apiCall(apiUrl, "feed-signal", token, { post_id: postId, signal: "hide" });
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+    } catch {
+      // ignore
     }
   }
 
@@ -141,22 +204,8 @@ export function FeedScreen({
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.bg }}
       contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={palette.primary} />}
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load("0", false)} tintColor={palette.primary} />}
     >
-      <View style={styles.headerRow}>
-        <Text style={[styles.eyebrow, { color: palette.primary }]}>
-          {w("STUDENT FEED", "සිසු පුවරු")}
-        </Text>
-        <Pressable
-          onPress={() => setComposerOpen(true)}
-          style={[styles.composeBtn, { backgroundColor: palette.primary }]}
-        >
-          <Text style={{ color: palette.primaryText, fontSize: 12, fontWeight: "800" }}>
-            + {w("Ask / Post", "ගැටලුවක් අසන්න")}
-          </Text>
-        </Pressable>
-      </View>
-
       {/* Compact Top 3 Strip */}
       {activeBoard && (
         <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
@@ -185,20 +234,29 @@ export function FeedScreen({
       {/* Question of the Day & LeetCode-Style Monthly Calendar */}
       <MobileDailyCalendar apiUrl={apiUrl} token={token} lang={lang} palette={palette} />
 
-      {/* Student Search & Social Discovery */}
+      {/* Compact Social Post Composer Trigger */}
+      <Pressable
+        onPress={() => setComposerOpen(true)}
+        style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}
+      >
+        <View style={styles.composerRow}>
+          <AcademyAvatar size={34} borderColor={palette.border} />
+          <View style={[styles.composerPill, { backgroundColor: palette.bgSoft, borderColor: palette.border }]}>
+            <Text style={{ color: palette.muted, fontSize: 13 }}>
+              {w("Share something with your classmates…", "ඔබේ පන්ති සගයන් සමඟ යමක් බෙදාගන්න…")}
+            </Text>
+          </View>
+        </View>
+      </Pressable>
+
+      {/* Student Search */}
       <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
-        <Text style={[styles.sectionLabel, { color: palette.primary }]}>
-          {w("FIND STUDENTS", "සිසුන් සොයන්න")}
-        </Text>
         <TextInput
           value={searchQ}
           onChangeText={(v) => void runStudentSearch(v)}
-          placeholder={w("Search by name or @username…", "නම හෝ @username අනුව සොයන්න…")}
+          placeholder={w("Search classmates by name or @username…", "සිසුන් සොයන්න…")}
           placeholderTextColor={palette.muted}
-          style={[
-            styles.input,
-            { backgroundColor: palette.inputBg, borderColor: palette.border, color: palette.text, marginTop: 8 },
-          ]}
+          style={[styles.input, { backgroundColor: palette.inputBg, borderColor: palette.border, color: palette.text }]}
         />
         {searchResults.map((st) => (
           <View
@@ -230,13 +288,7 @@ export function FeedScreen({
                 },
               ]}
             >
-              <Text
-                style={{
-                  color: st.follow_status === "none" ? palette.primaryText : palette.text,
-                  fontWeight: "700",
-                  fontSize: 11.5,
-                }}
-              >
+              <Text style={{ color: st.follow_status === "none" ? palette.primaryText : palette.text, fontWeight: "700", fontSize: 11.5 }}>
                 {st.follow_status === "following"
                   ? w("Following", "අනුගමනය")
                   : st.follow_status === "requested"
@@ -248,53 +300,30 @@ export function FeedScreen({
         ))}
       </View>
 
-      {/* Feed sort, Following filter & Data Saver */}
-      <View style={styles.sortRow}>
+      {/* 5 Feed Tabs: For You · Following · Latest · Problems · Saved */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsRow}>
         {(
           [
-            ["all", w("All", "සියල්ල")],
+            ["for_you", w("For You", "ඔබ සඳහා")],
             ["following", w("Following", "අනුගමනය")],
-            ["bookmarked", w("Saved", "සුරැකි")],
+            ["latest", w("Latest", "නවතම")],
+            ["problems", w("Problems", "ගැටලු")],
+            ["saved", w("Saved", "සුරැකි")],
           ] as const
         ).map(([val, lbl]) => (
           <Pressable
             key={val}
-            onPress={() => setFilter(val)}
-            style={[
-              styles.outlineBtn,
-              {
-                borderColor: filter === val ? palette.primary : palette.border,
-                backgroundColor: filter === val ? palette.pillBg : "transparent",
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-              },
-            ]}
-          >
-            <Text style={{ color: filter === val ? palette.primary : palette.muted, fontSize: 11.5, fontWeight: "700" }}>
-              {lbl}
-            </Text>
-          </Pressable>
-        ))}
-        {(["latest", "recommended"] as const).map((s) => (
-          <Pressable
-            key={s}
-            onPress={() => setSort(s)}
+            onPress={() => setTab(val)}
             style={[
               styles.sortPill,
               {
-                backgroundColor: sort === s ? palette.primary : palette.card,
-                borderColor: sort === s ? palette.primary : palette.border,
+                backgroundColor: tab === val ? palette.primary : palette.card,
+                borderColor: tab === val ? palette.primary : palette.border,
               },
             ]}
           >
-            <Text
-              style={{
-                color: sort === s ? palette.primaryText : palette.text,
-                fontWeight: "700",
-                fontSize: 12.5,
-              }}
-            >
-              {s === "latest" ? w("Latest", "නවතම") : w("Recommended", "නිර්දේශිත")}
+            <Text style={{ color: tab === val ? palette.primaryText : palette.text, fontWeight: "700", fontSize: 12 }}>
+              {lbl}
             </Text>
           </Pressable>
         ))}
@@ -308,176 +337,216 @@ export function FeedScreen({
             },
           ]}
         >
-          <Text
-            style={{
-              color: dataSaver ? palette.primary : palette.muted,
-              fontWeight: "700",
-              fontSize: 12,
-            }}
-          >
-            {dataSaver ? w("Data saver: ON", "දත්ත ඉතිරිය: ON") : w("Data saver: OFF", "දත්ත ඉතිරිය: OFF")}
+          <Text style={{ color: dataSaver ? palette.primary : palette.muted, fontWeight: "700", fontSize: 11.5 }}>
+            {dataSaver ? w("Data saver: ON", "දත්ත: ON") : w("Data saver: OFF", "දත්ත: OFF")}
           </Text>
         </Pressable>
-      </View>
+      </ScrollView>
+
+      {/* New posts pill */}
+      {newPostsCount > 0 && (
+        <Pressable
+          onPress={() => void load("0", false)}
+          style={[styles.newPostsPill, { backgroundColor: palette.primary }]}
+        >
+          <Text style={{ color: palette.primaryText, fontWeight: "800", fontSize: 12 }}>
+            ↑ {newPostsCount} {w(newPostsCount === 1 ? "new post" : "new posts", "නව සටහන්")}
+          </Text>
+        </Pressable>
+      )}
 
       {error ? <Text style={{ color: palette.danger, fontSize: 13 }}>{error}</Text> : null}
-      {loading && !feed ? <ActivityIndicator color={palette.primary} style={{ marginTop: 16 }} /> : null}
+      {loading && posts.length === 0 ? <ActivityIndicator color={palette.primary} style={{ marginTop: 16 }} /> : null}
 
-      {feed?.posts.map((post) => (
-        <View key={post.id} style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          <View style={styles.metaRow}>
-            <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "700" }}>
-              {post.audience === "public"
-                ? w("Public challenge", "පොදු අභියෝගය")
-                : post.batch_title || w("Academy members", "ඇකඩමි සිසුන්")}
+      {posts.map((post) => {
+        const totalLikes =
+          post.reactions.like.count + post.reactions.helpful.count + post.reactions.insightful.count;
+        return (
+          <View key={post.id} style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+            {/* Clean Social Header */}
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                {post.kind === "curated" || post.is_evergreen ? (
+                  <AcademyAvatar size={28} borderColor={palette.border} />
+                ) : null}
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: palette.text, fontWeight: "800", fontSize: 13 }} numberOfLines={1}>
+                    {post.kind === "curated" || post.is_evergreen ? "Integral Academy" : post.author_name}
+                    {post.source_verified ? " ✓" : ""}
+                  </Text>
+                  <Text style={{ color: palette.muted, fontSize: 11 }} numberOfLines={1}>
+                    {post.topic || (post.batch_title || w("Academy", "ඇකඩමි"))}
+                    {post.is_evergreen ? ` · ${w("Evergreen", "සංකල්පය")}` : post.external_source_name ? ` · ${post.external_source_name}` : ""}
+                  </Text>
+                </View>
+              </View>
+              <Pressable onPress={() => setWhyOpenId((cur) => (cur === post.id ? null : post.id))}>
+                <Text style={{ color: palette.muted, fontSize: 16, fontWeight: "800", paddingHorizontal: 6 }}>⋯</Text>
+              </Pressable>
+            </View>
+
+            {/* Contextual options drawer */}
+            {whyOpenId === post.id && (
+              <View style={[styles.whyBox, { backgroundColor: palette.bgSoft, borderColor: palette.border }]}>
+                <Text style={{ color: palette.primary, fontWeight: "700", fontSize: 11.5 }}>
+                  {w("Why am I seeing this?", "මෙය මට පෙනෙන්නේ ඇයි?")}
+                </Text>
+                <Text style={{ color: palette.muted, fontSize: 11.5, marginTop: 2 }}>
+                  {(post.why_factors && post.why_factors[0]) || post.why_recommended || w("Fresh academy activity", "නවතම සටහන")}
+                </Text>
+                <View style={{ flexDirection: "row", gap: 10, marginTop: 8 }}>
+                  <Pressable
+                    onPress={() => {
+                      setWhyOpenId(null);
+                      onAskTutor({ contextKey: `post-${post.id}`, postId: post.id, title: post.title });
+                    }}
+                  >
+                    <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700" }}>
+                      ✨ {w("Ask AI Tutor", "AI ගුරුවරයා")}
+                    </Text>
+                  </Pressable>
+                  <Pressable onPress={() => void hidePost(post.id)}>
+                    <Text style={{ color: palette.danger, fontSize: 11.5, fontWeight: "700" }}>
+                      {w("Hide post", "සඟවන්න")}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            <Text style={[styles.cardTitle, { color: palette.text, marginTop: 8 }]}>
+              {formatMathPreview(post.title)}
             </Text>
-            {post.topic ? (
-              <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "700" }}>· {post.topic}</Text>
-            ) : null}
-          </View>
-          {post.source_badge ? (
-            <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "700", marginTop: 4 }}>
-              ↗ {post.source_badge}
-              {post.external_creator ? ` · ${post.external_creator}` : ""}
+            <Text style={{ color: palette.text, fontSize: 13.5, lineHeight: 20, marginTop: 6 }}>
+              {formatMathPreview(post.body)}
             </Text>
-          ) : null}
-          {post.external_popularity_badge ? (
-            <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "700", marginTop: 2 }}>
-              ★ {post.external_popularity_badge}
-            </Text>
-          ) : null}
-          {post.trending_in_batch ? (
-            <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "700", marginTop: 2 }}>
-              🔥 {w("Trending in your batch", "ඔබේ කණ්ඩායමේ ජනප්‍රියයි")}
-            </Text>
-          ) : null}
-          {post.why_recommended ? (
-            <Text style={{ color: palette.primary, fontSize: 11, marginTop: 4 }}>{post.why_recommended}</Text>
-          ) : null}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
-            {post.kind === "curated" ? <AcademyAvatar size={26} borderColor={palette.border} /> : null}
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitle, { color: palette.text }]}>
-                {formatMathPreview(post.title)}
-              </Text>
-              <Text style={{ color: palette.muted, fontSize: 11.5 }}>
-                {post.kind === "curated" ? `Integral Academy · ${post.author_name}` : post.author_name}
-              </Text>
+
+            {post.has_media && (
+              <PostMediaView
+                post={post}
+                apiUrl={apiUrl}
+                token={token}
+                lang={lang}
+                palette={palette}
+                dataSaver={dataSaver}
+              />
+            )}
+
+            {/* Interactive Poll */}
+            {post.poll && (
+              <View style={{ marginTop: 10, gap: 6 }}>
+                {post.poll.options.map((opt) => (
+                  <Pressable
+                    key={opt.index}
+                    onPress={() => void votePoll(post.id, opt.index)}
+                    style={[
+                      styles.pollOption,
+                      {
+                        borderColor: post.poll?.my_vote === opt.index ? palette.primary : palette.border,
+                        backgroundColor: post.poll?.my_vote === opt.index ? palette.pillBg : palette.bgSoft,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700", flex: 1 }}>{opt.label}</Text>
+                    <Text style={{ color: palette.primary, fontSize: 12, fontWeight: "800" }}>{opt.pct}%</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+
+            {/* Clean 4-Action Footer Bar: Like · Comment · Share · Bookmark */}
+            <View style={[styles.footerBar, { borderTopColor: palette.border }]}>
+              <Pressable onPress={() => void toggleReaction(post, "like")} style={styles.footerBtn}>
+                <Text style={{ color: post.reactions.like.mine ? palette.primary : palette.muted, fontSize: 12, fontWeight: "700" }}>
+                  ♥ {totalLikes > 0 ? totalLikes : w("Like", "කැමතියි")}
+                </Text>
+              </Pressable>
+              <Pressable onPress={() => setActiveThreadPostId(post.id)} style={styles.footerBtn}>
+                <Text style={{ color: palette.muted, fontSize: 12, fontWeight: "700" }}>
+                  💬 {post.replies?.length || 0}
+                </Text>
+              </Pressable>
+              <Pressable onPress={() => shareWhatsApp(post)} style={styles.footerBtn}>
+                <Text style={{ color: palette.muted, fontSize: 12, fontWeight: "700" }}>
+                  ↗ {w("Share", "බෙදාගන්න")}
+                </Text>
+              </Pressable>
+              <Pressable onPress={() => void toggleBookmark(post)} style={styles.footerBtn}>
+                <Text style={{ color: post.bookmarked ? palette.warm : palette.muted, fontSize: 12, fontWeight: "700" }}>
+                  {post.bookmarked ? "★" : "☆"} {w("Save", "සුරකින්න")}
+                </Text>
+              </Pressable>
             </View>
           </View>
-          <Text style={{ color: palette.text, fontSize: 13.5, lineHeight: 20, marginTop: 8 }}>
-            {formatMathPreview(post.body)}
-          </Text>
-          {post.has_media && (
-            <PostMediaView
-              post={post}
-              apiUrl={apiUrl}
-              token={token}
-              lang={lang}
-              palette={palette}
-              dataSaver={dataSaver}
-            />
-          )}
-          {(post.replies || []).some((r) => r.endorsed) && (
-            <Text style={{ color: palette.success, fontSize: 11.5, fontWeight: "700", marginTop: 6 }}>
-              ✓ {w("Has teacher-endorsed worked solution", "ගුරුවරයා අනුමත කළ විසඳුමක් ඇත")}
-            </Text>
-          )}
+        );
+      })}
 
-          <View style={styles.actionsRow}>
-            <Pressable
-              onPress={() => setActiveThreadPostId(post.id)}
-              style={[styles.chip, { borderColor: palette.primary, backgroundColor: palette.pillBg }]}
-            >
-              <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700" }}>
-                💬 {w("Replies", "පිළිතුරු")} ({post.replies?.length || 0})
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => toggleReaction(post, "like")}
-              style={[styles.chip, { borderColor: post.reactions.like.mine ? palette.primary : palette.border }]}
-            >
-              <Text style={{ color: palette.text, fontSize: 11.5 }}>
-                {w("Like", "කැමතියි")} ({post.reactions.like.count})
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => toggleBookmark(post)}
-              style={[styles.chip, { borderColor: post.bookmarked ? palette.warm : palette.border }]}
-            >
-              <Text style={{ color: palette.text, fontSize: 11.5 }}>
-                {post.bookmarked ? w("Saved", "සුරැකුවා") : w("Save", "සුරකින්න")}
-              </Text>
-            </Pressable>
-            {post.audience === "public" && (
-              <Pressable
-                onPress={() => shareWhatsApp(post)}
-                style={[styles.chip, { borderColor: palette.success }]}
-              >
-                <Text style={{ color: palette.success, fontSize: 11.5, fontWeight: "700" }}>WhatsApp</Text>
-              </Pressable>
-            )}
-            <Pressable
-              onPress={() => onAskTutor({ contextKey: `post-${post.id}`, postId: post.id, title: post.title })}
-              style={[styles.chip, { borderColor: palette.primary }]}
-            >
-              <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700" }}>
-                ✦ {w("Ask tutor", "ගුරුගෙන් අසන්න")}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      ))}
+      {/* Cursor Pagination Load More */}
+      {hasMore && nextCursor && (
+        <Pressable
+          disabled={loadingMore}
+          onPress={() => void load(nextCursor, true)}
+          style={[styles.loadMoreBtn, { borderColor: palette.border, backgroundColor: palette.card }]}
+        >
+          <Text style={{ color: palette.primary, fontWeight: "700", fontSize: 12.5 }}>
+            {loadingMore ? w("Loading…", "පූරණය වෙමින්…") : w("Load more posts", "තවත් සටහන් බලන්න")}
+          </Text>
+        </Pressable>
+      )}
+
       <CommunityComposerModal
         visible={composerOpen}
-        onClose={() => setComposerOpen(false)}
-        onPublished={load}
         apiUrl={apiUrl}
         token={token}
         accountLogin={accountLogin}
-        eligibleBatches={feed?.eligible_batches || []}
         lang={lang}
         palette={palette}
+        eligibleBatches={eligibleBatches}
+        onClose={() => setComposerOpen(false)}
+        onPublished={() => {
+          setTab("latest");
+          void load("0", false);
+        }}
       />
+
       <PostThreadModal
-        post={(feed?.posts || []).find((p) => p.id === activeThreadPostId) || null}
         visible={activeThreadPostId !== null}
-        onClose={() => setActiveThreadPostId(null)}
-        onChanged={load}
+        post={posts.find((p) => p.id === activeThreadPostId) || null}
         apiUrl={apiUrl}
         token={token}
         lang={lang}
         palette={palette}
         dataSaver={dataSaver}
+        onClose={() => setActiveThreadPostId(null)}
+        onChanged={() => load("0", false)}
       />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 100, gap: 12 },
-  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  composeBtn: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
-  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 0.8 },
-  heading: { fontSize: 19, fontWeight: "800" },
-  sectionLabel: { fontSize: 11, fontWeight: "800", letterSpacing: 0.5, marginBottom: 8 },
-  card: { borderWidth: 1, borderRadius: 18, padding: 15 },
-  cardTitle: { fontSize: 16, fontWeight: "800" },
-  top3Row: { flexDirection: "row", gap: 8 },
-  top3Item: { flex: 1, borderWidth: 1, borderRadius: 14, padding: 10, gap: 2 },
-  checkRow: { flexDirection: "row", gap: 8, marginTop: 12, alignItems: "center" },
-  input: { flex: 1, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
-  primaryPill: { borderRadius: 999, paddingHorizontal: 16, paddingVertical: 11 },
-  outlineBtn: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    alignSelf: "flex-start",
-  },
-  sortRow: { flexDirection: "row", gap: 8 },
+  content: { padding: 14, gap: 12, paddingBottom: 32 },
+  card: { borderWidth: 1, borderRadius: 20, padding: 14 },
+  sectionLabel: { fontSize: 11, fontWeight: "800", letterSpacing: 0.8 },
+  top3Row: { flexDirection: "row", gap: 8, marginTop: 8 },
+  top3Item: { flex: 1, borderWidth: 1, borderRadius: 12, padding: 9, gap: 2 },
+  composerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  composerPill: { flex: 1, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10 },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, fontSize: 13 },
+  primaryPill: { borderRadius: 999 },
+  tabsRow: { flexDirection: "row", gap: 8, paddingVertical: 2 },
   sortPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
-  metaRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  actionsRow: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginTop: 12 },
-  chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  newPostsPill: { alignSelf: "center", borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 },
+  cardTitle: { fontSize: 16, fontWeight: "800", lineHeight: 22 },
+  whyBox: { borderWidth: 1, borderRadius: 12, padding: 10, marginTop: 8 },
+  pollOption: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 },
+  footerBar: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    borderTopWidth: 1,
+    marginTop: 12,
+    paddingTop: 10,
+  },
+  footerBtn: { paddingVertical: 4, paddingHorizontal: 8 },
+  loadMoreBtn: { borderWidth: 1, borderRadius: 999, paddingVertical: 11, alignItems: "center" },
 });
