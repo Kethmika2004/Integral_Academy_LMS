@@ -876,7 +876,7 @@ $$
 
 **Integral Academy**
 
-Learn Maths with Passion
+Learn Maths with Passion - Yasandu Kethmika
 
 🇱🇰 Made in Sri Lanka
 
