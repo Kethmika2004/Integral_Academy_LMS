@@ -354,25 +354,75 @@ export type AdminPapersData = {
 export type CommunityReply = {
   id: number;
   post: number;
+  parent_reply_id?: number | null;
+  author_id?: string;
   author_name: string;
+  author_username?: string;
+  author_batch_label?: string;
+  author_has_avatar?: boolean;
   author_role: string;
   is_mine: boolean;
   body: string;
   language: "en" | "si" | "both";
   is_worked_solution: boolean;
   endorsed: boolean;
+  accepted_solution?: boolean;
   endorsed_by_login: string | null;
   endorsed_at: string | null;
   needs_re_review: boolean;
+  has_media?: boolean;
+  media_mime?: string;
   status: string;
   staff_edited: boolean;
   edited_at: string | null;
   created: string;
   updated: string;
+  reactions?: {
+    like: { count: number; mine: boolean };
+    helpful: { count: number; mine: boolean };
+    insightful: { count: number; mine: boolean };
+  };
+};
+export type PostVisualSpec = {
+  template?:
+    | "math_graph"
+    | "formula_card"
+    | "math_puzzle"
+    | "physics_diagram"
+    | "chemistry_card"
+    | "engineering_card"
+    | "scholarship_card"
+    | "university_ranking"
+    | "financial_chart"
+    | "poll_card";
+  aspect?: "1:1" | "4:5" | "16:9" | "9:16";
+  curve?: string;
+  equation?: string;
+  accent?: "blue" | "amber" | "navy" | "emerald";
+  badge?: string;
+  subtitle?: string;
+  highlights?: string[];
+  deadline?: string | null;
+  ranking_publisher?: string;
+  ranking_year?: string;
+};
+export type CommunityPoll = {
+  options: { index: number; label: string; votes: number; pct: number }[];
+  total_votes: number;
+  my_vote: number | null;
 };
 export type CommunityPost = {
   id: number;
-  kind: "challenge" | "question" | "solution" | "tip" | "article" | "image" | "video" | "curated";
+  kind: "challenge" | "question" | "solution" | "tip" | "article" | "image" | "video" | "curated" | "poll";
+  content_format?: string;
+  subject_category?: string;
+  visual_spec?: PostVisualSpec;
+  metadata?: Record<string, unknown>;
+  poll?: CommunityPoll | null;
+  source_published_at?: string | null;
+  expires_at?: string | null;
+  is_evergreen?: boolean;
+  pinned?: boolean;
   audience: "public" | "academy" | "batch";
   paper_batch: number | null;
   batch_title: string | null;
@@ -415,6 +465,7 @@ export type CommunityPost = {
   bookmarked: boolean;
   trending_in_batch?: boolean;
   why_recommended?: string;
+  why_factors?: string[];
   reactions: {
     like: { count: number; mine: boolean };
     insightful: { count: number; mine: boolean };
@@ -422,11 +473,36 @@ export type CommunityPost = {
   };
   replies: CommunityReply[];
 };
+export type FeedSidebarData = {
+  upcoming_assessments: {
+    id: number;
+    type: "quiz" | "assignment";
+    title: string;
+    topic: string;
+    due_at: string | null;
+    duration_minutes: number | null;
+  }[];
+  trending_topics: { topic: string; count: number; subject_category: string }[];
+  suggested_discussions: {
+    id: number;
+    title: string;
+    topic: string;
+    reply_count: number;
+    has_endorsed: boolean;
+    created: string;
+  }[];
+};
 export type FeedData = {
+  tab?: "for_you" | "following" | "latest" | "problems" | "saved";
   sort: "latest" | "recommended";
   eligible_batches: { id: number; title: string }[];
   trending_supported: boolean;
   posts: CommunityPost[];
+  next_cursor?: string | null;
+  has_more?: boolean;
+  total_available?: number;
+  server_time?: string;
+  sidebar?: FeedSidebarData;
 };
 export type PublicPostResponse = {
   public_only: boolean;

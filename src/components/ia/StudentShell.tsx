@@ -278,7 +278,7 @@ export function StudentShell({ children }: { children: ReactNode }) {
                   <img
                     src="/api/profile-image/avatar"
                     alt={me.name}
-                    className="size-9 rounded-full object-cover ring-2 ring-primary/30 transition group-hover:scale-105 group-hover:ring-primary sm:size-10"
+                    className="size-8 rounded-full object-cover ring-2 ring-primary/30 transition group-hover:scale-105 group-hover:ring-primary sm:size-9"
                   />
                 ) : (
                   <Avatar
