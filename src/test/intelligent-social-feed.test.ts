@@ -119,6 +119,37 @@ describe("Sprint 01 — Intelligent Social Learning Feed, SSE, Recommendations &
 
     // Local fixture HTTP server for RSS, ETag 304 conditional requests, and failure isolation
     fixtureServer = createServer((req, res) => {
+      if (req.url === "/sample.png") {
+        res.writeHead(200, { "content-type": "image/png" });
+        res.end(Buffer.from(TINY_PNG_BASE64, "base64"));
+        return;
+      }
+      if (req.url === "/bad-image.jpg") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end("<html>not an image</html>");
+        return;
+      }
+      if (req.url === "/media-feed.xml") {
+        res.writeHead(200, { "content-type": "application/rss+xml" });
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>
+          <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Photo Science Feed</title>
+            <item>
+              <guid>photo-item-1</guid>
+              <title>Real Satellite Orbit Observation</title>
+              <link>http://127.0.0.1/science/orbit-1</link>
+              <description>Kepler orbital telemetry verified with real imagery.</description>
+              <media:content url="${fixtureBase}/sample.png" medium="image" type="image/png" />
+            </item>
+            <item>
+              <guid>photo-item-bad</guid>
+              <title>Article With Corrupted Media Fallback</title>
+              <link>http://127.0.0.1/science/broken-media</link>
+              <description>Invalid image payload must fail gracefully without breaking import.</description>
+              <media:content url="${fixtureBase}/bad-image.jpg" medium="image" type="image/jpeg" />
+            </item>
+          </channel></rss>`);
+        return;
+      }
       if (req.url === "/broken.xml") {
         res.writeHead(500, { "content-type": "text/plain" });
         res.end("upstream error");
@@ -516,5 +547,101 @@ describe("Sprint 01 — Intelligent Social Learning Feed, SSE, Recommendations &
     );
     const afterModA = await webGet("feed?tab=for_you&limit=50", studentACookie);
     expect(afterModA.json.posts.some((p: any) => p.id === hideTarget)).toBe(false);
+  });
+
+  it("4. Extracts & caches RSS photographs safely, handles broken media fallbacks, filters synthetic posts, and reports admin media diagnostics", async () => {
+    // Insert a synthetic challenge post -> must NEVER appear in normal student feed or Suggested Discussions!
+    await sql`
+      insert into community_post(author, kind, audience, title, body, is_synthetic, status)
+      values(${studentAId}, 'challenge', 'academy', 'Public Integral Challenge 71dd86', 'Synthetic fixture', true, 'published')
+    `;
+
+    // Configure an auto-publish source serving one valid PNG and one invalid HTML pretending to be JPEG
+    const mediaSrc = await webPost(
+      "discovery-source-save",
+      {
+        name: "Local Photo Science Fixture",
+        kind: "rss",
+        feed_url: `${fixtureBase}/media-feed.xml`,
+        attribution: "Local Science Press",
+        default_topic: "Orbital Mechanics",
+        subject_category: "physics",
+      },
+      ownerCookie,
+    );
+    expect(mediaSrc.status).toBe(200);
+    await webPost(
+      "discovery-source-save",
+      {
+        id: mediaSrc.json.id,
+        name: "Local Photo Science Fixture",
+        kind: "rss",
+        feed_url: `${fixtureBase}/media-feed.xml`,
+        attribution: "Local Science Press",
+        default_topic: "Orbital Mechanics",
+        subject_category: "physics",
+        policy: "auto_publish",
+      },
+      ownerCookie,
+    );
+
+    const impMedia = await webPost("discovery-import", { source_id: mediaSrc.json.id }, ownerCookie);
+    expect(impMedia.status).toBe(200);
+    expect(impMedia.json.results[0].imported).toBe(2);
+    expect(impMedia.json.results[0].media_cached).toBe(1);
+
+    // Check student feed: synthetic challenge is excluded, real cached photograph is hydrated & servable!
+    const feedRes = await webGet("feed?tab=for_you&limit=50&refresh_nonce=2", studentACookie);
+    expect(feedRes.status).toBe(200);
+    expect(feedRes.json.posts.some((p: any) => p.title.includes("71dd86"))).toBe(false);
+    expect(
+      (feedRes.json.sidebar?.suggested_discussions || []).some((d: any) => d.title.includes("71dd86")),
+    ).toBe(false);
+
+    const orbitPost = feedRes.json.posts.find((p: any) => p.title === "Real Satellite Orbit Observation");
+    expect(orbitPost).toBeTruthy();
+    expect(orbitPost.cached_media_id).toBeGreaterThan(0);
+    expect(orbitPost.cached_media_url).toBe(`/api/cached-media/${orbitPost.cached_media_id}`);
+
+    // Authenticated student fetches cached media (200 image/png); signed-out visitor gets 401!
+    const cachedOk = await api(
+      new Request(`${WEB_ORIGIN}${orbitPost.cached_media_url}`, {
+        method: "GET",
+        headers: { cookie: studentACookie },
+      }),
+    );
+    expect(cachedOk.status).toBe(200);
+    expect(cachedOk.headers.get("content-type")).toBe("image/png");
+
+    const cachedUnauth = await api(
+      new Request(`${WEB_ORIGIN}${orbitPost.cached_media_url}`, { method: "GET" }),
+    );
+    expect(cachedUnauth.status).toBe(401);
+
+    // Verify admin discovery diagnostics report cached photos, failed media retrieval, and media_weights persistence
+    const saveCfg = await webPost(
+      "discovery-config-save",
+      {
+        automation_enabled: true,
+        daily_post_target: 16,
+        media_weights: {
+          photo_story: 30,
+          video: 20,
+          science_news: 15,
+          problem_poll: 15,
+          math_diagram: 10,
+          university_scholarship: 5,
+          financial_math: 5,
+        },
+      },
+      ownerCookie,
+    );
+    expect(saveCfg.status).toBe(200);
+
+    const adminData = await webGet("admin-discovery-data", ownerCookie);
+    expect(adminData.status).toBe(200);
+    expect(adminData.json.diagnostics.articles_with_photos).toBeGreaterThanOrEqual(1);
+    expect(adminData.json.diagnostics.failed_media_retrievals).toBeGreaterThanOrEqual(1);
+    expect(adminData.json.config.media_weights.photo_story).toBe(30);
   });
 });

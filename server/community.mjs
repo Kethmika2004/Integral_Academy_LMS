@@ -360,6 +360,18 @@ async function hydratePosts(sql, rawPosts, user) {
       kind: p.kind,
       content_format: p.content_format || "discussion",
       subject_category: p.subject_category || "pure_maths",
+      media_format: p.media_format || "text",
+      cached_media_id: p.cached_media_id ? Number(p.cached_media_id) : null,
+      cached_media_url: p.cached_media_id ? `/api/cached-media/${p.cached_media_id}` : "",
+      external_media_url: p.external_media_url || "",
+      media_credit: parseJsonObject(p.media_credit),
+      summary_en: p.summary_en || "",
+      summary_si: p.summary_si || "",
+      translation_source: p.translation_source || "original",
+      discussion_prompt: p.discussion_prompt || "",
+      guess_prompt: p.guess_prompt || "",
+      guess_reveal: p.guess_reveal || "",
+      video_duration_label: p.video_duration_label || "",
       visual_spec: visualSpec,
       metadata: meta,
       poll,
@@ -452,6 +464,16 @@ function rankRecommended(
     notInterestedIds = new Set(),
     studentBatchLabel = "",
     explorationPct = 15,
+    mediaWeights = {
+      photo_story: 30,
+      video: 20,
+      science_news: 15,
+      problem_poll: 15,
+      math_diagram: 10,
+      university_scholarship: 5,
+      financial_math: 5,
+    },
+    refreshNonce = 0,
   },
 ) {
   const now = Date.now();
@@ -463,6 +485,7 @@ function rankRecommended(
     const freshness = Math.max(0, 38 - ageHours * 0.42);
     const topicLower = (p.topic || "").toLowerCase();
     const cat = p.subject_category || "pure_maths";
+    const mfmt = p.media_format || "text";
 
     const pinnedBoost = p.pinned ? 45 : 0;
     const topicMatch = topicLower && batchTopics.has(topicLower) ? 22 : 0;
@@ -472,30 +495,36 @@ function rankRecommended(
       studentBatchLabel && p.author_batch_label && p.author_batch_label === studentBatchLabel ? 10 : 0;
     const followBoost = p.author_follow_status === "following" ? 14 : 0;
     const endorsedBoost = p.replies.some((r) => r.endorsed || r.accepted_solution) ? 20 : 0;
-    const teacherBoost = p.source_verified && p.author_role !== "student" ? 15 : 0;
+    const teacherBoost = p.source_verified && p.author_role !== "student" ? 12 : 0;
     const unansweredBoost =
       (p.kind === "question" || p.content_format === "can_you_solve" || p.content_format === "math_puzzle") &&
       p.replies.length === 0
         ? 18
         : 0;
     const challengeBoost = p.kind === "challenge" ? 14 : 0;
-    const visualQualityBoost =
-      p.has_media || (p.visual_spec && Object.keys(p.visual_spec).length > 0) ? 7 : 0;
+    // Strongly favor genuine cached real-world photographs & embedded educational videos over static templates!
+    const realPhotoBoost = p.cached_media_id || p.has_media ? 26 : 0;
+    const videoBoost = p.external_youtube_id || mfmt === "video" ? 22 : 0;
+    const evergreenDampener = p.is_evergreen ? -16 : 0;
     const reactionScore = Math.min(
       28,
       (p.reactions.like.count + p.reactions.insightful.count * 2 + p.reactions.helpful.count * 2) *
         1.5,
     );
-    const unseenBoost = !viewedIds.has(p.id) ? 14 : -12;
+    const unseenBoost = !viewedIds.has(p.id) ? (refreshNonce > 0 ? 28 : 16) : refreshNonce > 0 ? -24 : -12;
     const interestedBoost = interestedIds.has(p.id) ? 22 : 0;
     const penalty =
       (notInterestedIds.has(p.id) ? -45 : 0) +
       (topicLower && penalizedTopics.has(topicLower) ? -24 : 0) +
       (penalizedCategories.has(cat) ? -18 : 0);
 
-    // Cold-start anchor: prioritize Combined Mathematics (pure + applied) & fresh teacher posts
+    // Deterministic gentle shuffle on manual refresh so returning students see fresh varied top picks
+    const refreshTiebreak =
+      refreshNonce > 0 ? (((p.id * 2654435761 + refreshNonce * 40503) >>> 0) % 100) * 0.08 : 0;
+
+    // Cold-start anchor: prioritize Combined Mathematics (pure + applied) + real visual media
     const coldStartBoost =
-      isColdStart && (cat === "pure_maths" || cat === "applied_maths") ? 12 : 0;
+      isColdStart && (cat === "pure_maths" || cat === "applied_maths") ? 10 : 0;
 
     const reasons = [];
     const factors = [];
@@ -506,6 +535,12 @@ function rankRecommended(
     if (trendingIds.has(p.id)) {
       reasons.push("Trending in your batch");
       factors.push("Active discussion among students in your batch this week");
+    }
+    if (p.cached_media_id && mfmt === "photo_story") {
+      factors.push("Real-world visual story connecting photography to A/L Combined Mathematics");
+    }
+    if (p.external_youtube_id) {
+      factors.push(`Verified educational video from ${p.external_source_name || p.external_creator}`);
     }
     if (p.source_badge) {
       reasons.push(p.source_badge);
@@ -560,11 +595,14 @@ function rankRecommended(
       teacherBoost +
       unansweredBoost +
       challengeBoost +
-      visualQualityBoost +
+      realPhotoBoost +
+      videoBoost +
+      evergreenDampener +
       reactionScore +
       unseenBoost +
       interestedBoost +
       coldStartBoost +
+      refreshTiebreak +
       penalty;
 
     return {
@@ -575,6 +613,7 @@ function rankRecommended(
         why_factors: factors.slice(0, 4),
       },
       score: totalScore,
+      mediaFormat: mfmt,
       isExplorationCandidate:
         !isColdStart &&
         cat !== "pure_maths" &&
@@ -587,24 +626,54 @@ function rankRecommended(
 
   scored.sort((a, b) => b.score - a.score);
 
-  // Diversity & anti-dominance pass:
-  // 1) Avoid consecutive posts from same author/publisher where alternatives exist.
-  // 2) Cap any single publisher/author to <= 2 in the top slice and any single subject_category to <= 3 in top 8.
-  // 3) Weave controlled exploration posts (~explorationPct%) from fresh subjects so students broaden horizons.
+  // Media-format & publisher diversity pass:
+  // 1) Target balanced presentation mix across the top 10 (30% photo_story, 20% video, 15% science_news,
+  //    15% problem_poll, 10% math_diagram, 5% university_scholarship, 5% financial_math).
+  // 2) Never show two identical visual templates or same publisher back-to-back where alternatives exist.
+  // 3) Avoid more than 2 evergreen template cards in the top 10 when real photos/videos/news exist.
   const ordered = [];
   const pool = [...scored];
   const publisherCounts = new Map();
-  const categoryCounts = new Map();
+  const formatCounts = new Map();
   const explorationEvery = explorationPct > 0 ? Math.max(4, Math.round(100 / Math.max(5, explorationPct))) : 999;
 
-  while (pool.length > 0) {
-    const last = ordered[ordered.length - 1];
-    const lastPub = last ? last.external_source_name || `author:${last.author_id}` : "";
-    const lastCat = last ? last.subject_category : "";
+  // Target slot schedule for the first 10 recommended posts (ensures rich visual variety!)
+  const topSlotOrder = [
+    "photo_story",
+    "video",
+    "science_news",
+    "problem_poll",
+    "photo_story",
+    "video",
+    "science_news",
+    "photo_story",
+    "problem_poll",
+    "university_scholarship",
+  ];
 
-    const wantExploration = ordered.length > 0 && ordered.length % explorationEvery === 0;
+  while (pool.length > 0) {
+    const pos = ordered.length;
+    const last = ordered[pos - 1];
+    const lastPub = last ? last.external_source_name || `author:${last.author_id}` : "";
+    const lastFmt = last ? last.media_format || "text" : "";
+
     let pickIdx = -1;
 
+    // For the first 10 slots, prefer the target presentation format when available and non-repeating!
+    if (pos < topSlotOrder.length) {
+      const desiredFmt = topSlotOrder[pos];
+      pickIdx = pool.findIndex((item) => {
+        const pub = item.post.external_source_name || `author:${item.post.author_id}`;
+        const fmt = item.mediaFormat;
+        const pubCount = publisherCounts.get(pub) || 0;
+        const hasRealVisual = Boolean(item.post.cached_media_id || item.post.has_media || item.post.external_youtube_id);
+        if (fmt !== desiredFmt) return false;
+        if (desiredFmt === "photo_story" && !hasRealVisual) return false;
+        return pub !== lastPub && pubCount < 2;
+      });
+    }
+
+    const wantExploration = pickIdx < 0 && pos > 0 && pos % explorationEvery === 0;
     if (wantExploration) {
       pickIdx = pool.findIndex(
         (item) =>
@@ -620,19 +689,21 @@ function rankRecommended(
     }
 
     if (pickIdx < 0) {
+      // Pick highest-scoring item respecting mediaWeights quota, no consecutive publisher, no consecutive template
+      const totalPlaced = pos + 1;
       pickIdx = pool.findIndex((item) => {
         const pub = item.post.external_source_name || `author:${item.post.author_id}`;
-        const cat = item.post.subject_category || "pure_maths";
+        const fmt = item.mediaFormat;
         const pubCount = publisherCounts.get(pub) || 0;
-        const catCount = categoryCounts.get(cat) || 0;
+        const fmtShare = (formatCounts.get(fmt) || 0) / totalPlaced;
+        const targetFmtShare = Math.max(0.15, Number(mediaWeights[fmt] ?? 10) / 100 + 0.1);
         const sameConsecutivePub = pub === lastPub && pool.length > 1;
-        const sameConsecutiveCat = cat === lastCat && ordered.length >= 2 && ordered[ordered.length - 2]?.subject_category === cat;
-        return !sameConsecutivePub && !sameConsecutiveCat && pubCount < 2 && (ordered.length >= 8 || catCount < 3);
+        const sameConsecutiveFmt = fmt === lastFmt && fmt !== "photo_story" && pool.length > 2;
+        return !sameConsecutivePub && !sameConsecutiveFmt && pubCount < 2 && fmtShare <= targetFmtShare;
       });
     }
 
     if (pickIdx < 0) {
-      // Relaxed fallback: just avoid same consecutive publisher if possible
       pickIdx = pool.findIndex((item) => {
         const pub = item.post.external_source_name || `author:${item.post.author_id}`;
         return pub !== lastPub;
@@ -642,9 +713,8 @@ function rankRecommended(
 
     const [chosen] = pool.splice(pickIdx, 1);
     const pub = chosen.post.external_source_name || `author:${chosen.post.author_id}`;
-    const cat = chosen.post.subject_category || "pure_maths";
     publisherCounts.set(pub, (publisherCounts.get(pub) || 0) + 1);
-    categoryCounts.set(cat, (categoryCounts.get(cat) || 0) + 1);
+    formatCounts.set(chosen.mediaFormat, (formatCounts.get(chosen.mediaFormat) || 0) + 1);
     ordered.push(chosen.post);
   }
 
@@ -655,8 +725,11 @@ export async function publicPostView(sql, params, user) {
   const postId = posId(params.id);
   const [post] = await sql`
     select
-      p.id, p.author, p.kind, p.content_format, p.subject_category, p.visual_spec,
-      p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
+      p.id, p.author, p.kind, p.content_format, p.subject_category, p.media_format,
+      p.cached_media_id, p.external_media_url, p.media_credit,
+      p.summary_en, p.summary_si, p.translation_source,
+      p.discussion_prompt, p.guess_prompt, p.guess_reveal, p.video_duration_label,
+      p.visual_spec, p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
       p.audience, p.paper_batch, p.topic, p.language,
       p.title, p.body, p.hint, p.solution,
       (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
@@ -849,12 +922,13 @@ export async function communityAction(sql, action, b, user) {
       ? await sql`
           select count(*)::int as n, max(created) as latest_at
           from community_post
-          where status = 'published' and created > ${validSince.toISOString()}
+          where status = 'published' and coalesce(is_synthetic, false) = false and created > ${validSince.toISOString()}
         `
       : await sql`
           select count(*)::int as n, max(p.created) as latest_at
           from community_post p
           where p.status = 'published'
+            and coalesce(p.is_synthetic, false) = false
             and p.created > ${validSince.toISOString()}
             and p.author <> ${user.id}
             and (p.expires_at is null or p.expires_at > now())
@@ -892,6 +966,7 @@ export async function communityAction(sql, action, b, user) {
     const categoryFilter = typeof b.category === "string" ? b.category.trim().toLowerCase() : "";
     const cursorOffset = Math.max(0, Number.parseInt(String(b.cursor || "0"), 10) || 0);
     const pageLimit = Math.max(5, Math.min(80, Number.parseInt(String(b.limit || "40"), 10) || 40));
+    const refreshNonce = Math.max(0, Number.parseInt(String(b.refresh_nonce || b.refresh || "0"), 10) || 0);
 
     const eligibleBatches = isAdmin
       ? await sql`select id, title from paper_batch order by exam_year desc, id desc`
@@ -915,12 +990,15 @@ export async function communityAction(sql, action, b, user) {
         `;
     const batchIds = eligibleBatches.map((r) => Number(r.id));
 
-    // Apply audience, expiry, hidden-post, and moderation filters BEFORE ranking!
+    // Apply audience, expiry, synthetic-fixture, hidden-post, and moderation filters BEFORE ranking!
     const rawPosts = isAdmin
       ? await sql`
           select
-            p.id, p.author, p.kind, p.content_format, p.subject_category, p.visual_spec,
-            p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
+            p.id, p.author, p.kind, p.content_format, p.subject_category, p.media_format,
+            p.cached_media_id, p.external_media_url, p.media_credit,
+            p.summary_en, p.summary_si, p.translation_source,
+            p.discussion_prompt, p.guess_prompt, p.guess_reveal, p.video_duration_label,
+            p.visual_spec, p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
             p.audience, p.paper_batch, p.topic, p.language,
             p.title, p.body, p.hint, p.solution,
             (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
@@ -941,14 +1019,18 @@ export async function communityAction(sql, action, b, user) {
           left join account ed on ed.id = p.edited_by
           left join paper_batch pb on pb.id = p.paper_batch
           where p.status = 'published'
+            and coalesce(p.is_synthetic, false) = false
             and (p.expires_at is null or p.expires_at > now())
           order by p.pinned desc, p.created desc, p.id desc
-          limit 140
+          limit 160
         `
       : await sql`
           select
-            p.id, p.author, p.kind, p.content_format, p.subject_category, p.visual_spec,
-            p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
+            p.id, p.author, p.kind, p.content_format, p.subject_category, p.media_format,
+            p.cached_media_id, p.external_media_url, p.media_credit,
+            p.summary_en, p.summary_si, p.translation_source,
+            p.discussion_prompt, p.guess_prompt, p.guess_reveal, p.video_duration_label,
+            p.visual_spec, p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
             p.audience, p.paper_batch, p.topic, p.language,
             p.title, p.body, p.hint, p.solution,
             (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
@@ -969,6 +1051,7 @@ export async function communityAction(sql, action, b, user) {
           left join account ed on ed.id = p.edited_by
           left join paper_batch pb on pb.id = p.paper_batch
           where p.status = 'published'
+            and coalesce(p.is_synthetic, false) = false
             and (p.expires_at is null or p.expires_at > now())
             and not exists (
               select 1 from student_block sb
@@ -984,7 +1067,7 @@ export async function communityAction(sql, action, b, user) {
               or (p.audience = 'batch' and p.paper_batch = any(${batchIds}))
             )
           order by p.pinned desc, p.created desc, p.id desc
-          limit 140
+          limit 160
         `;
 
     const hydratedAll = await hydratePosts(sql, rawPosts, user);
@@ -1061,7 +1144,7 @@ export async function communityAction(sql, action, b, user) {
         where b.account = ${user.id}
         limit 60
       `,
-      sql`select exploration_pct from discovery_automation_config where id = 1`,
+      sql`select exploration_pct, media_weights from discovery_automation_config where id = 1`,
       sql`select batch_label, favorite_topics from account where id = ${user.id}`,
     ]);
 
@@ -1128,6 +1211,8 @@ export async function communityAction(sql, action, b, user) {
             notInterestedIds,
             studentBatchLabel: viewerRow[0]?.batch_label || "",
             explorationPct: Number(cfgRows[0]?.exploration_pct ?? 15),
+            mediaWeights: parseJsonObject(cfgRows[0]?.media_weights),
+            refreshNonce,
           })
         : hydrated.map((p) => ({
             ...p,
