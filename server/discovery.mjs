@@ -24,9 +24,81 @@ import {
   SUBJECT_CATEGORIES,
   VERIFIED_SOURCE_PRESETS,
 } from "./educational-library.mjs";
+import { SCIENTIFIC_ARTICLES_CATALOG } from "./scientific-articles-catalog.mjs";
 
 const VALID_CATEGORIES = new Set(SUBJECT_CATEGORIES.map((c) => c.key));
 const VALID_FORMATS = new Set(CONTENT_FORMATS);
+
+function normalizeHeadlineFingerprint(title) {
+  return String(title || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\b(the|a|an|of|to|in|for|on|with|and|or|is|are|new|how|why)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 96);
+}
+
+function isPreprintUrl(url, sourceName = "") {
+  const s = `${url || ""} ${sourceName || ""}`.toLowerCase();
+  return s.includes("arxiv.org") || s.includes("preprint");
+}
+
+function composeScientificCaption(item, src) {
+  const rawSummary = sanitizePlainText(item.summary || "", 1200);
+  const wordCount = rawSummary ? rawSummary.split(/\s+/).filter(Boolean).length : 0;
+  const preprint = isPreprintUrl(item.canonical_url, src.name);
+  const cat = item.subject_category || src.subject_category || "pure_maths";
+  const topic = item.selected_topic || src.default_topic || "Mathematics & Science";
+
+  const contextNotes = {
+    ai_cs:
+      "Modern AI systems combine linear algebra, probability, and calculus-based optimisation. When reading AI announcements, check the evaluation benchmark, date, and whether claims are independently reproduced.",
+    math_research:
+      "Mathematical research progresses through rigorous proof and peer verification — linking abstract structure to real applications in cryptography, physics, and computation.",
+    physics:
+      "Connecting experimental measurements back to conservation laws, differential equations, and dimensional analysis helps build lasting intuition beyond memorised formulas.",
+    chemistry:
+      "Quantitative chemistry bridges atomic-scale quantum transitions, reaction kinetics, and thermodynamics with tangible breakthroughs in materials and medicine.",
+    science_engineering:
+      "Behind every engineering or scientific milestone lies mathematical modelling: balancing constraints, uncertainty, energy, and precision measurements.",
+    pure_maths:
+      "Pure mathematics often uncovers deep patterns decades before engineers put them to work in signal processing, networks, and scientific computing.",
+    applied_maths:
+      "Applied mathematics turns real-world dynamics — forces, waves, flows, and probability — into testable quantitative equations.",
+  };
+
+  const discussionQuestions = {
+    ai_cs: "Which mathematical tool (linear algebra, calculus, or probability) plays the biggest role behind this AI development?",
+    math_research: "How does formal proof or verification separate a promising conjecture from an established mathematical theorem?",
+    physics: "What physical quantity or conservation principle governs the phenomenon highlighted in this report?",
+    chemistry: "How do energy levels, reaction rates, or molecular geometry explain the result described here?",
+    science_engineering: "What real-world constraint or measurement challenge did researchers have to overcome for this breakthrough?",
+    pure_maths: "Can you spot a connection between the concept here and a topic in G.C.E. A/L Combined Mathematics?",
+    applied_maths: "What modelling assumptions would an engineer need to test before applying this idea in practice?",
+  };
+
+  const parts = [];
+  if (rawSummary) {
+    parts.push(rawSummary);
+  } else {
+    parts.push(`Featured educational report from ${src.attribution || src.name} in ${topic}.`);
+  }
+
+  if (preprint) {
+    parts.push(
+      "Note on verification: This item comes from an open-access research preprint server and has not yet completed formal journal peer review.",
+    );
+  } else if (wordCount < 65 && !item.video_id) {
+    parts.push(contextNotes[cat] || contextNotes.science_engineering);
+  }
+
+  return {
+    body: parts.join("\n\n").slice(0, 2600),
+    discussionPrompt: item.discussion_prompt || discussionQuestions[cat] || discussionQuestions.science_engineering,
+    isPreprint: preprint,
+  };
+}
 
 const posId = (v) => {
   const n = Number(v);
@@ -219,6 +291,55 @@ export function parseFeedDocument(kind, rawText) {
     } catch {
       throw new Error("malformed_json_feed");
     }
+    // Native parser for Nobel Prize Official Open Data API v2.1 (CC0)
+    if (Array.isArray(data?.nobelPrizes)) {
+      const parsed = [];
+      for (const prize of data.nobelPrizes.slice(0, 25)) {
+        const year = String(prize.awardYear || "").trim();
+        const catEn = sanitizePlainText(prize.category?.en || prize.categoryFullName?.en || "Nobel Prize", 100);
+        const catSlug = catEn.toLowerCase().includes("phys")
+          ? "physics"
+          : catEn.toLowerCase().includes("chem")
+            ? "chemistry"
+            : catEn.toLowerCase().includes("med")
+              ? "medicine"
+              : catEn.toLowerCase().includes("econ")
+                ? "economic-sciences"
+                : catEn.toLowerCase().includes("peace")
+                  ? "peace"
+                  : "literature";
+        // Focus on STEM & Economic Sciences prizes for an A/L Maths & Science audience
+        if (!["physics", "chemistry", "medicine", "economic-sciences"].includes(catSlug)) continue;
+        const laureates = Array.isArray(prize.laureates) ? prize.laureates : [];
+        const names = laureates
+          .map((l) => sanitizePlainText(l.knownName?.en || l.fullName?.en || l.orgName?.en || "", 80))
+          .filter(Boolean);
+        const motivations = laureates
+          .map((l) => sanitizePlainText(l.motivation?.en || "", 260))
+          .filter(Boolean);
+        const uniqueMot = [...new Set(motivations)].join(" ");
+        const canonical = `https://www.nobelprize.org/prizes/${catSlug}/${year}/summary/`;
+        const title = `${year} Nobel Prize in ${catEn}: ${names.join(", ") || "Official Announcement"}`.slice(0, 180);
+        const summary =
+          `The ${year} Nobel Prize in ${catEn} was awarded to ${names.join(", ") || "its laureates"} ${uniqueMot ? `${uniqueMot.replace(/^["“]|["”]$/g, "")}.` : ""}\n\nPublished from the official NobelPrize.org Open Data API (CC0). Exploring the quantitative models, experimental precision, and mathematical principles behind Nobel-honoured discoveries helps connect classroom theory to modern research.`.trim();
+        parsed.push({
+          source_item_id: `nobel-${catSlug}-${year}`,
+          canonical_url: canonical,
+          title,
+          summary,
+          author: "Nobel Prize Outreach AB",
+          published_at: year ? `${year}-10-10T10:00:00.000Z` : null,
+          expires_at: null,
+          image_url: "",
+          video_id: "",
+          external_rank_label: `Nobel Prize ${year}`,
+          external_rank_window: catEn,
+          metadata: { official_status: `Nobel Prize · ${catEn} ${year}`, award_year: Number(year) || null },
+        });
+      }
+      return parsed;
+    }
+
     const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : null;
     if (!list) throw new Error("malformed_json_feed");
 
@@ -455,7 +576,8 @@ async function autoPublishDiscoveryItem(sql, item, src, publisherId) {
   const credit = item.author
     ? `${item.author} · ${src.attribution}`.slice(0, 140)
     : String(src.attribution || src.name).slice(0, 140);
-  const bodyText = item.summary || `Recommended educational resource from ${src.name}.`;
+  const composed = composeScientificCaption(item, src);
+  const bodyText = composed.body;
   const subjectCat = VALID_CATEGORIES.has(item.subject_category || src.subject_category)
     ? item.subject_category || src.subject_category
     : "pure_maths";
@@ -468,12 +590,16 @@ async function autoPublishDiscoveryItem(sql, item, src, publisherId) {
     ? {}
     : buildCuratedVisualSpec({ ...item, subject_category: subjectCat, content_format: contentFmt }, src);
   const mediaCredit = item.media_credit && typeof item.media_credit === "object" ? item.media_credit : {};
+  const mergedMeta = {
+    ...(item.metadata && typeof item.metadata === "object" ? item.metadata : {}),
+    ...(composed.isPreprint ? { is_preprint: true, verification_status: "preprint_not_peer_reviewed" } : {}),
+  };
 
   const [createdPost] = await sql`
     insert into community_post(
       author, kind, content_format, subject_category, media_format,
       visual_spec, metadata, cached_media_id, external_media_url, media_credit,
-      summary_en, video_duration_label,
+      summary_en, discussion_prompt, video_duration_label,
       source_published_at, expires_at, is_evergreen,
       audience, paper_batch, topic, language, title, body,
       external_url, external_creator, external_source_name,
@@ -482,9 +608,9 @@ async function autoPublishDiscoveryItem(sql, item, src, publisherId) {
     )
     values(
       ${publisherId}, 'curated', ${contentFmt}, ${subjectCat}, ${mediaFmt},
-      ${JSON.stringify(visualSpec)}::jsonb, ${JSON.stringify(item.metadata || {})}::jsonb,
+      ${JSON.stringify(visualSpec)}::jsonb, ${JSON.stringify(mergedMeta)}::jsonb,
       ${item.cached_media_id || null}, ${item.image_url || ""}, ${JSON.stringify(mediaCredit)}::jsonb,
-      ${bodyText.slice(0, 500)}, ${item.video_duration_label || ""},
+      ${bodyText.slice(0, 2600)}, ${composed.discussionPrompt}, ${item.video_duration_label || ""},
       ${item.published_at || null}, ${item.expires_at || null}, false,
       'academy', null, ${item.selected_topic || src.default_topic || ""},
       ${item.selected_language || src.default_language || "en"},
@@ -613,11 +739,11 @@ export async function importDiscoverySources(
         const subjectCat = VALID_CATEGORIES.has(src.subject_category) ? src.subject_category : "pure_maths";
         const contentFmt = inferContentFormat(subjectCat, src.source_tier, item.canonical_url);
 
-        // Quick duplicate check BEFORE making external media/OG requests
+        // Quick duplicate check BEFORE making external media/OG requests (same source OR cross-publisher URL/headline!)
         const [dup] = await sql`
           select id from math_discovery_item
-          where source_id = ${src.id}
-            and (source_item_id = ${item.source_item_id} or canonical_url = ${item.canonical_url})
+          where (source_id = ${src.id} and source_item_id = ${item.source_item_id})
+             or canonical_url = ${item.canonical_url}
           limit 1
         `;
         if (dup) {
@@ -628,6 +754,23 @@ export async function importDiscoverySources(
             where id = ${dup.id}
           `;
           continue;
+        }
+
+        // Cross-publisher deduplication for near-identical news headlines over the past 14 days
+        const fp = normalizeHeadlineFingerprint(item.title);
+        if (fp.length >= 24) {
+          const recentTitles = await sql`
+            select title from community_post
+            where status = 'published'
+              and coalesce(is_synthetic, false) = false
+              and created >= now() - interval '14 days'
+            order by created desc, id desc
+            limit 200
+          `;
+          if (recentTitles.some((r) => normalizeHeadlineFingerprint(r.title) === fp)) {
+            duplicates += 1;
+            continue;
+          }
         }
 
         // Extract & cache external image or YouTube thumbnail safely (bounded per refresh tick)
@@ -831,7 +974,11 @@ export async function publishEvergreenFallbackBatch(sql, { count = 3, publisherI
     categoryUsage.set(r.subject_category, (categoryUsage.get(r.subject_category) || 0) + 1);
   }
 
-  const unused = EVERGREEN_EDUCATIONAL_LIBRARY.filter((e) => !usedSet.has(e.code));
+  // Combine Sprint 01.2 Scientific Mini-Articles (prioritized!) + existing 64-post evergreen library
+  const existingStarterCodes = await sql`select starter_code from community_post where starter_code <> ''`;
+  const existingStarterSet = new Set(existingStarterCodes.map((r) => r.starter_code));
+  const combinedLibrary = [...SCIENTIFIC_ARTICLES_CATALOG, ...EVERGREEN_EDUCATIONAL_LIBRARY];
+  const unused = combinedLibrary.filter((e) => !usedSet.has(e.code) && !existingStarterSet.has(e.code));
   const published = [];
 
   for (let i = 0; i < count; i += 1) {
@@ -845,32 +992,41 @@ export async function publishEvergreenFallbackBatch(sql, { count = 3, publisherI
     for (const candidate of remaining) {
       const targetShare = Number(weights[candidate.subject_category] ?? 5) / 100;
       const actualShare = (categoryUsage.get(candidate.subject_category) || 0) / totalUsed;
-      const deficit = targetShare - actualShare;
+      // Gently favor rich Sprint 01.2 scientific mini-articles when deficit ties
+      const richBonus = candidate.discussion_prompt ? 0.04 : 0;
+      const deficit = targetShare - actualShare + richBonus;
       if (deficit > bestDeficit) {
         bestDeficit = deficit;
         bestItem = candidate;
       }
     }
 
-    const mediaFmt = inferMediaFormat(bestItem.content_format, bestItem.subject_category, {
-      hasVideo: false,
-      hasPhoto: false,
-    });
+    const mediaFmt =
+      bestItem.media_format ||
+      inferMediaFormat(bestItem.content_format, bestItem.subject_category, {
+        hasVideo: false,
+        hasPhoto: false,
+      });
 
     const [created] = await sql`
       insert into community_post(
         author, kind, content_format, subject_category, media_format, visual_spec, metadata,
+        summary_en, summary_si, translation_source, discussion_prompt, starter_code,
         is_evergreen, audience, topic, language, title, body,
-        external_source_name, external_creator, source_verified, source_available
+        external_url, external_source_name, external_creator, source_verified, source_available
       )
       values(
         ${actorId}, ${bestItem.kind || "article"}, ${bestItem.content_format},
         ${bestItem.subject_category}, ${mediaFmt},
         ${JSON.stringify(bestItem.visual_spec || {})}::jsonb,
         ${JSON.stringify(bestItem.metadata || {})}::jsonb,
+        ${bestItem.body}, ${bestItem.summary_si || ""}, ${bestItem.summary_si ? "teacher" : "original"},
+        ${bestItem.discussion_prompt || ""}, ${bestItem.code},
         true, 'academy', ${bestItem.topic}, 'both',
         ${bestItem.title}, ${bestItem.body},
-        'Integral Academy Library', 'Integral Academy Editorial',
+        ${bestItem.external_url || ""},
+        ${bestItem.publisher || "Integral Academy Library"},
+        ${bestItem.publisher || "Integral Academy Editorial"},
         true, true
       )
       returning id, created
@@ -911,100 +1067,110 @@ export async function publishEvergreenFallbackBatch(sql, { count = 3, publisherI
  * 2) Refreshes due active sources respecting per-tier intervals & retry backoff.
  * 3) Falls back to balanced evergreen posts only if daily target still has remaining slots.
  */
+let schedulerTickActive = false;
+
 export async function runDiscoverySchedulerTick(
   sql,
   { force = false, fallbackBatchSize = 2, skipExternalRefresh = false, timeoutMs = 7000, fetchImpl = globalThis.fetch } = {},
 ) {
-  await sql`insert into discovery_automation_config(id) values(1) on conflict do nothing`;
-  const [cfg] = await sql`select * from discovery_automation_config where id = 1`;
-  if (!cfg) return { ok: false, skipped: "no_config" };
-  if (!cfg.automation_enabled && !force) {
-    return { ok: true, skipped: "automation_disabled" };
+  if (schedulerTickActive && !force) {
+    return { ok: true, skipped: "already_running" };
   }
+  schedulerTickActive = true;
+  try {
+    await sql`insert into discovery_automation_config(id) values(1) on conflict do nothing`;
+    const [cfg] = await sql`select * from discovery_automation_config where id = 1`;
+    if (!cfg) return { ok: false, skipped: "no_config" };
+    if (!cfg.automation_enabled && !force) {
+      return { ok: true, skipped: "automation_disabled" };
+    }
 
-  const publisherId = await getAcademyPublisherId(sql);
-  if (!publisherId) return { ok: true, skipped: "no_publisher" };
+    const publisherId = await getAcademyPublisherId(sql);
+    if (!publisherId) return { ok: true, skipped: "no_publisher" };
 
-  // 1. Publish due teacher-scheduled discovery items
-  const dueScheduled = await sql`
-    select i.*, s.name as source_name, s.attribution as source_attribution, s.source_tier, s.subject_category as src_category
-    from math_discovery_item i
-    join math_discovery_source s on s.id = i.source_id
-    where i.status = 'pending'
-      and i.scheduled_for is not null
-      and i.scheduled_for <= now()
-    order by i.scheduled_for asc
-    limit 10
-  `;
-  let scheduledPublished = 0;
-  for (const item of dueScheduled) {
-    await autoPublishDiscoveryItem(
-      sql,
-      item,
-      { name: item.source_name, attribution: item.source_attribution, source_tier: item.source_tier, subject_category: item.src_category },
-      publisherId,
-    );
-    scheduledPublished += 1;
-  }
-
-  // 2. Refresh due active sources (respecting per-tier intervals and backoff)
-  const importResults = [];
-  if (!skipExternalRefresh) {
-    const activeSources = await sql`
-      select * from math_discovery_source
-      where active = true
-        and coalesce(policy, 'teacher_approval') <> 'disabled'
-        and kind <> 'link_curated'
-      order by coalesce(last_fetched_at, '1970-01-01'::timestamptz) asc, id asc
+    // 1. Publish due teacher-scheduled discovery items
+    const dueScheduled = await sql`
+      select i.*, s.name as source_name, s.attribution as source_attribution, s.source_tier, s.subject_category as src_category
+      from math_discovery_item i
+      join math_discovery_source s on s.id = i.source_id
+      where i.status = 'pending'
+        and i.scheduled_for is not null
+        and i.scheduled_for <= now()
+      order by i.scheduled_for asc
+      limit 10
     `;
-    const nowMs = Date.now();
-    // Staggered refresh: process up to 6 due sources per cycle to stay polite to external hosts
-    let processed = 0;
-    for (const src of activeSources) {
-      if (!force && src.backoff_until && new Date(src.backoff_until).getTime() > nowMs) continue;
-      const tierDefault =
-        src.source_tier === "scholarship"
-          ? cfg.scholarship_interval_minutes
-          : src.source_tier === "university_ranking"
-            ? cfg.ranking_interval_minutes
-            : src.source_tier === "video"
-              ? cfg.video_interval_minutes || 45
-              : cfg.news_interval_minutes;
-      const intervalMin = Math.max(5, Number(src.refresh_interval_minutes || tierDefault || 20));
-      const lastMs = src.last_fetched_at ? new Date(src.last_fetched_at).getTime() : 0;
-      if (force || nowMs - lastMs >= intervalMin * 60_000) {
-        const res = await importDiscoverySources(sql, {
-          sourceId: src.id,
-          timeoutMs,
-          fetchImpl,
-          triggerType: "scheduler",
-        });
-        importResults.push(...res.results);
-        processed += 1;
-        if (!force && processed >= 6) break;
+    let scheduledPublished = 0;
+    for (const item of dueScheduled) {
+      await autoPublishDiscoveryItem(
+        sql,
+        item,
+        { name: item.source_name, attribution: item.source_attribution, source_tier: item.source_tier, subject_category: item.src_category },
+        publisherId,
+      );
+      scheduledPublished += 1;
+    }
+
+    // 2. Refresh due active sources (respecting per-tier intervals and backoff)
+    const importResults = [];
+    if (!skipExternalRefresh) {
+      const activeSources = await sql`
+        select * from math_discovery_source
+        where active = true
+          and coalesce(policy, 'teacher_approval') <> 'disabled'
+          and kind <> 'link_curated'
+        order by coalesce(last_fetched_at, '1970-01-01'::timestamptz) asc, id asc
+      `;
+      const nowMs = Date.now();
+      // Staggered refresh: process up to 6 due sources per cycle to stay polite to external hosts
+      let processed = 0;
+      for (const src of activeSources) {
+        if (!force && src.backoff_until && new Date(src.backoff_until).getTime() > nowMs) continue;
+        const tierDefault =
+          src.source_tier === "scholarship"
+            ? cfg.scholarship_interval_minutes
+            : src.source_tier === "university_ranking"
+              ? cfg.ranking_interval_minutes
+              : src.source_tier === "video"
+                ? cfg.video_interval_minutes || 45
+                : cfg.news_interval_minutes;
+        const intervalMin = Math.max(5, Number(src.refresh_interval_minutes || tierDefault || 20));
+        const lastMs = src.last_fetched_at ? new Date(src.last_fetched_at).getTime() : 0;
+        if (force || nowMs - lastMs >= intervalMin * 60_000) {
+          const res = await importDiscoverySources(sql, {
+            sourceId: src.id,
+            timeoutMs,
+            fetchImpl,
+            triggerType: "scheduler",
+          });
+          importResults.push(...res.results);
+          processed += 1;
+          if (!force && processed >= 6) break;
+        }
       }
     }
+
+    // 3. Fill remaining daily Asia/Colombo target with balanced evergreen fallback if needed
+    const publishedToday = await countCuratedPublishedTodayColombo(sql);
+    const remainingToday = Math.max(0, Number(cfg.daily_post_target || 16) - publishedToday);
+    const toFallback = Math.min(remainingToday, Math.max(0, fallbackBatchSize));
+    const fallback =
+      toFallback > 0
+        ? await publishEvergreenFallbackBatch(sql, { count: toFallback, publisherId })
+        : { ok: true, published: [] };
+
+    await sql`update discovery_automation_config set last_scheduler_run_at = now() where id = 1`;
+
+    return {
+      ok: true,
+      scheduled_published: scheduledPublished,
+      import_results: importResults,
+      evergreen_published: fallback.published,
+      published_today: publishedToday + fallback.published.length,
+      daily_target: Number(cfg.daily_post_target || 16),
+    };
+  } finally {
+    schedulerTickActive = false;
   }
-
-  // 3. Fill remaining daily Asia/Colombo target with balanced evergreen fallback if needed
-  const publishedToday = await countCuratedPublishedTodayColombo(sql);
-  const remainingToday = Math.max(0, Number(cfg.daily_post_target || 15) - publishedToday);
-  const toFallback = Math.min(remainingToday, Math.max(0, fallbackBatchSize));
-  const fallback =
-    toFallback > 0
-      ? await publishEvergreenFallbackBatch(sql, { count: toFallback, publisherId })
-      : { ok: true, published: [] };
-
-  await sql`update discovery_automation_config set last_scheduler_run_at = now() where id = 1`;
-
-  return {
-    ok: true,
-    scheduled_published: scheduledPublished,
-    import_results: importResults,
-    evergreen_published: fallback.published,
-    published_today: publishedToday + fallback.published.length,
-    daily_target: Number(cfg.daily_post_target || 15),
-  };
 }
 
 // Guarded background scheduled refresh worker (runs autonomously without admin opening dashboard!)
@@ -1147,7 +1313,7 @@ export async function discoveryAdminAction(sql, action, b, user) {
       logs,
       presets: VERIFIED_SOURCE_PRESETS,
       evergreen_stats: {
-        total_library: EVERGREEN_EDUCATIONAL_LIBRARY.length,
+        total_library: EVERGREEN_EDUCATIONAL_LIBRARY.length + SCIENTIFIC_ARTICLES_CATALOG.length,
         published_unique: Number(usedRows[0]?.n || 0),
         published_today_colombo: publishedToday,
       },

@@ -127,7 +127,9 @@ const CATEGORY_LABELS: { key: string; label: string }[] = [
   { key: "applied_maths", label: "Applied Maths" },
   { key: "physics", label: "Physics" },
   { key: "chemistry", label: "Chemistry" },
-  { key: "science_engineering", label: "Science & Eng" },
+  { key: "ai_cs", label: "AI & CS" },
+  { key: "math_research", label: "Math Research & Millennium" },
+  { key: "science_engineering", label: "Science, Eng & Nobel" },
   { key: "universities_scholarships", label: "Uni & Scholarships" },
   { key: "financial_maths", label: "Financial Maths" },
   { key: "study_careers", label: "Study & Careers" },
@@ -146,28 +148,30 @@ export function AdminDiscoveryDesk({
   const [items, setItems] = useState<DiscoveryItem[]>([]);
   const [logs, setLogs] = useState<ImportLogRow[]>([]);
   const [evergreenStats, setEvergreenStats] = useState({
-    total_library: 64,
+    total_library: 106,
     published_unique: 0,
     published_today_colombo: 0,
   });
   const [diagnostics, setDiagnostics] = useState<DiscoveryDiagnostics | null>(null);
   const [config, setConfig] = useState<AutomationConfig>({
     automation_enabled: true,
-    daily_post_target: 15,
+    daily_post_target: 16,
     news_interval_minutes: 20,
     video_interval_minutes: 45,
     scholarship_interval_minutes: 360,
     ranking_interval_minutes: 1440,
     exploration_pct: 15,
     category_weights: {
-      pure_maths: 25,
-      applied_maths: 25,
+      pure_maths: 15,
+      applied_maths: 15,
       physics: 15,
       chemistry: 10,
+      ai_cs: 15,
+      math_research: 10,
       science_engineering: 10,
       universities_scholarships: 5,
       financial_maths: 5,
-      study_careers: 5,
+      study_careers: 0,
     },
     media_weights: {
       photo_story: 30,
