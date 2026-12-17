@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
+  Image,
   Linking,
   Pressable,
   RefreshControl,
@@ -52,21 +53,25 @@ export function FeedScreen({
   const [composerOpen, setComposerOpen] = useState(false);
   const [activeThreadPostId, setActiveThreadPostId] = useState<number | null>(null);
   const [whyOpenId, setWhyOpenId] = useState<number | null>(null);
+  const [revealedGuessIds, setRevealedGuessIds] = useState<Record<number, boolean>>({});
   const [dataSaver, setDataSaver] = useState(true);
   const [newPostsCount, setNewPostsCount] = useState(0);
   const [searchQ, setSearchQ] = useState("");
   const [searchResults, setSearchResults] = useState<MobileStudentSearchItem[]>([]);
   const lastServerTimeRef = useRef<string>(new Date().toISOString());
+  const refreshNonceRef = useRef<number>(0);
 
   const load = useCallback(
-    async (cursor = "0", append = false) => {
+    async (cursor = "0", append = false, manualRefresh = false) => {
       setError("");
       if (append) setLoadingMore(true);
       else setLoading(true);
+      if (manualRefresh) refreshNonceRef.current += 1;
       try {
         const sort = tab === "for_you" ? "recommended" : "latest";
+        const nonceParam = refreshNonceRef.current > 0 ? `&refresh_nonce=${refreshNonceRef.current}` : "";
         const [f, lb] = await Promise.all([
-          apiCall<FeedData>(apiUrl, `feed?tab=${tab}&sort=${sort}&limit=15&cursor=${cursor}`, token),
+          apiCall<FeedData>(apiUrl, `feed?tab=${tab}&sort=${sort}&limit=15&cursor=${cursor}${nonceParam}`, token),
           append ? Promise.resolve(null) : apiCall<LeaderboardData>(apiUrl, "leaderboard", token),
         ]);
         setEligibleBatches(f.eligible_batches || []);
@@ -204,7 +209,9 @@ export function FeedScreen({
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.bg }}
       contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load("0", false)} tintColor={palette.primary} />}
+      refreshControl={
+        <RefreshControl refreshing={loading} onRefresh={() => void load("0", false, true)} tintColor={palette.primary} />
+      }
     >
       {/* Compact Top 3 Strip */}
       {activeBoard && (
@@ -418,8 +425,88 @@ export function FeedScreen({
               {formatMathPreview(post.title)}
             </Text>
             <Text style={{ color: palette.text, fontSize: 13.5, lineHeight: 20, marginTop: 6 }}>
-              {formatMathPreview(post.body)}
+              {formatMathPreview(
+                lang === "si" && post.summary_si ? post.summary_si : post.summary_en || post.body,
+              )}
             </Text>
+
+            {/* Cached Real-World Photograph or YouTube Video Card */}
+            {post.external_youtube_id ? (
+              <Pressable
+                onPress={() => post.external_url && void Linking.openURL(post.external_url)}
+                style={[styles.mediaFrame, { borderColor: palette.border, backgroundColor: "#020617" }]}
+              >
+                <Image
+                  source={{
+                    uri: post.cached_media_url
+                      ? `${apiUrl}${post.cached_media_url}`
+                      : `https://i.ytimg.com/vi/${post.external_youtube_id}/hqdefault.jpg`,
+                    headers: post.cached_media_url ? { Authorization: `Bearer ${token}` } : undefined,
+                  }}
+                  style={styles.photoImg}
+                  resizeMode="cover"
+                />
+                <View style={styles.videoBadge}>
+                  <Text style={{ color: "#fff", fontWeight: "800", fontSize: 11.5 }}>
+                    ▶ {w("Watch Educational Video", "අධ්‍යාපනික වීඩියෝව නරඹන්න")}
+                  </Text>
+                </View>
+              </Pressable>
+            ) : post.cached_media_url ? (
+              <View style={{ marginTop: 10 }}>
+                <View style={[styles.mediaFrame, { borderColor: palette.border, backgroundColor: palette.bgSoft }]}>
+                  <Image
+                    source={{
+                      uri: `${apiUrl}${post.cached_media_url}`,
+                      headers: { Authorization: `Bearer ${token}` },
+                    }}
+                    style={styles.photoImg}
+                    resizeMode="cover"
+                  />
+                </View>
+                {post.media_credit?.attribution_text ? (
+                  <Text style={{ color: palette.muted, fontSize: 10.5, marginTop: 4 }}>
+                    {post.media_credit.is_illustrative ? `${w("Illustrative photo", "නිදර්ශන ඡායාරූපය")} · ` : ""}
+                    {post.media_credit.attribution_text}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            {/* Interactive "Guess Before You Read" Reveal */}
+            {post.guess_prompt && post.guess_reveal ? (
+              <View style={[styles.whyBox, { backgroundColor: palette.bgSoft, borderColor: palette.warm }]}>
+                <Text style={{ color: palette.warm, fontWeight: "700", fontSize: 12 }}>
+                  {formatMathPreview(post.guess_prompt)}
+                </Text>
+                <Pressable
+                  onPress={() =>
+                    setRevealedGuessIds((prev) => ({ ...prev, [post.id]: !prev[post.id] }))
+                  }
+                  style={{ marginTop: 6 }}
+                >
+                  <Text style={{ color: palette.primary, fontWeight: "800", fontSize: 12 }}>
+                    {revealedGuessIds[post.id]
+                      ? w("Hide explanation", "සඟවන්න")
+                      : w("Reveal explanation →", "පැහැදිලි කිරීම බලන්න →")}
+                  </Text>
+                </Pressable>
+                {revealedGuessIds[post.id] ? (
+                  <Text style={{ color: palette.text, fontSize: 12.5, lineHeight: 19, marginTop: 6 }}>
+                    {formatMathPreview(post.guess_reveal)}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            {/* Compact Source Attribution Link */}
+            {post.external_url ? (
+              <Pressable onPress={() => void Linking.openURL(post.external_url!)} style={{ marginTop: 8 }}>
+                <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700" }}>
+                  ↗ {post.external_source_name || w("Original source", "මුල් ලිපිය")}
+                </Text>
+              </Pressable>
+            ) : null}
 
             {post.has_media && (
               <PostMediaView
@@ -538,6 +625,17 @@ const styles = StyleSheet.create({
   sortPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
   newPostsPill: { alignSelf: "center", borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 },
   cardTitle: { fontSize: 16, fontWeight: "800", lineHeight: 22 },
+  mediaFrame: { marginTop: 10, borderWidth: 1, borderRadius: 14, overflow: "hidden", position: "relative" },
+  photoImg: { width: "100%", height: 210 },
+  videoBadge: {
+    position: "absolute",
+    bottom: 10,
+    left: 10,
+    backgroundColor: "rgba(2,6,23,0.82)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
   whyBox: { borderWidth: 1, borderRadius: 12, padding: 10, marginTop: 8 },
   pollOption: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 },
   footerBar: {

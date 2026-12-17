@@ -74,12 +74,39 @@ type AutomationConfig = {
   automation_enabled: boolean;
   daily_post_target: number;
   news_interval_minutes: number;
+  video_interval_minutes?: number;
   scholarship_interval_minutes: number;
   ranking_interval_minutes: number;
   exploration_pct: number;
   category_weights: Record<string, number>;
+  media_weights?: Record<string, number>;
   last_scheduler_run_at?: string | null;
 };
+
+type DiscoveryDiagnostics = {
+  total_imported: number;
+  published_articles: number;
+  pending_approval: number;
+  articles_with_photos: number;
+  available_video_embeds: number;
+  evergreen_posts: number;
+  failed_media_retrievals: number;
+  duplicates_skipped: number;
+  expired_opportunities: number;
+  automation_enabled: boolean;
+  working_sources: number;
+  failed_sources: number;
+};
+
+const MEDIA_WEIGHT_LABELS: { key: string; label: string }[] = [
+  { key: "photo_story", label: "Real Photos & Stories" },
+  { key: "video", label: "Educational Videos" },
+  { key: "science_news", label: "Recent Science News" },
+  { key: "problem_poll", label: "Problems & Polls" },
+  { key: "math_diagram", label: "Math Diagrams" },
+  { key: "university_scholarship", label: "Uni & Scholarships" },
+  { key: "financial_math", label: "Financial Maths" },
+];
 
 type ImportLogRow = {
   id: number;
@@ -123,10 +150,12 @@ export function AdminDiscoveryDesk({
     published_unique: 0,
     published_today_colombo: 0,
   });
+  const [diagnostics, setDiagnostics] = useState<DiscoveryDiagnostics | null>(null);
   const [config, setConfig] = useState<AutomationConfig>({
     automation_enabled: true,
-    daily_post_target: 10,
+    daily_post_target: 15,
     news_interval_minutes: 20,
+    video_interval_minutes: 45,
     scholarship_interval_minutes: 360,
     ranking_interval_minutes: 1440,
     exploration_pct: 15,
@@ -139,6 +168,15 @@ export function AdminDiscoveryDesk({
       universities_scholarships: 5,
       financial_maths: 5,
       study_careers: 5,
+    },
+    media_weights: {
+      photo_story: 30,
+      video: 20,
+      science_news: 15,
+      problem_poll: 15,
+      math_diagram: 10,
+      university_scholarship: 5,
+      financial_math: 5,
     },
   });
   const [filter, setFilter] = useState<"pending" | "approved" | "dismissed" | "withdrawn" | "all">("pending");
@@ -160,12 +198,14 @@ export function AdminDiscoveryDesk({
         config?: AutomationConfig;
         logs?: ImportLogRow[];
         evergreen_stats?: { total_library: number; published_unique: number; published_today_colombo: number };
+        diagnostics?: DiscoveryDiagnostics;
       }>("admin-discovery-data");
       setSources(res.sources || []);
       setItems(res.items || []);
-      if (res.config) setConfig(res.config);
+      if (res.config) setConfig((prev) => ({ ...prev, ...res.config }));
       if (res.logs) setLogs(res.logs);
       if (res.evergreen_stats) setEvergreenStats(res.evergreen_stats);
+      if (res.diagnostics) setDiagnostics(res.diagnostics);
     } catch {
       // ignore
     }
@@ -365,28 +405,45 @@ export function AdminDiscoveryDesk({
         </div>
       </div>
 
-      {/* Live Status Strip */}
-      <div className="grid gap-2.5 sm:grid-cols-4">
+      {/* Live Diagnostics Strip */}
+      <div className="grid gap-2.5 sm:grid-cols-4 lg:grid-cols-5">
         <div className="rounded-2xl border border-border bg-secondary/25 px-3.5 py-2.5 text-xs">
-          <span className="text-muted-foreground">{w("Colombo Today", "අද පළ කළ")}</span>
+          <span className="text-muted-foreground">{w("Published / Photos", "පළ කළ / ඡායාරූප")}</span>
           <p className="!m-0 mt-0.5 text-base font-bold text-foreground">
-            {evergreenStats.published_today_colombo} / {config.daily_post_target}
+            {diagnostics?.published_articles ?? evergreenStats.published_today_colombo} ·{" "}
+            <span className="text-primary">{diagnostics?.articles_with_photos ?? 0} img</span>
           </p>
         </div>
         <div className="rounded-2xl border border-border bg-secondary/25 px-3.5 py-2.5 text-xs">
-          <span className="text-muted-foreground">{w("Evergreen Library", "සදාකාලික පුස්තකාලය")}</span>
-          <p className="!m-0 mt-0.5 text-base font-bold text-primary">
-            {evergreenStats.published_unique} / {evergreenStats.total_library}
+          <span className="text-muted-foreground">{w("Video Embeds", "වීඩියෝ")}</span>
+          <p className="!m-0 mt-0.5 text-base font-bold text-emerald-600">
+            {diagnostics?.available_video_embeds ?? 0}
           </p>
         </div>
         <div className="rounded-2xl border border-border bg-secondary/25 px-3.5 py-2.5 text-xs">
-          <span className="text-muted-foreground">{w("Configured Sources", "මූලාශ්‍ර")}</span>
-          <p className="!m-0 mt-0.5 text-base font-bold text-foreground">{sources.length}</p>
+          <span className="text-muted-foreground">{w("Sources (OK / Err)", "මූලාශ්‍ර")}</span>
+          <p className="!m-0 mt-0.5 text-base font-bold text-foreground">
+            {sources.length}{" "}
+            <span className="text-xs font-semibold text-emerald-600">({diagnostics?.working_sources ?? 0} ok</span>
+            {diagnostics && diagnostics.failed_sources > 0 ? (
+              <span className="text-xs font-semibold text-destructive"> / {diagnostics.failed_sources} err)</span>
+            ) : (
+              <span className="text-xs font-semibold text-emerald-600">)</span>
+            )}
+          </p>
         </div>
         <div className="rounded-2xl border border-border bg-secondary/25 px-3.5 py-2.5 text-xs">
-          <span className="text-muted-foreground">{w("Pending Review", "සමාලෝචනයට")}</span>
+          <span className="text-muted-foreground">{w("Pending / Dups", "සමාලෝචන / අනුපිටපත්")}</span>
           <p className="!m-0 mt-0.5 text-base font-bold text-amber-600">
-            {items.filter((i) => i.status === "pending").length}
+            {diagnostics?.pending_approval ?? items.filter((i) => i.status === "pending").length} ·{" "}
+            <span className="text-xs text-muted-foreground">{diagnostics?.duplicates_skipped ?? 0} dup</span>
+          </p>
+        </div>
+        <div className="rounded-2xl border border-border bg-secondary/25 px-3.5 py-2.5 text-xs">
+          <span className="text-muted-foreground">{w("Media Fail / Expired", "දෝෂ / කල් ඉකුත්")}</span>
+          <p className="!m-0 mt-0.5 text-base font-bold text-foreground">
+            {diagnostics?.failed_media_retrievals ?? 0} ·{" "}
+            <span className="text-xs text-muted-foreground">{diagnostics?.expired_opportunities ?? 0} exp</span>
           </p>
         </div>
       </div>
@@ -843,6 +900,38 @@ export function AdminDiscoveryDesk({
                       setConfig((c) => ({
                         ...c,
                         category_weights: { ...c.category_weights, [cat.key]: Number(e.target.value) },
+                      }))
+                    }
+                    className="mt-1"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <strong className="text-foreground">
+                {w("Target Media-Format Distribution (%)", "මාධ්‍ය ආකෘති ව්‍යාප්තිය (%)")}
+              </strong>
+              <span className="font-bold text-primary">
+                Total:{" "}
+                {Object.values(config.media_weights || {}).reduce((a, b) => a + Number(b || 0), 0)}%
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-4">
+              {MEDIA_WEIGHT_LABELS.map((mf) => (
+                <label key={mf.key} className="!m-0 rounded-xl border border-border bg-card p-2.5">
+                  <span className="block font-semibold text-foreground">{mf.label}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={config.media_weights?.[mf.key] ?? 0}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        media_weights: { ...(c.media_weights || {}), [mf.key]: Number(e.target.value) },
                       }))
                     }
                     className="mt-1"

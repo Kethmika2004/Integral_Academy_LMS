@@ -161,6 +161,22 @@ export type CommunityPost = {
   why_factors?: string[];
   content_format?: string;
   subject_category?: string;
+  media_format?: string;
+  cached_media_id?: number | null;
+  cached_media_url?: string;
+  external_youtube_id?: string;
+  media_credit?: {
+    photographer?: string;
+    publisher?: string;
+    license?: string;
+    attribution_text?: string;
+    is_illustrative?: boolean;
+  };
+  summary_en?: string;
+  summary_si?: string;
+  discussion_prompt?: string;
+  guess_prompt?: string;
+  guess_reveal?: string;
   is_evergreen?: boolean;
   pinned?: boolean;
   poll?: {
