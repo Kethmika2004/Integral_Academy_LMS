@@ -2,7 +2,9 @@ import { database } from "./local.mjs";
 import { accountAction, Problem, requireValue, viewer } from "./accounts.mjs";
 import { school } from "./enrollment.mjs";
 import { papersAction, servePaperFile, serveProfileImage } from "./papers.mjs";
-import { communityAction, publicPostView, servePostMedia } from "./community.mjs";
+import { hasPaperBatchAccess } from "./papers.mjs";
+import { communityAction, publicPostView, servePostMedia, serveReplyMedia } from "./community.mjs";
+import { createFeedSseResponse } from "./feed-events.mjs";
 import { messagingAction } from "./messaging.mjs";
 import { startPushDeliveryWorker, stopPushDeliveryWorker } from "./push-worker.mjs";
 import {
@@ -136,16 +138,23 @@ const assessmentPostActions = [
   "assignment-grade",
   "assignment-publish-results",
 ];
-const communityGetActions = ["feed", "admin-community-data"];
+const communityGetActions = ["feed", "feed-check", "admin-community-data"];
 const communityPostActions = [
   "post-create",
   "post-edit",
+  "post-delete",
+  "post-pin",
+  "poll-vote",
   "reply-create",
   "reply-edit",
+  "reply-delete",
+  "reply-react",
+  "reply-accept",
   "reply-endorse",
   "react",
   "bookmark",
   "report",
+  "feed-signal",
   "moderate",
 ];
 const messagingGetActions = [
@@ -173,6 +182,10 @@ const discoveryPostActions = [
   "discovery-source-save",
   "discovery-import",
   "discovery-review",
+  "discovery-config-save",
+  "discovery-scheduler-run",
+  "discovery-seed-presets",
+  "discovery-curate-link",
 ];
 const publicContentGetActions = ["admin-public-content"];
 const publicContentPostActions = [
@@ -260,7 +273,13 @@ export async function api(req) {
       if (action.startsWith("post-media/")) {
         return await servePostMedia(sql, action, req, a, cache);
       }
+      if (action.startsWith("reply-media/")) {
+        return await serveReplyMedia(sql, action.slice("reply-media/".length), a, cache);
+      }
       requireValue(a, 401, "credentials");
+      if (action === "feed-stream") {
+        return createFeedSseResponse(sql, req, a, hasPaperBatchAccess);
+      }
       if (action.startsWith("slip/")) {
         const raw = action.slice(5);
         requireValue(/^\d{1,9}$/.test(raw));
@@ -349,7 +368,7 @@ export async function api(req) {
       ? 24000000
       : ["post-create", "enrollment-submit", "enrollment-replace", "class-forum-post-create"].includes(action)
         ? 12000000
-        : ["enroll", "replace", "profile-image-upload", "public-content-asset", "quiz-save-full", "quiz-attempt-autosave", "quiz-attempt-submit"].includes(action)
+        : ["enroll", "replace", "profile-image-upload", "public-content-asset", "quiz-save-full", "quiz-attempt-autosave", "quiz-attempt-submit", "reply-create"].includes(action)
           ? 2850000
           : ["marks-csv-preview", "marks-csv-commit", "public-content-draft"].includes(action)
             ? 600000

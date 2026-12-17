@@ -86,6 +86,12 @@ export const TABLE_ORDER = [
   "quiz_audit_log",
   "assignment",
   "assignment_submission",
+  "community_reply_reaction",
+  "community_poll_vote",
+  "feed_preference_signal",
+  "discovery_automation_config",
+  "discovery_import_log",
+  "evergreen_library_usage",
 ];
 
 function serializeValue(val) {

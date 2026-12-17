@@ -1,6 +1,11 @@
 import { Problem, requireValue, text } from "./accounts.mjs";
 import { parseYouTubeId } from "./enrollment.mjs";
 import { hasPaperBatchAccess, profileImageBytes } from "./papers.mjs";
+import { emitFeedEvent } from "./feed-events.mjs";
+import { CONTENT_FORMATS, SUBJECT_CATEGORIES } from "./educational-library.mjs";
+
+const VALID_SUBJECT_CATEGORIES = new Set(SUBJECT_CATEGORIES.map((c) => c.key));
+const VALID_CONTENT_FORMATS = new Set(CONTENT_FORMATS);
 
 const posId = (v) => {
   const n = Number(v);
@@ -148,6 +153,48 @@ export async function servePostMedia(sql, action, req, user, cacheHeaders) {
   });
 }
 
+export async function serveReplyMedia(sql, rawId, user, cacheHeaders) {
+  requireValue(/^\d{1,9}$/.test(rawId), 400, "invalid");
+  const replyId = Number(rawId);
+  const [row] = await sql`
+    select r.id, r.media_bytes, r.media_mime, r.status as reply_status,
+           p.audience, p.paper_batch, p.status as post_status
+    from community_reply r
+    join community_post p on p.id = r.post
+    where r.id = ${replyId}
+  `;
+  requireValue(row, 404, "missing");
+  const isAdmin = user && ["owner", "admin"].includes(user.role);
+  if (!isAdmin && row.reply_status !== "published") throw new Problem(404, "missing");
+  const allowed = await canViewPost(
+    sql,
+    { audience: row.audience, paper_batch: row.paper_batch, status: row.post_status },
+    user,
+  );
+  requireValue(allowed, user ? 403 : 401, user ? "denied" : "credentials");
+  requireValue(row.media_bytes && row.media_mime, 404, "missing");
+
+  const buf = Buffer.from(row.media_bytes);
+  return new Response(buf, {
+    headers: {
+      ...cacheHeaders,
+      "content-type": row.media_mime,
+      "content-length": String(buf.length),
+    },
+  });
+}
+
+function parseJsonObject(val) {
+  if (!val) return {};
+  if (typeof val === "object" && !Array.isArray(val)) return val;
+  try {
+    const parsed = JSON.parse(String(val));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 async function hydratePosts(sql, rawPosts, user) {
   if (!rawPosts.length) return [];
   const postIds = rawPosts.map((p) => p.id);
@@ -155,10 +202,13 @@ async function hydratePosts(sql, rawPosts, user) {
 
   const replies = await sql`
     select
-      r.id, r.post, r.author, r.body, r.language, r.is_worked_solution,
-      r.endorsed, r.endorsed_at, r.needs_re_review, r.status,
+      r.id, r.post, r.parent_reply_id, r.author, r.body, r.language, r.is_worked_solution,
+      r.endorsed, r.endorsed_at, r.accepted_solution, r.needs_re_review, r.status,
+      (r.media_bytes is not null) as has_media, r.media_mime,
       r.edited_by, r.edited_at, r.created, r.updated,
       a.name as author_name, a.role as author_role,
+      a.username as author_username, a.batch_label as author_batch_label,
+      (a.avatar_bytes is not null) as author_has_avatar,
       eb.login as endorsed_by_login,
       ed.role as edited_by_role
     from community_reply r
@@ -167,8 +217,31 @@ async function hydratePosts(sql, rawPosts, user) {
     left join account ed on ed.id = r.edited_by
     where r.post = any(${postIds})
       and (${Boolean(isAdmin)} or r.status = 'published')
-    order by r.endorsed desc, r.created asc, r.id asc
+    order by r.accepted_solution desc, r.endorsed desc, r.created asc, r.id asc
   `;
+
+  const replyIds = replies.map((r) => r.id);
+  const replyReactions = replyIds.length
+    ? await sql`
+        select reply_id, kind, count(*)::int as n,
+          bool_or(account = ${user ? user.id : -1}) as mine
+        from community_reply_reaction
+        where reply_id = any(${replyIds})
+        group by reply_id, kind
+      `
+    : [];
+
+  const replyReactMap = new Map();
+  for (const rr of replyReactions) {
+    if (!replyReactMap.has(rr.reply_id)) {
+      replyReactMap.set(rr.reply_id, {
+        like: { count: 0, mine: false },
+        helpful: { count: 0, mine: false },
+        insightful: { count: 0, mine: false },
+      });
+    }
+    replyReactMap.get(rr.reply_id)[rr.kind] = { count: Number(rr.n), mine: Boolean(rr.mine) };
+  }
 
   const reactions = await sql`
     select post, kind, count(*)::int as n,
@@ -177,6 +250,24 @@ async function hydratePosts(sql, rawPosts, user) {
     where post = any(${postIds})
     group by post, kind
   `;
+
+  const pollVotes = await sql`
+    select post_id, option_index, count(*)::int as n,
+      bool_or(account = ${user ? user.id : -1}) as mine
+    from community_poll_vote
+    where post_id = any(${postIds})
+    group by post_id, option_index
+  `;
+
+  const pollVoteMap = new Map();
+  for (const pv of pollVotes) {
+    if (!pollVoteMap.has(pv.post_id)) pollVoteMap.set(pv.post_id, []);
+    pollVoteMap.get(pv.post_id).push({
+      option_index: Number(pv.option_index),
+      count: Number(pv.n),
+      mine: Boolean(pv.mine),
+    });
+  }
 
   const bookmarks = user
     ? await sql`select post from community_bookmark where account = ${user.id} and post = any(${postIds})`
@@ -189,21 +280,34 @@ async function hydratePosts(sql, rawPosts, user) {
     replyMap.get(r.post).push({
       id: r.id,
       post: r.post,
+      parent_reply_id: r.parent_reply_id ? Number(r.parent_reply_id) : null,
+      author_id: String(r.author),
       author_name: r.author_name,
+      author_username: r.author_username || "",
+      author_batch_label: r.author_batch_label || "",
+      author_has_avatar: Boolean(r.author_has_avatar),
       author_role: r.author_role,
       is_mine: user ? String(r.author) === String(user.id) : false,
       body: r.body,
       language: r.language,
       is_worked_solution: Boolean(r.is_worked_solution),
       endorsed: Boolean(r.endorsed),
+      accepted_solution: Boolean(r.accepted_solution),
       endorsed_by_login: r.endorsed_by_login || null,
       endorsed_at: r.endorsed_at,
       needs_re_review: Boolean(r.needs_re_review),
+      has_media: Boolean(r.has_media),
+      media_mime: r.media_mime || "",
       status: r.status,
       staff_edited: Boolean(r.edited_by && r.edited_by_role !== "student"),
       edited_at: r.edited_at,
       created: r.created,
       updated: r.updated,
+      reactions: replyReactMap.get(r.id) || {
+        like: { count: 0, mine: false },
+        helpful: { count: 0, mine: false },
+        insightful: { count: 0, mine: false },
+      },
     });
   }
 
@@ -228,9 +332,41 @@ async function hydratePosts(sql, rawPosts, user) {
         youtubeId = "";
       }
     }
+    const meta = parseJsonObject(p.metadata);
+    const visualSpec = parseJsonObject(p.visual_spec);
+
+    // Build interactive poll summary if poll_options exist
+    let poll = null;
+    if (Array.isArray(meta.poll_options) && meta.poll_options.length >= 2) {
+      const voteRows = pollVoteMap.get(p.id) || [];
+      const totalVotes = voteRows.reduce((acc, v) => acc + v.count, 0);
+      let myVote = null;
+      const options = meta.poll_options.map((label, idx) => {
+        const found = voteRows.find((v) => v.option_index === idx);
+        const count = found ? found.count : 0;
+        if (found?.mine) myVote = idx;
+        return {
+          index: idx,
+          label: String(label),
+          votes: count,
+          pct: totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0,
+        };
+      });
+      poll = { options, total_votes: totalVotes, my_vote: myVote };
+    }
+
     return {
       id: p.id,
       kind: p.kind,
+      content_format: p.content_format || "discussion",
+      subject_category: p.subject_category || "pure_maths",
+      visual_spec: visualSpec,
+      metadata: meta,
+      poll,
+      source_published_at: p.source_published_at || null,
+      expires_at: p.expires_at || null,
+      is_evergreen: Boolean(p.is_evergreen),
+      pinned: Boolean(p.pinned),
       audience: p.audience,
       paper_batch: p.paper_batch,
       batch_title: p.batch_title || null,
@@ -294,77 +430,242 @@ async function hydratePosts(sql, rawPosts, user) {
   });
 }
 
-function rankRecommended(posts, batchTopics, trendingIds) {
+/**
+ * Explainable Personalized Recommendation Engine ("For You")
+ * - Combines batch relevance, syllabus/topic affinity, saved & interested history, freshness,
+ *   teacher endorsement, unanswered questions, educational quality, meaningful engagement,
+ *   unseen preference, and explicit negative feedback.
+ * - Enforces author/publisher diversity and topic diversity while reserving a controlled
+ *   exploration percentage for cross-subject discovery.
+ */
+function rankRecommended(
+  posts,
+  {
+    batchTopics,
+    trendingIds,
+    preferredTopics = new Set(),
+    preferredCategories = new Map(),
+    penalizedTopics = new Set(),
+    penalizedCategories = new Set(),
+    viewedIds = new Set(),
+    interestedIds = new Set(),
+    notInterestedIds = new Set(),
+    studentBatchLabel = "",
+    explorationPct = 15,
+  },
+) {
   const now = Date.now();
+  const isColdStart =
+    preferredTopics.size === 0 && preferredCategories.size === 0 && viewedIds.size === 0;
+
   const scored = posts.map((p) => {
     const ageHours = Math.max(0, (now - new Date(p.created).getTime()) / 3600000);
-    const freshness = Math.max(0, 40 - ageHours * 0.45);
-    const topicMatch =
-      p.topic && batchTopics.has(p.topic.toLowerCase()) ? 24 : 0;
-    const endorsedBoost = p.replies.some((r) => r.endorsed) ? 20 : 0;
-    const teacherBoost = p.source_verified && p.author_role !== "student" ? 16 : 0;
-    const unansweredBoost = p.kind === "question" && p.replies.length === 0 ? 18 : 0;
+    const freshness = Math.max(0, 38 - ageHours * 0.42);
+    const topicLower = (p.topic || "").toLowerCase();
+    const cat = p.subject_category || "pure_maths";
+
+    const pinnedBoost = p.pinned ? 45 : 0;
+    const topicMatch = topicLower && batchTopics.has(topicLower) ? 22 : 0;
+    const prefTopicBoost = topicLower && preferredTopics.has(topicLower) ? 18 : 0;
+    const prefCatScore = Math.min(18, (preferredCategories.get(cat) || 0) * 6);
+    const batchLabelMatch =
+      studentBatchLabel && p.author_batch_label && p.author_batch_label === studentBatchLabel ? 10 : 0;
+    const followBoost = p.author_follow_status === "following" ? 14 : 0;
+    const endorsedBoost = p.replies.some((r) => r.endorsed || r.accepted_solution) ? 20 : 0;
+    const teacherBoost = p.source_verified && p.author_role !== "student" ? 15 : 0;
+    const unansweredBoost =
+      (p.kind === "question" || p.content_format === "can_you_solve" || p.content_format === "math_puzzle") &&
+      p.replies.length === 0
+        ? 18
+        : 0;
     const challengeBoost = p.kind === "challenge" ? 14 : 0;
-    const reactionScore =
+    const visualQualityBoost =
+      p.has_media || (p.visual_spec && Object.keys(p.visual_spec).length > 0) ? 7 : 0;
+    const reactionScore = Math.min(
+      28,
       (p.reactions.like.count + p.reactions.insightful.count * 2 + p.reactions.helpful.count * 2) *
-      1.5;
+        1.5,
+    );
+    const unseenBoost = !viewedIds.has(p.id) ? 14 : -12;
+    const interestedBoost = interestedIds.has(p.id) ? 22 : 0;
+    const penalty =
+      (notInterestedIds.has(p.id) ? -45 : 0) +
+      (topicLower && penalizedTopics.has(topicLower) ? -24 : 0) +
+      (penalizedCategories.has(cat) ? -18 : 0);
+
+    // Cold-start anchor: prioritize Combined Mathematics (pure + applied) & fresh teacher posts
+    const coldStartBoost =
+      isColdStart && (cat === "pure_maths" || cat === "applied_maths") ? 12 : 0;
 
     const reasons = [];
-    if (trendingIds.has(p.id)) reasons.push("Trending in your batch");
-    if (p.source_badge) reasons.push(p.source_badge);
-    if (p.external_popularity_badge) reasons.push(p.external_popularity_badge);
-    if (topicMatch > 0) reasons.push("Matches your batch topic");
-    if (endorsedBoost > 0) reasons.push("Has teacher endorsed solution");
-    if (unansweredBoost > 0) reasons.push("Unanswered question");
-    if (teacherBoost > 0 && reasons.length === 0) reasons.push("Teacher verified");
-    if (reasons.length === 0) reasons.push("Fresh academy activity");
+    const factors = [];
+    if (p.pinned) {
+      reasons.push("Pinned by academy");
+      factors.push("Pinned announcement or featured study post");
+    }
+    if (trendingIds.has(p.id)) {
+      reasons.push("Trending in your batch");
+      factors.push("Active discussion among students in your batch this week");
+    }
+    if (p.source_badge) {
+      reasons.push(p.source_badge);
+      factors.push(`Verified educational source (${p.external_source_name})`);
+    }
+    if (p.external_popularity_badge) {
+      reasons.push(p.external_popularity_badge);
+      factors.push(`External editorial highlight: ${p.external_popularity_badge}`);
+    }
+    if (followBoost > 0) {
+      factors.push(`You follow ${p.author_name}`);
+    }
+    if (topicMatch > 0) {
+      reasons.push("Matches your batch topic");
+      factors.push(`Matches your batch syllabus topic (${p.topic})`);
+    }
+    if (prefTopicBoost > 0 || prefCatScore > 0) {
+      factors.push("Aligned with topics you saved or marked interested");
+    }
+    if (endorsedBoost > 0) {
+      reasons.push("Has teacher endorsed solution");
+      factors.push("Includes a teacher-endorsed or accepted mathematical solution");
+    }
+    if (unansweredBoost > 0) {
+      reasons.push("Unanswered question");
+      factors.push("Open mathematics question awaiting student solutions");
+    }
+    if (teacherBoost > 0 && reasons.length === 0) {
+      reasons.push("Teacher verified");
+      factors.push("Verified academy educational post");
+    }
+    if (isColdStart && coldStartBoost > 0) {
+      factors.push("Recommended for G.C.E. A/L Combined Mathematics starters");
+    }
+    if (!viewedIds.has(p.id)) {
+      factors.push("Unseen educational content prioritized");
+    }
+    if (reasons.length === 0) {
+      reasons.push("Fresh academy activity");
+      factors.push("Recent activity from Integral Academy");
+    }
+
+    const totalScore =
+      freshness +
+      pinnedBoost +
+      topicMatch +
+      prefTopicBoost +
+      prefCatScore +
+      batchLabelMatch +
+      followBoost +
+      endorsedBoost +
+      teacherBoost +
+      unansweredBoost +
+      challengeBoost +
+      visualQualityBoost +
+      reactionScore +
+      unseenBoost +
+      interestedBoost +
+      coldStartBoost +
+      penalty;
 
     return {
       post: {
         ...p,
         trending_in_batch: trendingIds.has(p.id),
         why_recommended: reasons.slice(0, 2).join(" · "),
+        why_factors: factors.slice(0, 4),
       },
-      score:
-        freshness +
-        topicMatch +
-        endorsedBoost +
-        teacherBoost +
-        unansweredBoost +
-        challengeBoost +
-        reactionScore,
+      score: totalScore,
+      isExplorationCandidate:
+        !isColdStart &&
+        cat !== "pure_maths" &&
+        cat !== "applied_maths" &&
+        !preferredCategories.has(cat) &&
+        !penalizedCategories.has(cat) &&
+        !notInterestedIds.has(p.id),
     };
   });
 
   scored.sort((a, b) => b.score - a.score);
 
-  // Author diversity cap: avoid >2 posts from the same author in a row / top slice
+  // Diversity & anti-dominance pass:
+  // 1) Avoid consecutive posts from same author/publisher where alternatives exist.
+  // 2) Cap any single publisher/author to <= 2 in the top slice and any single subject_category to <= 3 in top 8.
+  // 3) Weave controlled exploration posts (~explorationPct%) from fresh subjects so students broaden horizons.
   const ordered = [];
-  const deferred = [];
-  const authorCounts = new Map();
-  for (const item of scored) {
-    const count = authorCounts.get(item.post.author_id) || 0;
-    if (count < 2) {
-      ordered.push(item.post);
-      authorCounts.set(item.post.author_id, count + 1);
-    } else {
-      deferred.push(item.post);
+  const pool = [...scored];
+  const publisherCounts = new Map();
+  const categoryCounts = new Map();
+  const explorationEvery = explorationPct > 0 ? Math.max(4, Math.round(100 / Math.max(5, explorationPct))) : 999;
+
+  while (pool.length > 0) {
+    const last = ordered[ordered.length - 1];
+    const lastPub = last ? last.external_source_name || `author:${last.author_id}` : "";
+    const lastCat = last ? last.subject_category : "";
+
+    const wantExploration = ordered.length > 0 && ordered.length % explorationEvery === 0;
+    let pickIdx = -1;
+
+    if (wantExploration) {
+      pickIdx = pool.findIndex(
+        (item) =>
+          item.isExplorationCandidate &&
+          (item.post.external_source_name || `author:${item.post.author_id}`) !== lastPub,
+      );
+      if (pickIdx >= 0) {
+        pool[pickIdx].post.why_factors = [
+          "Broaden your horizons (controlled cross-subject exploration)",
+          ...pool[pickIdx].post.why_factors.slice(0, 3),
+        ];
+      }
     }
+
+    if (pickIdx < 0) {
+      pickIdx = pool.findIndex((item) => {
+        const pub = item.post.external_source_name || `author:${item.post.author_id}`;
+        const cat = item.post.subject_category || "pure_maths";
+        const pubCount = publisherCounts.get(pub) || 0;
+        const catCount = categoryCounts.get(cat) || 0;
+        const sameConsecutivePub = pub === lastPub && pool.length > 1;
+        const sameConsecutiveCat = cat === lastCat && ordered.length >= 2 && ordered[ordered.length - 2]?.subject_category === cat;
+        return !sameConsecutivePub && !sameConsecutiveCat && pubCount < 2 && (ordered.length >= 8 || catCount < 3);
+      });
+    }
+
+    if (pickIdx < 0) {
+      // Relaxed fallback: just avoid same consecutive publisher if possible
+      pickIdx = pool.findIndex((item) => {
+        const pub = item.post.external_source_name || `author:${item.post.author_id}`;
+        return pub !== lastPub;
+      });
+    }
+    if (pickIdx < 0) pickIdx = 0;
+
+    const [chosen] = pool.splice(pickIdx, 1);
+    const pub = chosen.post.external_source_name || `author:${chosen.post.author_id}`;
+    const cat = chosen.post.subject_category || "pure_maths";
+    publisherCounts.set(pub, (publisherCounts.get(pub) || 0) + 1);
+    categoryCounts.set(cat, (categoryCounts.get(cat) || 0) + 1);
+    ordered.push(chosen.post);
   }
-  return [...ordered, ...deferred];
+
+  return ordered;
 }
 
 export async function publicPostView(sql, params, user) {
   const postId = posId(params.id);
   const [post] = await sql`
     select
-      p.id, p.author, p.kind, p.audience, p.paper_batch, p.topic, p.language,
+      p.id, p.author, p.kind, p.content_format, p.subject_category, p.visual_spec,
+      p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
+      p.audience, p.paper_batch, p.topic, p.language,
       p.title, p.body, p.hint, p.solution,
       (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
       p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
       p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
       p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
       a.name as author_name, a.role as author_role,
+      a.username as author_username, a.batch_label as author_batch_label,
+      (a.avatar_bytes is not null) as author_has_avatar,
       ed.role as edited_by_role,
       pb.title as batch_title
     from community_post p
@@ -395,6 +696,11 @@ export async function publicPostView(sql, params, user) {
       post: {
         id: post.id,
         kind: post.kind,
+        content_format: post.content_format || "discussion",
+        subject_category: post.subject_category || "pure_maths",
+        visual_spec: parseJsonObject(post.visual_spec),
+        metadata: parseJsonObject(post.metadata),
+        is_evergreen: Boolean(post.is_evergreen),
         audience: post.audience,
         topic: post.topic,
         language: post.language,
@@ -440,14 +746,155 @@ export async function publicPostView(sql, params, user) {
   return { public_only: false, post: hydrated };
 }
 
+async function buildSidebar(sql, user, batchIds, hydratedAll) {
+  // 1. Trending topics (from currently visible published posts)
+  const topicMap = new Map();
+  for (const p of hydratedAll) {
+    const t = (p.topic || "").trim();
+    if (!t) continue;
+    const prev = topicMap.get(t) || { topic: t, count: 0, subject_category: p.subject_category };
+    prev.count += 1;
+    topicMap.set(t, prev);
+  }
+  const trendingTopics = [...topicMap.values()]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 6);
+
+  // 2. Suggested discussions (unanswered maths questions or teacher-endorsed solutions)
+  const suggestedDiscussions = hydratedAll
+    .filter(
+      (p) =>
+        p.kind === "question" ||
+        p.content_format === "can_you_solve" ||
+        p.content_format === "math_puzzle" ||
+        p.replies.some((r) => r.endorsed || r.accepted_solution),
+    )
+    .slice(0, 4)
+    .map((p) => ({
+      id: p.id,
+      title: p.title,
+      topic: p.topic,
+      reply_count: p.replies.length,
+      has_endorsed: p.replies.some((r) => r.endorsed || r.accepted_solution),
+      created: p.created,
+    }));
+
+  // 3. Upcoming assessments (quizzes & assignments for student's eligible months/batches)
+  let upcomingAssessments = [];
+  try {
+    const quizzes = await sql`
+      select q.id, q.title, q.topic, q.opens_at, q.closes_at, q.duration_minutes, 'quiz' as item_type
+      from quiz q
+      where q.published = true and coalesce(q.archived, false) = false
+        and coalesce(q.closed_manually, false) = false
+        and (q.closes_at is null or q.closes_at > now())
+        and (
+          q.paper_batch is null
+          or q.paper_batch = any(${batchIds})
+        )
+      order by coalesce(q.closes_at, q.opens_at, q.created_at) asc
+      limit 3
+    `;
+    const assignments = await sql`
+      select a.id, a.title, a.topic, a.deadline_at as closes_at, 'assignment' as item_type
+      from assignment a
+      where a.published = true
+        and (a.deadline_at is null or a.deadline_at > now())
+        and (
+          a.paper_batch is null
+          or a.paper_batch = any(${batchIds})
+        )
+      order by coalesce(a.deadline_at, a.created_at) asc
+      limit 3
+    `;
+    upcomingAssessments = [
+      ...quizzes.map((q) => ({
+        id: q.id,
+        type: "quiz",
+        title: q.title,
+        topic: q.topic || "Combined Mathematics",
+        due_at: q.closes_at || q.opens_at || null,
+        duration_minutes: Number(q.duration_minutes || 45),
+      })),
+      ...assignments.map((a) => ({
+        id: a.id,
+        type: "assignment",
+        title: a.title,
+        topic: a.topic || "Assignment",
+        due_at: a.closes_at || null,
+        duration_minutes: null,
+      })),
+    ].slice(0, 4);
+  } catch {
+    upcomingAssessments = [];
+  }
+
+  return {
+    upcoming_assessments: upcomingAssessments,
+    trending_topics: trendingTopics,
+    suggested_discussions: suggestedDiscussions,
+  };
+}
+
 export async function communityAction(sql, action, b, user) {
   const isAdmin = ["owner", "admin"].includes(user.role);
 
+  if (action === "feed-check") {
+    const sinceRaw = String(b.since || "").trim();
+    const sinceDate = sinceRaw ? new Date(sinceRaw) : new Date(Date.now() - 60_000);
+    const validSince = Number.isNaN(sinceDate.getTime()) ? new Date(Date.now() - 60_000) : sinceDate;
+    const batchIds = isAdmin ? [] : await studentBatchIds(sql, user.id);
+
+    const [row] = isAdmin
+      ? await sql`
+          select count(*)::int as n, max(created) as latest_at
+          from community_post
+          where status = 'published' and created > ${validSince.toISOString()}
+        `
+      : await sql`
+          select count(*)::int as n, max(p.created) as latest_at
+          from community_post p
+          where p.status = 'published'
+            and p.created > ${validSince.toISOString()}
+            and p.author <> ${user.id}
+            and (p.expires_at is null or p.expires_at > now())
+            and (
+              p.audience in ('public', 'academy')
+              or (p.audience = 'batch' and p.paper_batch = any(${batchIds}))
+            )
+            and not exists (
+              select 1 from feed_preference_signal s
+              where s.account = ${user.id} and s.post_id = p.id and s.signal = 'hide'
+            )
+        `;
+
+    return {
+      new_count: Number(row?.n || 0),
+      latest_at: row?.latest_at || new Date().toISOString(),
+      server_time: new Date().toISOString(),
+    };
+  }
+
   if (action === "feed") {
-    const sort = b.sort === "recommended" ? "recommended" : "latest";
+    // Support both new Sprint 01 `tab` (for_you|following|latest|problems|saved) and legacy `sort` + `filter`!
+    const rawTab = String(b.tab || "").toLowerCase();
+    let tab = rawTab;
+    if (!["for_you", "following", "latest", "problems", "saved"].includes(tab)) {
+      if (b.filter === "following") tab = "following";
+      else if (b.filter === "bookmarked") tab = "saved";
+      else if (b.filter === "challenges") tab = "problems";
+      else if (b.sort === "latest") tab = "latest";
+      else tab = "for_you";
+    }
+    const sort = tab === "for_you" || b.sort === "recommended" ? "recommended" : "latest";
     const filter = b.filter || "all";
+    const topicFilter = typeof b.topic === "string" ? b.topic.trim().toLowerCase() : "";
+    const categoryFilter = typeof b.category === "string" ? b.category.trim().toLowerCase() : "";
+    const cursorOffset = Math.max(0, Number.parseInt(String(b.cursor || "0"), 10) || 0);
+    const pageLimit = Math.max(5, Math.min(80, Number.parseInt(String(b.limit || "40"), 10) || 40));
+
     const eligibleBatches = isAdmin
-      ? (await sql`select id, title from paper_batch order by exam_year desc, id desc`)
+      ? await sql`select id, title from paper_batch order by exam_year desc, id desc`
       : await sql`
           select pb.id, pb.title
           from paper_batch pb
@@ -468,11 +915,13 @@ export async function communityAction(sql, action, b, user) {
         `;
     const batchIds = eligibleBatches.map((r) => Number(r.id));
 
-    // Apply audience and moderation filters BEFORE ranking!
+    // Apply audience, expiry, hidden-post, and moderation filters BEFORE ranking!
     const rawPosts = isAdmin
       ? await sql`
           select
-            p.id, p.author, p.kind, p.audience, p.paper_batch, p.topic, p.language,
+            p.id, p.author, p.kind, p.content_format, p.subject_category, p.visual_spec,
+            p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
+            p.audience, p.paper_batch, p.topic, p.language,
             p.title, p.body, p.hint, p.solution,
             (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
             p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
@@ -492,12 +941,15 @@ export async function communityAction(sql, action, b, user) {
           left join account ed on ed.id = p.edited_by
           left join paper_batch pb on pb.id = p.paper_batch
           where p.status = 'published'
-          order by p.created desc, p.id desc
-          limit 80
+            and (p.expires_at is null or p.expires_at > now())
+          order by p.pinned desc, p.created desc, p.id desc
+          limit 140
         `
       : await sql`
           select
-            p.id, p.author, p.kind, p.audience, p.paper_batch, p.topic, p.language,
+            p.id, p.author, p.kind, p.content_format, p.subject_category, p.visual_spec,
+            p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
+            p.audience, p.paper_batch, p.topic, p.language,
             p.title, p.body, p.hint, p.solution,
             (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
             p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
@@ -517,28 +969,50 @@ export async function communityAction(sql, action, b, user) {
           left join account ed on ed.id = p.edited_by
           left join paper_batch pb on pb.id = p.paper_batch
           where p.status = 'published'
+            and (p.expires_at is null or p.expires_at > now())
             and not exists (
               select 1 from student_block sb
               where (sb.blocker_id = ${user.id} and sb.blocked_id = p.author)
                  or (sb.blocker_id = p.author and sb.blocked_id = ${user.id})
             )
+            and not exists (
+              select 1 from feed_preference_signal fp
+              where fp.account = ${user.id} and fp.post_id = p.id and fp.signal = 'hide'
+            )
             and (
               p.audience in ('public', 'academy')
               or (p.audience = 'batch' and p.paper_batch = any(${batchIds}))
             )
-          order by p.created desc, p.id desc
-          limit 80
+          order by p.pinned desc, p.created desc, p.id desc
+          limit 140
         `;
 
-    let hydrated = await hydratePosts(sql, rawPosts, user);
-    if (filter === "following") {
+    const hydratedAll = await hydratePosts(sql, rawPosts, user);
+    let hydrated = hydratedAll;
+
+    if (tab === "following" || filter === "following") {
       hydrated = hydrated.filter((p) => p.author_follow_status === "following");
-    } else if (filter === "bookmarked") {
+    } else if (tab === "saved" || filter === "bookmarked") {
       hydrated = hydrated.filter((p) => p.bookmarked);
+    } else if (tab === "problems") {
+      hydrated = hydrated.filter(
+        (p) =>
+          p.kind === "question" ||
+          p.kind === "challenge" ||
+          p.kind === "solution" ||
+          ["can_you_solve", "math_puzzle", "common_mistake"].includes(p.content_format),
+      );
     } else if (filter === "challenges") {
       hydrated = hydrated.filter((p) => p.kind === "challenge");
     } else if (filter === "videos") {
       hydrated = hydrated.filter((p) => p.kind === "video" || p.kind === "curated");
+    }
+
+    if (topicFilter) {
+      hydrated = hydrated.filter((p) => (p.topic || "").toLowerCase().includes(topicFilter));
+    }
+    if (categoryFilter && VALID_SUBJECT_CATEGORIES.has(categoryFilter)) {
+      hydrated = hydrated.filter((p) => p.subject_category === categoryFilter);
     }
 
     // Trending in your batch: ONLY when >= 3 distinct students recently engaged on a batch post within 7 days!
@@ -571,33 +1045,145 @@ export async function communityAction(sql, action, b, user) {
       : [];
     const trendingIds = new Set(trendingRows.map((r) => Number(r.post_id)));
 
+    // Load student preference signals & automation exploration percentage for personalized ranking
+    const [signals, savedTopicsRows, cfgRows, viewerRow] = await Promise.all([
+      sql`
+        select post_id, topic, subject_category, signal
+        from feed_preference_signal
+        where account = ${user.id}
+        order by created_at desc
+        limit 250
+      `,
+      sql`
+        select p.topic, p.subject_category
+        from community_bookmark b
+        join community_post p on p.id = b.post
+        where b.account = ${user.id}
+        limit 60
+      `,
+      sql`select exploration_pct from discovery_automation_config where id = 1`,
+      sql`select batch_label, favorite_topics from account where id = ${user.id}`,
+    ]);
+
+    const preferredTopics = new Set();
+    const preferredCategories = new Map();
+    const penalizedTopics = new Set();
+    const penalizedCategories = new Set();
+    const viewedIds = new Set();
+    const interestedIds = new Set();
+    const notInterestedIds = new Set();
+
+    const favTopics = viewerRow[0]?.favorite_topics || "";
+    if (favTopics) {
+      for (const piece of String(favTopics).split(",")) {
+        const clean = piece.trim().toLowerCase();
+        if (clean) preferredTopics.add(clean);
+      }
+    }
+    for (const row of savedTopicsRows) {
+      if (row.topic) preferredTopics.add(String(row.topic).toLowerCase());
+      if (row.subject_category) {
+        preferredCategories.set(
+          row.subject_category,
+          (preferredCategories.get(row.subject_category) || 0) + 1,
+        );
+      }
+    }
+    for (const s of signals) {
+      if (s.signal === "viewed" && s.post_id) viewedIds.add(Number(s.post_id));
+      if (s.signal === "interested") {
+        if (s.post_id) interestedIds.add(Number(s.post_id));
+        if (s.topic) preferredTopics.add(String(s.topic).toLowerCase());
+        if (s.subject_category) {
+          preferredCategories.set(
+            s.subject_category,
+            (preferredCategories.get(s.subject_category) || 0) + 2,
+          );
+        }
+      }
+      if (s.signal === "not_interested" || s.signal === "fewer_like_this") {
+        if (s.post_id) notInterestedIds.add(Number(s.post_id));
+        if (s.topic) penalizedTopics.add(String(s.topic).toLowerCase());
+        if (s.subject_category) penalizedCategories.add(s.subject_category);
+      }
+    }
+
     const batchTopics = new Set(
-      hydrated
+      hydratedAll
         .filter((p) => p.paper_batch && batchIds.includes(p.paper_batch) && p.topic)
         .map((p) => p.topic.toLowerCase()),
     );
 
-    const posts =
-      sort === "recommended"
-        ? rankRecommended(hydrated, batchTopics, trendingIds)
+    const ranked =
+      tab === "for_you" && sort === "recommended"
+        ? rankRecommended(hydrated, {
+            batchTopics,
+            trendingIds,
+            preferredTopics,
+            preferredCategories,
+            penalizedTopics,
+            penalizedCategories,
+            viewedIds,
+            interestedIds,
+            notInterestedIds,
+            studentBatchLabel: viewerRow[0]?.batch_label || "",
+            explorationPct: Number(cfgRows[0]?.exploration_pct ?? 15),
+          })
         : hydrated.map((p) => ({
             ...p,
             trending_in_batch: trendingIds.has(p.id),
-            why_recommended: "",
+            why_recommended: p.pinned ? "Pinned by academy" : "",
+            why_factors: p.pinned ? ["Pinned announcement or featured study post"] : [],
           }));
 
+    const paged = ranked.slice(cursorOffset, cursorOffset + pageLimit);
+    const hasMore = cursorOffset + pageLimit < ranked.length;
+    const nextCursor = hasMore ? String(cursorOffset + pageLimit) : null;
+
+    const sidebar = cursorOffset === 0 ? await buildSidebar(sql, user, batchIds, hydratedAll) : undefined;
+
     return {
+      tab,
       sort,
       eligible_batches: eligibleBatches,
       trending_supported: trendingIds.size > 0,
-      posts,
+      posts: paged,
+      next_cursor: nextCursor,
+      has_more: hasMore,
+      total_available: ranked.length,
+      server_time: new Date().toISOString(),
+      ...(sidebar ? { sidebar } : {}),
     };
+  }
+
+  if (action === "feed-signal") {
+    const signal = String(b.signal || "");
+    requireValue(["interested", "not_interested", "fewer_like_this", "hide", "viewed"].includes(signal), 400, "invalid");
+    const postId = b.post_id ? posId(b.post_id) : null;
+    let topic = typeof b.topic === "string" ? b.topic.trim().slice(0, 80) : "";
+    let subjectCategory = typeof b.subject_category === "string" ? b.subject_category.trim().slice(0, 40) : "";
+
+    if (postId) {
+      const [post] = await sql`select id, topic, subject_category, audience, paper_batch, status from community_post where id = ${postId}`;
+      requireValue(post, 404, "missing");
+      requireValue(await canViewPost(sql, post, user), 403, "denied");
+      if (!topic) topic = post.topic || "";
+      if (!subjectCategory) subjectCategory = post.subject_category || "pure_maths";
+    }
+
+    await sql`
+      insert into feed_preference_signal(account, post_id, topic, subject_category, signal)
+      values(${user.id}, ${postId}, ${topic}, ${subjectCategory}, ${signal})
+      on conflict (account, post_id, signal) where post_id is not null do update
+      set created_at = now()
+    `;
+    return { ok: true, signal, post_id: postId };
   }
 
   if (action === "post-create") {
     const kind = String(b.kind || "question");
     requireValue(
-      ["challenge", "question", "solution", "tip", "article", "image", "video", "curated"].includes(
+      ["challenge", "question", "solution", "tip", "article", "image", "video", "curated", "poll"].includes(
         kind,
       ),
     );
@@ -631,6 +1217,40 @@ export async function communityAction(sql, action, b, user) {
       kind === "challenge" && typeof b.solution === "string"
         ? b.solution.trim().slice(0, 8000)
         : "";
+
+    const rawFormat = String(b.content_format || (kind === "poll" ? "poll" : kind === "question" ? "can_you_solve" : "discussion"));
+    const contentFormat = VALID_CONTENT_FORMATS.has(rawFormat) ? rawFormat : "discussion";
+    const rawCat = String(b.subject_category || "pure_maths");
+    const subjectCategory = VALID_SUBJECT_CATEGORIES.has(rawCat) ? rawCat : "pure_maths";
+    const visualSpec =
+      b.visual_spec && typeof b.visual_spec === "object" && !Array.isArray(b.visual_spec)
+        ? b.visual_spec
+        : {};
+    const metadata =
+      b.metadata && typeof b.metadata === "object" && !Array.isArray(b.metadata)
+        ? { ...b.metadata }
+        : {};
+
+    if (kind === "poll") {
+      const rawOptions = Array.isArray(b.poll_options)
+        ? b.poll_options
+        : Array.isArray(metadata.poll_options)
+          ? metadata.poll_options
+          : [];
+      const cleanOptions = rawOptions
+        .map((o) => String(o || "").trim().slice(0, 120))
+        .filter(Boolean)
+        .slice(0, 6);
+      requireValue(cleanOptions.length >= 2, 400, "invalid");
+      metadata.poll_options = cleanOptions;
+    }
+
+    let expiresAt = null;
+    if (isAdmin && b.expires_at) {
+      const d = new Date(String(b.expires_at));
+      if (!Number.isNaN(d.getTime())) expiresAt = d.toISOString();
+    }
+    const isEvergreen = isAdmin ? Boolean(b.is_evergreen) : false;
 
     let mediaBytes = null;
     let mediaMime = "";
@@ -685,7 +1305,9 @@ export async function communityAction(sql, action, b, user) {
 
     const [created] = await sql`
       insert into community_post(
-        author, kind, audience, paper_batch, topic, language,
+        author, kind, content_format, subject_category, visual_spec, metadata,
+        expires_at, is_evergreen,
+        audience, paper_batch, topic, language,
         title, body, hint, solution,
         media_bytes, media_mime, media_size, video_duration_sec,
         poster_bytes, poster_mime, media_status,
@@ -693,7 +1315,10 @@ export async function communityAction(sql, action, b, user) {
         client_request_id
       )
       values(
-        ${user.id}, ${kind}, ${audience}, ${paperBatch}, ${topic}, ${language},
+        ${user.id}, ${kind}, ${contentFormat}, ${subjectCategory},
+        ${JSON.stringify(visualSpec)}::jsonb, ${JSON.stringify(metadata)}::jsonb,
+        ${expiresAt}, ${isEvergreen},
+        ${audience}, ${paperBatch}, ${topic}, ${language},
         ${title}, ${body}, ${hint}, ${solution},
         ${mediaBytes}, ${mediaMime}, ${mediaSize}, ${videoDurationSec},
         ${posterBytes}, ${posterMime}, ${mediaStatus},
@@ -701,7 +1326,7 @@ export async function communityAction(sql, action, b, user) {
         ${clientRequestId}
       )
       on conflict (author, client_request_id) where client_request_id is not null do nothing
-      returning id
+      returning id, created
     `;
 
     if (!created && clientRequestId) {
@@ -715,6 +1340,17 @@ export async function communityAction(sql, action, b, user) {
     if (kind === "video") {
       await sql`update community_post set media_status = 'ready' where id = ${created.id}`;
     }
+
+    emitFeedEvent({
+      type: "new_post",
+      post_id: created.id,
+      audience,
+      paper_batch: paperBatch,
+      author_id: user.id,
+      topic,
+      subject_category: subjectCategory,
+      created: created.created,
+    });
 
     return { ok: true, id: created.id, deduplicated: false };
   }
@@ -764,7 +1400,91 @@ export async function communityAction(sql, action, b, user) {
         `;
       }
     });
+    emitFeedEvent({
+      type: "post_updated",
+      post_id: postId,
+      audience: existing.audience,
+      paper_batch: existing.paper_batch,
+      author_id: existing.author,
+    });
     return { ok: true };
+  }
+
+  if (action === "post-delete") {
+    const postId = posId(b.id);
+    const [existing] = await sql`select * from community_post where id = ${postId}`;
+    requireValue(existing, 404, "missing");
+    const isAuthor = String(existing.author) === String(user.id);
+    requireValue(isAuthor || isAdmin, 403, "denied");
+
+    await sql`
+      update community_post
+      set status = 'removed',
+          moderation_note = ${isAuthor ? "Deleted by author" : String(b.reason || "Removed by staff").slice(0, 300)},
+          updated = now()
+      where id = ${postId}
+    `;
+    emitFeedEvent({
+      type: "post_removed",
+      post_id: postId,
+      audience: existing.audience,
+      paper_batch: existing.paper_batch,
+      author_id: existing.author,
+    });
+    return { ok: true };
+  }
+
+  if (action === "post-pin") {
+    requireValue(isAdmin, 403, "denied");
+    const postId = posId(b.id);
+    const pinned = b.pinned !== false;
+    const [existing] = await sql`select id, audience, paper_batch, author from community_post where id = ${postId}`;
+    requireValue(existing, 404, "missing");
+    await sql`update community_post set pinned = ${pinned}, updated = now() where id = ${postId}`;
+    emitFeedEvent({
+      type: "post_updated",
+      post_id: postId,
+      audience: existing.audience,
+      paper_batch: existing.paper_batch,
+      author_id: existing.author,
+    });
+    return { ok: true, pinned };
+  }
+
+  if (action === "poll-vote") {
+    const postId = posId(b.post);
+    const optionIndex = Number(b.option_index);
+    requireValue(Number.isInteger(optionIndex) && optionIndex >= 0 && optionIndex <= 9, 400, "invalid");
+    const [post] = await sql`select * from community_post where id = ${postId}`;
+    requireValue(post, 404, "missing");
+    requireValue(await canViewPost(sql, post, user), 403, "denied");
+    const meta = parseJsonObject(post.metadata);
+    requireValue(Array.isArray(meta.poll_options) && optionIndex < meta.poll_options.length, 400, "invalid");
+
+    await sql`
+      insert into community_poll_vote(post_id, account, option_index)
+      values(${postId}, ${user.id}, ${optionIndex})
+      on conflict (post_id, account) do update
+      set option_index = excluded.option_index, created_at = now()
+    `;
+    const rows = await sql`
+      select option_index, count(*)::int as n
+      from community_poll_vote
+      where post_id = ${postId}
+      group by option_index
+    `;
+    const totalVotes = rows.reduce((acc, r) => acc + Number(r.n), 0);
+    const options = meta.poll_options.map((label, idx) => {
+      const found = rows.find((r) => Number(r.option_index) === idx);
+      const count = found ? Number(found.n) : 0;
+      return {
+        index: idx,
+        label: String(label),
+        votes: count,
+        pct: totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0,
+      };
+    });
+    return { ok: true, poll: { options, total_votes: totalVotes, my_vote: optionIndex } };
   }
 
   if (action === "reply-create") {
@@ -775,11 +1495,37 @@ export async function communityAction(sql, action, b, user) {
     const body = text(b.body, 6000);
     const language = ["en", "si", "both"].includes(b.language) ? b.language : "both";
     const isWorked = Boolean(b.is_worked_solution);
+
+    let parentReplyId = null;
+    if (b.parent_reply_id) {
+      const pid = posId(b.parent_reply_id);
+      const [parentRow] = await sql`select id, post from community_reply where id = ${pid} and status = 'published'`;
+      requireValue(parentRow && Number(parentRow.post) === postId, 400, "invalid");
+      parentReplyId = pid;
+    }
+
+    let mediaBytes = null;
+    let mediaMime = "";
+    if (b.media) {
+      const img = profileImageBytes(b.media, b.media_mime);
+      mediaBytes = img.bytes;
+      mediaMime = img.mime;
+    }
+
     const [created] = await sql`
-      insert into community_reply(post, author, body, language, is_worked_solution)
-      values(${postId}, ${user.id}, ${body}, ${language}, ${isWorked})
+      insert into community_reply(post, parent_reply_id, author, body, language, is_worked_solution, media_bytes, media_mime)
+      values(${postId}, ${parentReplyId}, ${user.id}, ${body}, ${language}, ${isWorked}, ${mediaBytes}, ${mediaMime})
       returning id
     `;
+
+    emitFeedEvent({
+      type: "reply_created",
+      post_id: postId,
+      audience: post.audience,
+      paper_batch: post.paper_batch,
+      author_id: user.id,
+    });
+
     return { ok: true, id: created.id };
   }
 
@@ -834,6 +1580,66 @@ export async function communityAction(sql, action, b, user) {
     }
 
     return { ok: true, endorsement_cleared: clearEndorsement };
+  }
+
+  if (action === "reply-delete") {
+    const replyId = posId(b.id);
+    const [existing] = await sql`select * from community_reply where id = ${replyId}`;
+    requireValue(existing, 404, "missing");
+    const isAuthor = String(existing.author) === String(user.id);
+    requireValue(isAuthor || isAdmin, 403, "denied");
+    await sql`update community_reply set status = 'removed', updated = now() where id = ${replyId}`;
+    return { ok: true };
+  }
+
+  if (action === "reply-react") {
+    const replyId = posId(b.reply_id || b.id);
+    const kind = String(b.kind || "like");
+    requireValue(["like", "helpful", "insightful"].includes(kind), 400, "invalid");
+    const [row] = await sql`
+      select r.id, r.status as r_status, p.audience, p.paper_batch, p.status as p_status
+      from community_reply r
+      join community_post p on p.id = r.post
+      where r.id = ${replyId}
+    `;
+    requireValue(row && row.r_status === "published", 404, "missing");
+    requireValue(
+      await canViewPost(sql, { audience: row.audience, paper_batch: row.paper_batch, status: row.p_status }, user),
+      403,
+      "denied",
+    );
+
+    const [exists] = await sql`
+      select 1 from community_reply_reaction where reply_id = ${replyId} and account = ${user.id} and kind = ${kind}
+    `;
+    if (exists) {
+      await sql`delete from community_reply_reaction where reply_id = ${replyId} and account = ${user.id} and kind = ${kind}`;
+      return { ok: true, active: false };
+    }
+    await sql`insert into community_reply_reaction(reply_id, account, kind) values(${replyId}, ${user.id}, ${kind}) on conflict do nothing`;
+    return { ok: true, active: true };
+  }
+
+  if (action === "reply-accept") {
+    const replyId = posId(b.id);
+    const accept = b.accept !== false;
+    const [row] = await sql`
+      select r.id, r.post, r.author as reply_author, p.author as post_author, p.title as post_title
+      from community_reply r
+      join community_post p on p.id = r.post
+      where r.id = ${replyId} and r.status = 'published'
+    `;
+    requireValue(row, 404, "missing");
+    const isPostAuthor = String(row.post_author) === String(user.id);
+    requireValue(isPostAuthor || isAdmin, 403, "denied");
+
+    await sql.begin(async (tx) => {
+      if (accept) {
+        await tx`update community_reply set accepted_solution = false where post = ${row.post}`;
+      }
+      await tx`update community_reply set accepted_solution = ${accept}, updated = now() where id = ${replyId}`;
+    });
+    return { ok: true, accepted_solution: accept };
   }
 
   if (action === "reply-endorse") {
@@ -951,13 +1757,17 @@ export async function communityAction(sql, action, b, user) {
   if (action === "admin-community-data") {
     const rawPosts = await sql`
       select
-        p.id, p.author, p.kind, p.audience, p.paper_batch, p.topic, p.language,
+        p.id, p.author, p.kind, p.content_format, p.subject_category, p.visual_spec,
+        p.source_published_at, p.expires_at, p.is_evergreen, p.pinned, p.metadata,
+        p.audience, p.paper_batch, p.topic, p.language,
         p.title, p.body, p.hint, p.solution,
         (p.media_bytes is not null) as has_media, p.media_mime, p.media_size,
         p.video_duration_sec, (p.poster_bytes is not null) as has_poster, p.media_status,
         p.external_url, p.external_creator, p.external_source_name, p.external_rank_label, p.external_rank_window, p.source_verified, p.source_available,
         p.status, p.moderation_note, p.edited_by, p.edited_at, p.created, p.updated,
         a.name as author_name, a.role as author_role,
+        a.username as author_username, a.batch_label as author_batch_label,
+        (a.avatar_bytes is not null) as author_has_avatar,
         ed.role as edited_by_role,
         pb.title as batch_title
       from community_post p
@@ -1010,6 +1820,8 @@ export async function communityAction(sql, action, b, user) {
     requireValue(["hide", "restore", "remove", "edit", "dismiss_report"].includes(modAction));
     const reason = text(b.reason, 400);
 
+    let postMeta = null;
+
     await sql.begin(async (tx) => {
       if (modAction === "dismiss_report") {
         const reportId = posId(b.report_id);
@@ -1031,6 +1843,7 @@ export async function communityAction(sql, action, b, user) {
       if (targetType === "post") {
         const [p] = await tx`select * from community_post where id = ${targetId} for update`;
         requireValue(p, 404, "missing");
+        postMeta = p;
         if (modAction === "edit") {
           const nextTitle = b.title ? text(b.title, 180) : p.title;
           const nextBody = b.body ? text(b.body, 8000) : p.body;
@@ -1087,6 +1900,16 @@ export async function communityAction(sql, action, b, user) {
         `;
       }
     });
+
+    if (postMeta && ["hide", "remove"].includes(modAction)) {
+      emitFeedEvent({
+        type: "post_removed",
+        post_id: targetId,
+        audience: postMeta.audience,
+        paper_batch: postMeta.paper_batch,
+        author_id: postMeta.author,
+      });
+    }
 
     return { ok: true };
   }

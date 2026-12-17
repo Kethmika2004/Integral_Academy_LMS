@@ -1134,6 +1134,149 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(18)`;
       }
+      if (!(await tx`select version from academy_migration where version=19`).length) {
+        await tx.unsafe(`
+          -- v19: Sprint 01 Intelligent Social Learning Feed, Nested Discussions, Polls,
+          -- Personalized Recommendation Signals, Discovery Automation & Import Diagnostics
+
+          -- 1. Extend community_post for rich educational formats, polls, visual cards, pinning & expiry
+          ALTER TABLE community_post DROP CONSTRAINT IF EXISTS community_post_kind_check;
+          ALTER TABLE community_post
+            ADD CONSTRAINT community_post_kind_check
+            CHECK (kind IN ('challenge','question','solution','tip','article','image','video','curated','poll'));
+
+          ALTER TABLE community_post
+            ADD COLUMN IF NOT EXISTS content_format text NOT NULL DEFAULT 'discussion',
+            ADD COLUMN IF NOT EXISTS subject_category text NOT NULL DEFAULT 'pure_maths',
+            ADD COLUMN IF NOT EXISTS visual_spec jsonb NOT NULL DEFAULT '{}'::jsonb,
+            ADD COLUMN IF NOT EXISTS source_published_at timestamptz,
+            ADD COLUMN IF NOT EXISTS expires_at timestamptz,
+            ADD COLUMN IF NOT EXISTS is_evergreen boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+          CREATE INDEX IF NOT EXISTS community_post_feed_idx
+            ON community_post(status, pinned desc, created desc, id desc);
+          CREATE INDEX IF NOT EXISTS community_post_category_idx
+            ON community_post(subject_category, content_format, created desc);
+
+          -- 2. Extend community_reply for nested replies, comment images, and accepted solutions
+          ALTER TABLE community_reply
+            ADD COLUMN IF NOT EXISTS parent_reply_id int REFERENCES community_reply(id) ON DELETE CASCADE,
+            ADD COLUMN IF NOT EXISTS media_bytes bytea,
+            ADD COLUMN IF NOT EXISTS media_mime text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS accepted_solution boolean NOT NULL DEFAULT false;
+
+          CREATE INDEX IF NOT EXISTS community_reply_parent_idx
+            ON community_reply(post, parent_reply_id, id asc);
+
+          -- 3. Comment reactions
+          CREATE TABLE IF NOT EXISTS community_reply_reaction (
+            reply_id int NOT NULL REFERENCES community_reply(id) ON DELETE CASCADE,
+            account bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            kind text NOT NULL CHECK(kind IN ('like','helpful','insightful')),
+            created_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (reply_id, account, kind)
+          );
+
+          -- 4. Interactive poll votes
+          CREATE TABLE IF NOT EXISTS community_poll_vote (
+            post_id int NOT NULL REFERENCES community_post(id) ON DELETE CASCADE,
+            account bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            option_index int NOT NULL CHECK(option_index BETWEEN 0 AND 9),
+            created_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (post_id, account)
+          );
+          CREATE INDEX IF NOT EXISTS community_poll_vote_post_idx ON community_poll_vote(post_id, option_index);
+
+          -- 5. Privacy-minimal student feed preference & interaction signals
+          CREATE TABLE IF NOT EXISTS feed_preference_signal (
+            id serial PRIMARY KEY,
+            account bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            post_id int REFERENCES community_post(id) ON DELETE CASCADE,
+            topic text NOT NULL DEFAULT '',
+            subject_category text NOT NULL DEFAULT '',
+            signal text NOT NULL CHECK(signal IN ('interested','not_interested','fewer_like_this','hide','viewed')),
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE UNIQUE INDEX IF NOT EXISTS feed_pref_unique_post_signal
+            ON feed_preference_signal(account, post_id, signal)
+            WHERE post_id IS NOT NULL;
+          CREATE INDEX IF NOT EXISTS feed_pref_account_idx
+            ON feed_preference_signal(account, signal, created_at desc);
+
+          -- 6. Extend math_discovery_source for policies, tiers, conditional HTTP & link curation
+          ALTER TABLE math_discovery_source DROP CONSTRAINT IF EXISTS math_discovery_source_kind_check;
+          ALTER TABLE math_discovery_source
+            ADD CONSTRAINT math_discovery_source_kind_check
+            CHECK (kind IN ('rss','atom','json_api','link_curated'));
+
+          ALTER TABLE math_discovery_source
+            ADD COLUMN IF NOT EXISTS policy text NOT NULL DEFAULT 'teacher_approval'
+              CHECK (policy IN ('auto_publish','teacher_approval','disabled')),
+            ADD COLUMN IF NOT EXISTS source_tier text NOT NULL DEFAULT 'news'
+              CHECK (source_tier IN ('news','scholarship','university_ranking','video','link_curated')),
+            ADD COLUMN IF NOT EXISTS subject_category text NOT NULL DEFAULT 'pure_maths',
+            ADD COLUMN IF NOT EXISTS refresh_interval_minutes int NOT NULL DEFAULT 30
+              CHECK (refresh_interval_minutes BETWEEN 5 AND 10080),
+            ADD COLUMN IF NOT EXISTS etag text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS last_modified text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS terms_note text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS portal_url text NOT NULL DEFAULT '';
+
+          -- 7. Extend math_discovery_item for category, format, expiry & scheduling
+          ALTER TABLE math_discovery_item
+            ADD COLUMN IF NOT EXISTS subject_category text NOT NULL DEFAULT 'pure_maths',
+            ADD COLUMN IF NOT EXISTS content_format text NOT NULL DEFAULT 'math_discovery',
+            ADD COLUMN IF NOT EXISTS expires_at timestamptz,
+            ADD COLUMN IF NOT EXISTS scheduled_for timestamptz,
+            ADD COLUMN IF NOT EXISTS auto_published boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+          -- 8. Persistent Discovery Automation Config (singleton row id = 1)
+          CREATE TABLE IF NOT EXISTS discovery_automation_config (
+            id int PRIMARY KEY CHECK (id = 1),
+            automation_enabled boolean NOT NULL DEFAULT true,
+            daily_post_target int NOT NULL DEFAULT 10 CHECK (daily_post_target BETWEEN 1 AND 30),
+            news_interval_minutes int NOT NULL DEFAULT 20 CHECK (news_interval_minutes BETWEEN 5 AND 1440),
+            scholarship_interval_minutes int NOT NULL DEFAULT 360 CHECK (scholarship_interval_minutes BETWEEN 30 AND 10080),
+            ranking_interval_minutes int NOT NULL DEFAULT 1440 CHECK (ranking_interval_minutes BETWEEN 60 AND 10080),
+            category_weights jsonb NOT NULL DEFAULT '{"pure_maths":25,"applied_maths":25,"physics":15,"chemistry":10,"science_engineering":10,"universities_scholarships":5,"financial_maths":5,"study_careers":5}'::jsonb,
+            exploration_pct int NOT NULL DEFAULT 15 CHECK (exploration_pct BETWEEN 0 AND 40),
+            last_scheduler_run_at timestamptz,
+            updated_by bigint REFERENCES account(id),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+          INSERT INTO discovery_automation_config(id) VALUES (1) ON CONFLICT DO NOTHING;
+
+          -- 9. Discovery Import History & Failure Diagnostics
+          CREATE TABLE IF NOT EXISTS discovery_import_log (
+            id serial PRIMARY KEY,
+            source_id int REFERENCES math_discovery_source(id) ON DELETE CASCADE,
+            source_name text NOT NULL,
+            trigger_type text NOT NULL DEFAULT 'manual',
+            status text NOT NULL,
+            imported_count int NOT NULL DEFAULT 0,
+            duplicate_count int NOT NULL DEFAULT 0,
+            auto_published_count int NOT NULL DEFAULT 0,
+            not_modified boolean NOT NULL DEFAULT false,
+            error_message text NOT NULL DEFAULT '',
+            duration_ms int NOT NULL DEFAULT 0,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS discovery_import_log_idx ON discovery_import_log(created_at desc, id desc);
+
+          -- 10. Evergreen Fallback Library Usage Tracker (prevents duplicates across 60+ checked posts)
+          CREATE TABLE IF NOT EXISTS evergreen_library_usage (
+            code text PRIMARY KEY,
+            post_id int REFERENCES community_post(id) ON DELETE SET NULL,
+            subject_category text NOT NULL,
+            published_at timestamptz NOT NULL DEFAULT now(),
+            publish_count int NOT NULL DEFAULT 1
+          );
+        `);
+        await tx`insert into academy_migration(version) values(19)`;
+      }
     });
   } finally {
     await sql.end();
