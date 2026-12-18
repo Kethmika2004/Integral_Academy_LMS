@@ -505,6 +505,18 @@ export type TutorDiagramData =
       assumptions?: string;
       forces: { symbol: string; label: string }[];
       textEquivalent: string;
+    }
+  | {
+      kind: "interactive_plot";
+      preset: string;
+      title_en: string;
+      title_si: string;
+      xLabel: string;
+      yLabel: string;
+      domain: [number, number];
+      range: [number, number];
+      sliders?: { id: string; label: string; min: number; max: number; step: number; value: number }[];
+      hint_only?: boolean;
     };
 
 export type TutorCitation = {
@@ -515,18 +527,33 @@ export type TutorCitation = {
   synthetic_example: boolean;
 };
 
+export type TutorWorkingStep = {
+  index: number;
+  raw: string;
+  status: "correct" | "clarify" | "error" | "unverified";
+  note_en: string;
+  note_si: string;
+};
+
 export type TutorTurn = {
   id: number;
   role: "student" | "tutor";
   action: string;
-  language: "en" | "si" | "both";
+  teaching_mode?: string;
+  language: "auto" | "en" | "si" | "singlish" | "both";
   content: string;
   diagram: TutorDiagramData | null;
   verification: {
+    status?: string;
     auto_verified?: boolean;
     teacher_judgment_note?: string;
     [k: string]: unknown;
   } | null;
+  verification_status?: "verified" | "partial" | "explanation_only" | "unverified";
+  working_steps?: TutorWorkingStep[];
+  saved?: boolean;
+  feedback?: "" | "up" | "down";
+  model_used?: string;
   citations: TutorCitation[];
   provider_mode: string;
   hint_only_applied: boolean;

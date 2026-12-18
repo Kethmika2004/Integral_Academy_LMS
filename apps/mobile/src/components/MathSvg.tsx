@@ -113,6 +113,17 @@ export function TutorDiagramView({
     );
   }
 
+  if (diagram.kind === "interactive_plot") {
+    return (
+      <View style={[styles.box, { borderColor: palette.border, backgroundColor: palette.bg }]}>
+        <Text style={[styles.title, { color: palette.text }]}>{diagram.title_en}</Text>
+        <Text style={[styles.caption, { color: palette.muted }]}>
+          Axes: {diagram.xLabel} ∈ [{diagram.domain[0]}, {diagram.domain[1]}], {diagram.yLabel} ∈ [{diagram.range[0]}, {diagram.range[1]}]
+        </Text>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.box, { borderColor: palette.border, backgroundColor: palette.bg }]}>
       <Text style={[styles.title, { color: palette.text }]}>{diagram.title}</Text>

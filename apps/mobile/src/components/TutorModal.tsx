@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -17,51 +17,22 @@ import { explainError, makeWords, type Lang } from "../i18n";
 import type { Palette } from "../theme";
 import type { TutorSourceDetail, TutorTurn } from "../types";
 
-const ACTIONS = [
-  { id: "hint", en: "Hint", si: "ඉඟිය", promptEn: "Give me a hint.", promptSi: "මට ඉඟියක් දෙන්න." },
-  {
-    id: "step_by_step",
-    en: "Step by step",
-    si: "පියවරෙන් පියවර",
-    promptEn: "Show the step by step solution.",
-    promptSi: "පියවරෙන් පියවර විසඳුම පෙන්වන්න.",
-  },
-  {
-    id: "shortest_method",
-    en: "Shortest method",
-    si: "කෙටිම ක්‍රමය",
-    promptEn: "Show the shortest valid exam method.",
-    promptSi: "කෙටිම විභාග ක්‍රමය පෙන්වන්න.",
-  },
-  {
-    id: "draw_graph",
-    en: "Draw graph",
-    si: "ප්‍රස්තාරය",
-    promptEn: "Show me on the graph.",
-    promptSi: "ප්‍රස්තාරයේ පෙන්වන්න.",
-  },
-  {
-    id: "short_note",
-    en: "Short note",
-    si: "කෙටි සටහන",
-    promptEn: "Make a short note.",
-    promptSi: "කෙටි සටහනක් දෙන්න.",
-  },
-  {
-    id: "practice",
-    en: "Practice",
-    si: "පුහුණු ගැටලු",
-    promptEn: "Generate practice questions.",
-    promptSi: "පුහුණු ගැටලු දෙන්න.",
-  },
-  {
-    id: "check_working",
-    en: "Check working",
-    si: "විසඳුම පරීක්ෂා",
-    promptEn: "Step 1: v(2) = 0 so the particle returns at t = 2 s.",
-    promptSi: "පියවර 1: v(2) = 0 නිසා අංශුව t = 2 s දී ආපසු පැමිණේ.",
-  },
+const MODES = [
+  { id: "explain_simply", en: "Explain Simply", si: "සරලව" },
+  { id: "guide_me", en: "Guide Me", si: "ඉඟි" },
+  { id: "step_by_step", en: "Step-by-Step", si: "පියවරෙන්" },
+  { id: "check_answer", en: "Check Answer", si: "පිළිතුර" },
+  { id: "check_working", en: "Check Working", si: "විසඳුම" },
+  { id: "another_method", en: "Another Method", si: "වෙනත් ක්‍රම" },
+  { id: "exam_mode", en: "Exam Mode", si: "විභාග" },
+  { id: "practice_mode", en: "Practice", si: "පුහුණු" },
+  { id: "revision_mode", en: "Revision", si: "සටහන" },
+  { id: "visual_mode", en: "Visual", si: "ප්‍රස්තාර" },
 ] as const;
+
+const MATH_KEYS = ["∫", "d/dx", "√", "π", "θ", "^2", "/", "≤", "≥", "sin(", "cos(", "ln("];
+
+type ThreadRow = { id: number; title: string; updated: string; pinned?: boolean };
 
 export function TutorModal({
   visible,
@@ -72,6 +43,7 @@ export function TutorModal({
   palette,
   contextKey,
   postId,
+  dailyQuestionId,
   problemTitle,
 }: {
   visible: boolean;
@@ -82,35 +54,76 @@ export function TutorModal({
   palette: Palette;
   contextKey: string;
   postId: number | null;
+  dailyQuestionId?: number | null;
   problemTitle: string;
 }) {
   const w = makeWords(lang);
-  const [tutorLang, setTutorLang] = useState<"en" | "si" | "both">(lang === "si" ? "si" : "en");
+  const [tutorLang, setTutorLang] = useState<"auto" | "en" | "si" | "singlish" | "both">("auto");
+  const [mode, setMode] = useState<string>("explain_simply");
   const [threadId, setThreadId] = useState<number | null>(null);
+  const [threads, setThreads] = useState<ThreadRow[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showMathKeys, setShowMathKeys] = useState(false);
   const [turns, setTurns] = useState<TutorTurn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [activeReqId, setActiveReqId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [citation, setCitation] = useState<TutorSourceDetail | null>(null);
   const [notice, setNotice] = useState("");
   const scrollRef = useRef<ScrollView>(null);
 
-  async function ask(promptText: string, action = "ask") {
+  useEffect(() => {
+    if (!visible) return;
+    apiCall<{ threads: ThreadRow[] }>(apiUrl, "tutor-threads", token)
+      .then((res) => setThreads(res.threads || []))
+      .catch(() => {});
+  }, [visible, apiUrl, token]);
+
+  async function openThread(id: number) {
+    setError("");
+    try {
+      const detail = await apiCall<{ thread: ThreadRow; turns: TutorTurn[] }>(
+        apiUrl,
+        `tutor-thread?id=${id}`,
+        token,
+      );
+      setThreadId(detail.thread.id);
+      setTurns(detail.turns || []);
+      setShowHistory(false);
+    } catch (e) {
+      setError(explainError(e, lang));
+    }
+  }
+
+  async function stopRequest() {
+    if (activeReqId) {
+      await apiCall(apiUrl, "tutor-cancel", token, { request_id: activeReqId }).catch(() => {});
+    }
+    setBusy(false);
+    setActiveReqId(null);
+  }
+
+  async function ask(promptText: string, selectedMode = mode) {
     const clean = promptText.trim();
     if (!clean || busy) return;
     setBusy(true);
     setError("");
     setNotice("");
+    const reqId = `mob-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setActiveReqId(reqId);
+
     const optimistic: TutorTurn = {
       id: Date.now(),
       role: "student",
-      action,
+      action: selectedMode,
+      teaching_mode: selectedMode,
       language: tutorLang,
       content: clean,
       diagram: null,
       verification: null,
       citations: [],
-      provider_mode: "local-demo",
+      provider_mode: "student",
       hint_only_applied: false,
       created: new Date().toISOString(),
     };
@@ -124,228 +137,335 @@ export function TutorModal({
         {
           thread_id: threadId,
           post_id: postId,
-          context_key: contextKey,
-          action,
+          daily_question_id: dailyQuestionId ?? null,
+          context_key: contextKey || "integral-ai",
+          teaching_mode: selectedMode,
+          action: selectedMode,
           language: tutorLang,
           prompt: clean,
+          client_request_id: reqId,
         },
       );
       setThreadId(res.thread_id);
-      setTurns((prev) => [...prev.slice(0, -1), { ...optimistic, id: res.student_turn_id }, res.turn]);
-      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+      setTurns((prev) => [...prev, res.turn]);
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
     } catch (e) {
-      setTurns((prev) => prev.slice(0, -1));
-      setInput(clean);
       setError(explainError(e, lang));
     } finally {
       setBusy(false);
+      setActiveReqId(null);
     }
   }
 
-  async function openCitation(sourceId: number) {
+  async function openSource(sourceId: number) {
     setError("");
     try {
-      const src = await apiCall<TutorSourceDetail>(apiUrl, `tutor-source-open?id=${sourceId}`, token);
-      setCitation(src);
+      const detail = await apiCall<TutorSourceDetail>(apiUrl, `tutor-source-open?id=${sourceId}`, token);
+      setCitation(detail);
     } catch (e) {
       setError(explainError(e, lang));
     }
+  }
+
+  async function toggleSave(turnId: number, current?: boolean) {
+    setTurns((prev) => prev.map((t) => (t.id === turnId ? { ...t, saved: !current } : t)));
+    await apiCall(apiUrl, "tutor-turn-feedback", token, { turn_id: turnId, saved: !current }).catch(() => {});
   }
 
   async function reportError(turnId: number) {
     try {
       await apiCall(apiUrl, "tutor-report-error", token, {
         turn_id: turnId,
-        reason: "Reported from mobile companion app for teacher mathematical review.",
+        reason: w("Student reported a mathematical error from mobile Integral AI.", "ජංගම Integral AI වෙතින් ගණිතමය දෝෂයක් වාර්තා විය."),
       });
-      setNotice(w("Error report sent to teacher.", "දෝෂ වාර්තාව ගුරුවරයාට යැවුවා."));
+      setNotice(w("Reported for teacher review.", "ගුරුවරයාගේ පරීක්ෂාවට වාර්තා කරන ලදී."));
     } catch (e) {
       setError(explainError(e, lang));
     }
   }
 
+  const verifyLabel = (status?: string) => {
+    if (status === "verified") return w("✓ Verified Math", "✓ සත්‍යාපිතයි");
+    if (status === "partial") return w("~ Partial", "~ අර්ධ");
+    return w("Explanation", "පැහැදිලි කිරීම");
+  };
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
-        style={{ flex: 1, backgroundColor: palette.bg }}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        style={[styles.root, { backgroundColor: palette.bg }]}
       >
-        <View style={[styles.header, { backgroundColor: palette.card, borderBottomColor: palette.border }]}>
+        {/* Header */}
+        <View style={[styles.header, { borderBottomColor: palette.border, backgroundColor: palette.card }]}>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.headerTitle, { color: palette.text }]}>
-              ✦ {w("Combined Maths Tutor", "සංයුක්ත ගණිත ගුරුවරයා")}
-            </Text>
-            <Text style={{ color: palette.muted, fontSize: 11.5 }} numberOfLines={1}>
-              {w("Local demo · $0.00 · Private", "දේශීය ආදර්ශන · $0.00")} · {problemTitle}
+            <Text style={[styles.eyebrow, { color: palette.warm }]}>∫A · INTEGRAL AI</Text>
+            <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
+              {problemTitle || w("Understand the mathematics behind every answer.", "සෑම පිළිතුරක් පිටුපසම ඇති ගණිතය තේරුම් ගන්න.")}
             </Text>
           </View>
           <Pressable
-            onPress={onClose}
-            style={[styles.closeBtn, { backgroundColor: palette.pillBg, borderColor: palette.border }]}
+            onPress={() => setShowHistory((h) => !h)}
+            style={[styles.headerBtn, { borderColor: palette.border }]}
           >
-            <Text style={{ color: palette.text, fontWeight: "700", fontSize: 12 }}>{w("Close", "වසන්න")}</Text>
+            <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+              {showHistory ? w("Chat", "සංවාදය") : w("History", "ඉතිහාසය")}
+            </Text>
+          </Pressable>
+          <Pressable onPress={onClose} style={[styles.headerBtn, { borderColor: palette.border }]}>
+            <Text style={{ color: palette.text, fontWeight: "700" }}>✕</Text>
           </Pressable>
         </View>
 
-        <View style={[styles.langBar, { backgroundColor: palette.bgSoft, borderBottomColor: palette.border }]}>
-          {(
-            [
-              ["en", "EN"],
-              ["si", "සිංහල"],
-              ["both", w("Mixed", "මිශ්‍ර")],
-            ] as const
-          ).map(([code, label]) => (
+        {/* Language & New Chat bar */}
+        <View style={[styles.langBar, { borderBottomColor: palette.border }]}>
+          {(["auto", "en", "si", "singlish", "both"] as const).map((code) => (
             <Pressable
               key={code}
               onPress={() => setTutorLang(code)}
               style={[
-                styles.langPill,
+                styles.langChip,
                 {
-                  backgroundColor: tutorLang === code ? palette.primary : palette.card,
                   borderColor: tutorLang === code ? palette.primary : palette.border,
+                  backgroundColor: tutorLang === code ? palette.primary : palette.card,
                 },
               ]}
             >
-              <Text
-                style={{
-                  color: tutorLang === code ? palette.primaryText : palette.text,
-                  fontSize: 11.5,
-                  fontWeight: "700",
-                }}
-              >
-                {label}
+              <Text style={{ color: tutorLang === code ? "#fff" : palette.text, fontSize: 11, fontWeight: "700" }}>
+                {code === "auto" ? "Auto" : code === "en" ? "EN" : code === "si" ? "සිං" : code === "singlish" ? "Singlish" : "Both"}
               </Text>
             </Pressable>
           ))}
+          <Pressable
+            onPress={() => {
+              setThreadId(null);
+              setTurns([]);
+              setShowHistory(false);
+            }}
+            style={[styles.langChip, { borderColor: palette.border, marginLeft: "auto" }]}
+          >
+            <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "700" }}>+ {w("New", "නව")}</Text>
+          </Pressable>
         </View>
 
-        <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={styles.messages}>
-          {!turns.length && (
-            <View style={[styles.bubble, { backgroundColor: palette.card, borderColor: palette.border }]}>
-              <Text style={{ color: palette.text, fontWeight: "700", fontSize: 14 }}>
-                {w("Ask in Sinhala, English, or Mixed language.", "සිංහල, ඉංග්‍රීසි හෝ මිශ්‍ර භාෂාවෙන් අසන්න.")}
-              </Text>
-              <Text style={{ color: palette.muted, fontSize: 12.5, marginTop: 4 }}>
-                {w(
-                  "Runs strictly in local-demo mode ($0.00). Pick a quick action below or type a question.",
-                  "දේශීය ආදර්ශන මාදිලිය ($0.00). පහත ක්‍රියාවක් තෝරන්න හෝ ප්‍රශ්නයක් ලියන්න.",
-                )}
-              </Text>
-            </View>
-          )}
-
-          {turns.map((turn) => (
-            <View
-              key={turn.id}
-              style={[
-                styles.bubble,
-                turn.role === "student"
-                  ? { backgroundColor: palette.primary, borderColor: palette.primary, marginLeft: 32 }
-                  : { backgroundColor: palette.card, borderColor: palette.border, marginRight: 10 },
-              ]}
-            >
-              <Text
-                style={{
-                  color: turn.role === "student" ? palette.primaryText : palette.text,
-                  fontSize: 13.5,
-                  lineHeight: 20,
-                }}
-              >
-                {turn.content}
-              </Text>
-
-              {turn.diagram && <TutorDiagramView diagram={turn.diagram} palette={palette} />}
-
-              {turn.role === "tutor" && turn.verification?.auto_verified && (
-                <Text style={{ color: palette.success, fontSize: 11, fontWeight: "700", marginTop: 8 }}>
-                  ✓ {w("Calculation auto verified", "ගණනය ස්වයංක්‍රීයව තහවුරු කළා")}
-                </Text>
-              )}
-
-              {turn.role === "tutor" && turn.citations.length > 0 && (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-                  {turn.citations.map((c) => (
-                    <Pressable
-                      key={c.source_id}
-                      onPress={() => openCitation(c.source_id)}
-                      style={[styles.citeBtn, { borderColor: palette.primary }]}
-                    >
-                      <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "700" }}>{c.title}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-
-              {turn.role === "tutor" && (
-                <Pressable onPress={() => reportError(turn.id)} style={{ marginTop: 8 }}>
-                  <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "700" }}>
-                    ⚠ {w("Report a mathematical error", "ගණිත දෝෂයක් වාර්තා කරන්න")}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
-          ))}
-
-          {citation && (
-            <View style={[styles.bubble, { backgroundColor: palette.bgSoft, borderColor: palette.primary }]}>
-              <Text style={{ color: palette.text, fontWeight: "800", fontSize: 13 }}>{citation.title}</Text>
-              <Text style={{ color: palette.muted, fontSize: 11, marginTop: 2 }}>
-                {citation.topic} · {citation.syllabus_version}
-              </Text>
-              <Text style={{ color: palette.text, fontSize: 12.5, marginTop: 6 }}>{citation.content}</Text>
-              <Pressable onPress={() => setCitation(null)} style={{ marginTop: 8 }}>
-                <Text style={{ color: palette.primary, fontSize: 11.5, fontWeight: "700" }}>
-                  {w("Close citation", "මූලාශ්‍රය වසන්න")}
-                </Text>
-              </Pressable>
-            </View>
-          )}
-
-          {busy && <ActivityIndicator color={palette.primary} />}
-          {notice ? <Text style={{ color: palette.success, fontSize: 12, fontWeight: "700" }}>{notice}</Text> : null}
-          {error ? <Text style={{ color: palette.danger, fontSize: 12, fontWeight: "700" }}>{error}</Text> : null}
-        </ScrollView>
-
-        <View style={[styles.composerWrap, { backgroundColor: palette.card, borderTopColor: palette.border }]}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actionsBar}>
-            {ACTIONS.map((a) => (
-              <Pressable
-                key={a.id}
-                disabled={busy}
-                onPress={() => ask(tutorLang === "si" ? a.promptSi : a.promptEn, a.id)}
-                style={[styles.actionChip, { borderColor: palette.border, backgroundColor: palette.bgSoft }]}
-              >
-                <Text style={{ color: palette.text, fontSize: 11.5, fontWeight: "700" }}>
-                  {tutorLang === "si" ? a.si : a.en}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-
-          <View style={styles.inputRow}>
-            <TextInput
-              value={input}
-              onChangeText={setInput}
-              placeholder={w("Ask a maths question…", "ගණිත ප්‍රශ්නයක් අසන්න…")}
-              placeholderTextColor={palette.muted}
-              style={[
-                styles.input,
-                { backgroundColor: palette.inputBg, borderColor: palette.border, color: palette.text },
-              ]}
-            />
+        {/* 10 Teaching Modes Strip */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.actionsBar, { borderBottomColor: palette.border }]}>
+          {MODES.map((m) => (
             <Pressable
-              disabled={busy || !input.trim()}
-              onPress={() => ask(input, "ask")}
+              key={m.id}
+              onPress={() => setMode(m.id)}
               style={[
-                styles.sendBtn,
-                { backgroundColor: palette.primary, opacity: busy || !input.trim() ? 0.5 : 1 },
+                styles.actionChip,
+                {
+                  borderColor: mode === m.id ? palette.primary : palette.border,
+                  backgroundColor: mode === m.id ? palette.primary : palette.card,
+                },
               ]}
             >
-              <Text style={{ color: palette.primaryText, fontWeight: "800", fontSize: 13 }}>
-                {w("Send", "යවන්න")}
+              <Text style={{ color: mode === m.id ? "#fff" : palette.text, fontSize: 12, fontWeight: "600" }}>
+                {lang === "si" ? m.si : m.en}
               </Text>
             </Pressable>
+          ))}
+        </ScrollView>
+
+        {showHistory ? (
+          <ScrollView style={styles.body} contentContainerStyle={{ gap: 8, paddingBottom: 24 }}>
+            <Text style={{ color: palette.muted, fontSize: 12, fontWeight: "700" }}>
+              {w("Saved Conversations", "සුරැකි සංවාද")}
+            </Text>
+            {threads.length === 0 ? (
+              <Text style={{ color: palette.muted, fontSize: 13 }}>{w("No chats yet.", "තවම සංවාද නොමැත.")}</Text>
+            ) : (
+              threads.map((th) => (
+                <Pressable
+                  key={th.id}
+                  onPress={() => void openThread(th.id)}
+                  style={[styles.historyRow, { backgroundColor: palette.card, borderColor: palette.border }]}
+                >
+                  <Text style={{ color: palette.text, fontSize: 13, fontWeight: "700" }} numberOfLines={1}>
+                    {th.title}
+                  </Text>
+                </Pressable>
+              ))
+            )}
+          </ScrollView>
+        ) : (
+          <ScrollView ref={scrollRef} style={styles.body} contentContainerStyle={{ gap: 10, paddingBottom: 20 }}>
+            {turns.length === 0 && (
+              <View style={[styles.welcomeBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                <Text style={[styles.welcomeTitle, { color: palette.text }]}>
+                  {w("What would you like to understand today?", "අද ඔබට තේරුම් ගන්න අවශ්‍ය මොනවාද?")}
+                </Text>
+                <Text style={{ color: palette.muted, fontSize: 12, marginTop: 4 }}>
+                  {w(
+                    "Ask in English, සිංහල, or Singlish. Integral AI verifies calculations with SymPy and cites your authorized notes.",
+                    "ඉංග්‍රීසි, සිංහල හෝ Singlish වලින් අසන්න. SymPy ගණිත සත්‍යාපනය සහ අනුමත සටහන් සමඟ.",
+                  )}
+                </Text>
+              </View>
+            )}
+
+            {turns.map((turn, idx) => (
+              <View
+                key={`${turn.id}-${idx}`}
+                style={[
+                  styles.bubble,
+                  turn.role === "student"
+                    ? { alignSelf: "flex-end", backgroundColor: palette.primary, borderColor: palette.primary }
+                    : { alignSelf: "stretch", backgroundColor: palette.card, borderColor: palette.border },
+                ]}
+              >
+                {turn.role === "tutor" && (
+                  <View style={styles.turnMetaRow}>
+                    <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "700" }}>
+                      {verifyLabel(turn.verification_status || turn.verification?.status)}
+                    </Text>
+                    {turn.hint_only_applied && (
+                      <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "700" }}>
+                        {w("Hint-only", "ඉඟි පමණි")}
+                      </Text>
+                    )}
+                  </View>
+                )}
+
+                <Text style={{ color: turn.role === "student" ? "#fff" : palette.text, fontSize: 14, lineHeight: 21 }}>
+                  {turn.content}
+                </Text>
+
+                {turn.working_steps && turn.working_steps.length > 0 && (
+                  <View style={{ marginTop: 8, gap: 4 }}>
+                    {turn.working_steps.map((s) => (
+                      <View
+                        key={s.index}
+                        style={{
+                          borderRadius: 8,
+                          padding: 6,
+                          backgroundColor:
+                            s.status === "correct"
+                              ? "rgba(16,185,129,0.12)"
+                              : s.status === "error"
+                                ? "rgba(239,68,68,0.14)"
+                                : "rgba(245,158,11,0.12)",
+                        }}
+                      >
+                        <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+                          #{s.index}: {s.raw} ({s.status})
+                        </Text>
+                        <Text style={{ color: palette.muted, fontSize: 11 }}>
+                          {lang === "si" ? s.note_si : s.note_en}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+                {turn.diagram && turn.diagram.kind !== "interactive_plot" && (
+                  <View style={{ marginTop: 8 }}>
+                    <TutorDiagramView diagram={turn.diagram} palette={palette} />
+                  </View>
+                )}
+
+                {turn.citations?.length > 0 && (
+                  <View style={styles.citationRow}>
+                    {turn.citations.map((c, ci) => (
+                      <Pressable
+                        key={`${c.source_id}-${ci}`}
+                        onPress={() => void openSource(c.source_id)}
+                        style={[styles.citationChip, { borderColor: palette.primary }]}
+                      >
+                        <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "600" }}>
+                          {c.title}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+
+                {turn.role === "tutor" && (
+                  <View style={styles.footerRow}>
+                    <Pressable onPress={() => void toggleSave(turn.id, turn.saved)}>
+                      <Text style={{ color: turn.saved ? palette.warm : palette.muted, fontSize: 11, fontWeight: "600" }}>
+                        {turn.saved ? w("★ Saved", "★ සුරැකි") : w("☆ Save", "☆ සුරකින්න")}
+                      </Text>
+                    </Pressable>
+                    <Pressable onPress={() => void reportError(turn.id)}>
+                      <Text style={{ color: palette.muted, fontSize: 11 }}>
+                        {w("Report error", "දෝෂයක් වාර්තා")}
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            ))}
+
+            {busy && (
+              <View style={[styles.busyRow, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                <ActivityIndicator size="small" color={palette.primary} />
+                <Text style={{ color: palette.text, fontSize: 12, flex: 1 }}>
+                  {w("Integral AI is thinking...", "Integral AI සිතමින්...")}
+                </Text>
+                <Pressable onPress={() => void stopRequest()} style={styles.stopBtn}>
+                  <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{w("Stop", "නවතන්න")}</Text>
+                </Pressable>
+              </View>
+            )}
+
+            {error ? <Text style={{ color: palette.danger, fontSize: 12 }}>{error}</Text> : null}
+            {notice ? <Text style={{ color: palette.success, fontSize: 12 }}>{notice}</Text> : null}
+
+            {citation && (
+              <View style={[styles.citationBox, { backgroundColor: palette.card, borderColor: palette.primary }]}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                  <Text style={{ color: palette.text, fontWeight: "700", fontSize: 13 }}>{citation.title}</Text>
+                  <Pressable onPress={() => setCitation(null)}>
+                    <Text style={{ color: palette.muted, fontWeight: "700" }}>✕</Text>
+                  </Pressable>
+                </View>
+                <Text style={{ color: palette.text, fontSize: 12, marginTop: 6 }}>{citation.content}</Text>
+              </View>
+            )}
+          </ScrollView>
+        )}
+
+        {/* Optional Math Keyboard */}
+        {showMathKeys && (
+          <View style={[styles.mathKeyBar, { borderTopColor: palette.border, backgroundColor: palette.card }]}>
+            {MATH_KEYS.map((k) => (
+              <Pressable
+                key={k}
+                onPress={() => setInput((prev) => prev + k)}
+                style={[styles.mathKey, { borderColor: palette.border }]}
+              >
+                <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>{k}</Text>
+              </Pressable>
+            ))}
           </View>
+        )}
+
+        {/* Composer */}
+        <View style={[styles.composer, { borderTopColor: palette.border, backgroundColor: palette.card }]}>
+          <Pressable
+            onPress={() => setShowMathKeys((s) => !s)}
+            style={[styles.keyToggle, { borderColor: showMathKeys ? palette.primary : palette.border }]}
+          >
+            <Text style={{ color: showMathKeys ? palette.primary : palette.text, fontWeight: "700" }}>∫x</Text>
+          </Pressable>
+          <TextInput
+            value={input}
+            onChangeText={setInput}
+            placeholder={w("Ask in English, සිංහල, or Singlish...", "English, සිංහල හෝ Singlish වලින් අසන්න...")}
+            placeholderTextColor={palette.muted}
+            multiline
+            style={[styles.input, { color: palette.text, borderColor: palette.border }]}
+          />
+          <Pressable
+            onPress={() => void ask(input)}
+            disabled={busy || !input.trim()}
+            style={[styles.sendBtn, { backgroundColor: palette.primary, opacity: busy || !input.trim() ? 0.5 : 1 }]}
+          >
+            <Text style={{ color: "#fff", fontWeight: "700", fontSize: 13 }}>{w("Send", "යවන්න")}</Text>
+          </Pressable>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -353,26 +473,31 @@ export function TutorModal({
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingTop: 50,
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    gap: 10,
-  },
-  headerTitle: { fontSize: 16, fontWeight: "800" },
-  closeBtn: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
-  langBar: { flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 1 },
-  langPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 },
-  messages: { padding: 14, gap: 10 },
-  bubble: { borderWidth: 1, borderRadius: 16, padding: 12 },
-  citeBtn: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  composerWrap: { borderTopWidth: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 24, gap: 8 },
-  actionsBar: { gap: 6, paddingBottom: 4 },
-  actionChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
-  inputRow: { flexDirection: "row", gap: 8, alignItems: "center" },
-  input: { flex: 1, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
-  sendBtn: { borderRadius: 999, paddingHorizontal: 16, paddingVertical: 11 },
+  root: { flex: 1 },
+  header: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1 },
+  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1 },
+  title: { fontSize: 14, fontWeight: "700", marginTop: 2 },
+  headerBtn: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 },
+  langBar: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1 },
+  langChip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 9, paddingVertical: 4 },
+  actionsBar: { maxHeight: 46, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1 },
+  actionChip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5, marginRight: 6 },
+  body: { flex: 1, padding: 12 },
+  welcomeBox: { borderWidth: 1, borderRadius: 16, padding: 14 },
+  welcomeTitle: { fontSize: 16, fontWeight: "700" },
+  historyRow: { borderWidth: 1, borderRadius: 12, padding: 12 },
+  bubble: { borderWidth: 1, borderRadius: 16, padding: 12, maxWidth: "92%" },
+  turnMetaRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 4 },
+  citationRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
+  citationChip: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 },
+  footerRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 8, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(128,128,128,0.25)" },
+  busyRow: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderRadius: 12, padding: 10 },
+  stopBtn: { backgroundColor: "#e11d48", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
+  citationBox: { borderWidth: 1, borderRadius: 12, padding: 12 },
+  mathKeyBar: { flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 8, borderTopWidth: 1 },
+  mathKey: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
+  composer: { flexDirection: "row", alignItems: "flex-end", gap: 8, padding: 10, borderTopWidth: 1 },
+  keyToggle: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9 },
+  input: { flex: 1, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, maxHeight: 96, fontSize: 14 },
+  sendBtn: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
 });

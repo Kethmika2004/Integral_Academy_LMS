@@ -6,6 +6,7 @@ import { DemoLayout } from "@/components/ia/DemoLayout";
 import { AdminPapersDesk } from "@/components/ia/AdminPapersDesk";
 import { AdminAcademicDesk } from "@/components/ia/AdminAcademicDesk";
 import { AdminDailyQuestionDesk } from "@/components/ia/AdminDailyQuestionDesk";
+import { AdminTutorDesk } from "@/components/ia/AdminTutorDesk";
 import { AdminPublicContentDesk } from "@/components/ia/AdminPublicContentDesk";
 import { AdminPushDesk } from "@/components/ia/AdminPushDesk";
 import { useData, useWords, Field, Submit, Wait, statusName } from "@/components/ia/Forms";
@@ -450,6 +451,7 @@ function Admin() {
         <div className="mt-6">
           <AdminDailyQuestionDesk />
         </div>
+        <AdminTutorDesk months={data.months} />
         <AdminPapersDesk months={data.months} />
         <AdminAcademicDesk months={data.months} />
       </>
