@@ -396,3 +396,63 @@
 [data-density="compact"] .demo .card {
   padding: clamp(0.85rem, 2vw, 1.45rem);
 }
+
+/* Integral AI isolated workspace typography, equation scroll safety, and mathematical animations */
+.ia-ai-root {
+  overflow-wrap: normal;
+  word-break: normal;
+  font-family: var(--font-sans);
+}
+.ia-ai-root .ia-ai-msg-body {
+  overflow-wrap: break-word;
+}
+.ia-ai-root .ia-ai-msg-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding-block: 0.25rem;
+  margin-block: 0.5rem;
+}
+.ia-ai-root .ia-ai-msg-body .katex {
+  max-width: 100%;
+}
+
+@keyframes ia-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes ia-msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes ia-dot-wave {
+  0%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+.ia-panel-enter {
+  animation: ia-panel-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ia-msg-enter {
+  animation: ia-msg-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ia-dot-1 { animation: ia-dot-wave 1.1s ease-in-out 0s infinite; }
+.ia-dot-2 { animation: ia-dot-wave 1.1s ease-in-out 0.18s infinite; }
+.ia-dot-3 { animation: ia-dot-wave 1.1s ease-in-out 0.36s infinite; }
