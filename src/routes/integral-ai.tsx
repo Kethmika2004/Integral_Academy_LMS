@@ -36,8 +36,8 @@ function IntegralAiPage() {
 
   if (authorized === null) {
     return (
-      <StudentShell>
-        <div className="flex min-h-[60vh] items-center justify-center text-sm text-muted-foreground">
+      <StudentShell fullViewport>
+        <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
           Loading Integral AI...
         </div>
       </StudentShell>
@@ -47,8 +47,8 @@ function IntegralAiPage() {
   if (!authorized) return null;
 
   return (
-    <StudentShell>
-      <div className="mx-auto max-w-7xl px-0 py-0 sm:px-4 sm:py-3">
+    <StudentShell fullViewport>
+      <div className="h-full w-full min-h-0 overflow-hidden">
         <IntegralAiWorkspace
           initialThreadId={initialThreadId}
           initialPostId={initialPostId}

@@ -29,7 +29,13 @@ import { useWords } from "./Forms";
 import { call, type SettingsBundle, type Viewer } from "@/lib/client";
 import { usePrefs } from "@/lib/prefs";
 
-export function StudentShell({ children }: { children: ReactNode }) {
+export function StudentShell({
+  children,
+  fullViewport = false,
+}: {
+  children: ReactNode;
+  fullViewport?: boolean;
+}) {
   const w = useWords();
   const { lang, setLang, theme, toggleTheme, applyServerSettings } = usePrefs();
   const [ready, setReady] = useState(false);
@@ -206,7 +212,14 @@ export function StudentShell({ children }: { children: ReactNode }) {
   ];
 
   return (
-    <div inert={!ready} className="relative isolate min-h-screen overflow-x-clip">
+    <div
+      inert={!ready}
+      className={
+        fullViewport
+          ? "relative isolate grid h-[100vh] h-[100dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden"
+          : "relative isolate min-h-screen overflow-x-clip"
+      }
+    >
       <div className="fixed inset-0 -z-10 opacity-70">
         <MathBackdrop />
       </div>
@@ -485,7 +498,11 @@ export function StudentShell({ children }: { children: ReactNode }) {
         viewerId={me?.id}
       />
 
-      <main className="demo relative mx-auto max-w-6xl px-4 py-6 md:py-10">{children}</main>
+      {fullViewport ? (
+        <main className="relative min-h-0 overflow-hidden">{children}</main>
+      ) : (
+        <main className="demo relative mx-auto max-w-6xl px-4 py-6 md:py-10">{children}</main>
+      )}
     </div>
   );
 }

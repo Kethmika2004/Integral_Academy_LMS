@@ -5,6 +5,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -185,23 +186,25 @@ export function TutorModal({
   }
 
   const verifyLabel = (status?: string) => {
-    if (status === "verified") return w("✓ Verified Math", "✓ සත්‍යාපිතයි");
-    if (status === "partial") return w("~ Partial", "~ අර්ධ");
-    return w("Explanation", "පැහැදිලි කිරීම");
+    if (status === "verified") return w("✓ Verified", "✓ තහවුරුයි");
+    if (status === "partial") return w("Partially verified", "අර්ධ තහවුරු");
+    return "";
   };
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <SafeAreaView style={[styles.root, { backgroundColor: palette.bg }]}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 8 : 0}
         style={[styles.root, { backgroundColor: palette.bg }]}
       >
         {/* Header */}
         <View style={[styles.header, { borderBottomColor: palette.border, backgroundColor: palette.card }]}>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.eyebrow, { color: palette.warm }]}>∫A · INTEGRAL AI</Text>
+            <Text style={[styles.eyebrow, { color: palette.warm }]}>∫A INTEGRAL AI</Text>
             <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
-              {problemTitle || w("Understand the mathematics behind every answer.", "සෑම පිළිතුරක් පිටුපසම ඇති ගණිතය තේරුම් ගන්න.")}
+              {problemTitle || w("How can I help you today?", "අද ඔබට උදව් වෙන්නෙ කොහොමද?")}
             </Text>
           </View>
           <Pressable
@@ -295,12 +298,12 @@ export function TutorModal({
             {turns.length === 0 && (
               <View style={[styles.welcomeBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
                 <Text style={[styles.welcomeTitle, { color: palette.text }]}>
-                  {w("What would you like to understand today?", "අද ඔබට තේරුම් ගන්න අවශ්‍ය මොනවාද?")}
+                  {w("How can I help you today?", "අද ඔබට උදව් වෙන්නෙ කොහොමද?")}
                 </Text>
-                <Text style={{ color: palette.muted, fontSize: 12, marginTop: 4 }}>
+                <Text style={{ color: palette.muted, fontSize: 13, marginTop: 4 }}>
                   {w(
-                    "Ask in English, සිංහල, or Singlish. Integral AI verifies calculations with SymPy and cites your authorized notes.",
-                    "ඉංග්‍රීසි, සිංහල හෝ Singlish වලින් අසන්න. SymPy ගණිත සත්‍යාපනය සහ අනුමත සටහන් සමඟ.",
+                    "Ask in English, සිංහල or Singlish.",
+                    "ඉංග්‍රීසි, සිංහල හෝ Singlish වලින් අසන්න.",
                   )}
                 </Text>
               </View>
@@ -454,7 +457,7 @@ export function TutorModal({
           <TextInput
             value={input}
             onChangeText={setInput}
-            placeholder={w("Ask in English, සිංහල, or Singlish...", "English, සිංහල හෝ Singlish වලින් අසන්න...")}
+            placeholder={w("Ask Integral AI anything...", "Integral AI වෙතින් ඕනෑම දෙයක් අසන්න...")}
             placeholderTextColor={palette.muted}
             multiline
             style={[styles.input, { color: palette.text, borderColor: palette.border }]}
@@ -468,6 +471,7 @@ export function TutorModal({
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+      </SafeAreaView>
     </Modal>
   );
 }
