@@ -106,35 +106,17 @@ The goal is to develop independent mathematical thinkers who understand the reas
 
 ---
 
-### 🧠 Intelligent Mathematics Tutor
+### 🧠 Integral AI — Bilingual Mathematics Tutor
 
-A bilingual mathematics tutoring environment designed around Advanced Level mathematical reasoning.
+*Understand the mathematics behind every answer.* · *සෑම පිළිතුරක් පිටුපසම ඇති ගණිතය තේරුම් ගන්න.*
 
-The tutor supports seven learning modes.
+A hardware-aware local bilingual conversational mathematics tutor running on Ollama (`127.0.0.1:11434`) + Python SymPy + access-controlled local RAG with a strict `$0.00` spending cap (`AI_MODE=local`, `AI_CLOUD_ENABLED=false`).
 
-| Mode | Purpose |
-|:---|:---|
-| 💡 Hint | Provide a starting point for independent thinking |
-| 🧩 Step by Step | Explain mathematical reasoning progressively |
-| ⚡ Shortest Method | Explore efficient examination techniques |
-| 📈 Graph Visualization | Demonstrate mathematical relationships visually |
-| 📝 Short Notes | Summarize important concepts |
-| 🎯 Practice Questions | Generate opportunities for further practice |
-| 🔍 Check My Working | Identify unsupported mathematical steps |
-
-Additional capabilities include:
-
-- English, Sinhala and mixed-language interactions
-- Teacher-approved reference materials
-- Mathematical expression rendering
-- Bounded mathematical verification
-- Private conversation history
-- Assessment-specific hint restrictions
-- Mathematical error reporting
-- Configurable AI usage limits
-
-> [!NOTE]
-> The default development configuration uses a local demonstration provider with a zero-dollar spending cap. Live AI integrations require separate configuration and academic evaluation.
+- **10 Teaching Modes:** Explain Simply, Guide Me (Hints), Step-by-Step, Check My Answer, Check My Working (color-coded SymPy step verifier), Another Method, Exam Mode, Practice, Revision Summary, and Visual / Graph Mode.
+- **Native Language Support:** English, සිංහල (Sinhala Unicode), Singlish, and mixed input backed by a 40-term editable Sri Lankan A/L Combined Mathematics glossary.
+- **Interactive Graphs & Handwriting OCR:** Declarative interactive coordinate plotter with live sliders + private handwritten photo/PDF upload with mandatory *"I understood your question as:"* confirmation.
+- **Dedicated `/integral-ai` Workspace & 10-Tab Admin Control Centre:** Multi-turn streaming SSE chat, pinned/saved history, temporary incognito chats, student AI memory privacy controls, and live GPU VRAM/TTFT/verification telemetry.
+- Full architecture, Windows/Ollama setup, 100-case evaluation, and RTX 4050 benchmarks: [docs/integral-ai.md](docs/integral-ai.md) · Startup helper: `scripts/start-local-ai.ps1`.
 
 ---
 
