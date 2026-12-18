@@ -1162,7 +1162,7 @@ function SocialPostCard({
                   className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-primary hover:bg-primary/10"
                 >
                   <Sparkles className="size-3.5" />
-                  {w("Ask Integral AI", "ගණිත ගුරුවරයාගෙන් අසන්න")}
+                  {w("Ask Integral AI", "Integral AI ගෙන් අසන්න")}
                 </button>
                 {post.external_url && post.source_available && (
                   <a

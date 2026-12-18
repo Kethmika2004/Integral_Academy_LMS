@@ -2,10 +2,15 @@ import { useId } from "react";
 import { velocity } from "@/lib/motion";
 import type { TutorDiagramData } from "@/lib/client";
 import { useWords } from "./Forms";
+import { InteractiveMathGraph } from "./InteractiveMathGraph";
 
 export function TutorDiagram({ diagram }: { diagram: TutorDiagramData }) {
   const w = useWords();
   const uid = useId().replace(/:/g, "");
+
+  if (diagram.kind === "interactive_plot") {
+    return <InteractiveMathGraph spec={diagram} />;
+  }
 
   if (diagram.kind === "velocity-time") {
     const x = (s: number) => 72 + s * 70;

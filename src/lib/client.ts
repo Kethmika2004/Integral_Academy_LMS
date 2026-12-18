@@ -1031,6 +1031,15 @@ export type AdminPublicContentData = {
   updated_at: string | null;
 };
 
+export type InteractivePlotSlider = {
+  id: string;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+};
+
 export type TutorDiagramData =
   | {
       kind: "velocity-time";
@@ -1049,24 +1058,60 @@ export type TutorDiagramData =
       assumptions?: string;
       forces: { symbol: string; label: string }[];
       textEquivalent: string;
+    }
+  | {
+      kind: "interactive_plot";
+      preset:
+        | "quadratic_tangent"
+        | "integral_power"
+        | "integral_arctan"
+        | "projectile"
+        | "trig_wave"
+        | "complex_plane";
+      title_en: string;
+      title_si: string;
+      xLabel: string;
+      yLabel: string;
+      domain: [number, number];
+      range: [number, number];
+      shade?: { from: number; to: number };
+      sliders: InteractivePlotSlider[];
+      hint_only?: boolean;
     };
+
+export type WorkingStepVerdict = {
+  index: number;
+  raw: string;
+  status: "correct" | "clarify" | "error" | "unverified";
+  note_en: string;
+  note_si: string;
+};
 
 export type TutorCitation = {
   source_id: number;
+  chunk_id?: number;
   title: string;
-  subject_area: "pure" | "applied";
+  subject_area: "pure" | "applied" | "general";
   topic: string;
   syllabus_version: string;
-  language: "en" | "si" | "both";
+  language?: "en" | "si" | "both";
   page_or_section: string;
+  page_number?: number;
   synthetic_example: boolean;
+  relevance?: number;
+  excerpt?: string;
 };
 
 export type TutorVerification = {
+  status?: "verified" | "partial" | "explanation_only" | "unverified";
   auto_verified?: boolean;
+  op?: string | null;
+  method?: string;
+  result_latex?: string | null;
   domain?: string;
   units?: Record<string, string>;
   hint_only_guarded?: boolean;
+  integrity_reason?: string | null;
   clarification_required?: boolean;
   missing_fields?: string[];
   first_unsupported_step?: string;
@@ -1078,10 +1123,21 @@ export type TutorTurn = {
   id: number;
   role: "student" | "tutor";
   action: string;
-  language: "en" | "si" | "both";
+  teaching_mode?: string;
+  language: "auto" | "en" | "si" | "singlish" | "both";
+  detected_language?: string;
   content: string;
   diagram: TutorDiagramData | null;
   verification: TutorVerification | null;
+  verification_status?: "verified" | "partial" | "explanation_only" | "unverified";
+  working_steps?: WorkingStepVerdict[];
+  attachment_id?: number | null;
+  feedback?: "" | "up" | "down";
+  saved?: boolean;
+  latency_ms?: number;
+  ttft_ms?: number;
+  tokens_per_sec?: number;
+  model_used?: string;
   citations: TutorCitation[];
   provider_mode: string;
   hint_only_applied: boolean;
@@ -1093,13 +1149,24 @@ export type TutorThreadSummary = {
   post_id: number | null;
   context_key: string;
   title: string;
-  language: "en" | "si" | "both";
+  language: "auto" | "en" | "si" | "singlish" | "both";
+  pinned?: boolean;
+  teaching_mode?: string;
+  response_lang?: string;
+  daily_question_id?: number | null;
   created: string;
   updated: string;
 };
 
 export type TutorThreadsData = {
-  provider: "local-demo" | "anthropic" | "openai";
+  provider: "local-demo" | "ollama" | "anthropic" | "openai" | "gemini";
+  ai_mode?: "local" | "hybrid" | "cloud";
+  text_model?: string;
+  vision_model?: string;
+  rag_enabled?: boolean;
+  vision_enabled?: boolean;
+  math_verify_enabled?: boolean;
+  maintenance_mode?: boolean;
   hint_only_active: boolean;
   daily_used: number;
   daily_limit: number;
@@ -1112,10 +1179,227 @@ export type TutorThreadDetail = {
 };
 
 export type TutorAskResponse = {
-  thread_id: number;
-  student_turn_id: number;
+  thread_id: number | null;
+  request_id?: string;
+  is_temporary?: boolean;
+  student_turn_id: number | null;
   turn: TutorTurn;
 };
+
+export type AiAttachment = {
+  id: number;
+  filename: string;
+  mime: string;
+  byte_size: number;
+  ocr_status: "pending" | "extracted" | "confirmed" | "failed";
+  ocr_text: string;
+  ocr_latex: string;
+  ocr_notes: string;
+  preview_url: string;
+  created_at: string;
+};
+
+export type TutorMemoryBundle = {
+  memory: {
+    personalization_enabled: boolean;
+    preferred_language: "auto" | "en" | "si" | "singlish" | "both";
+    default_mode: string;
+    remembered_notes: { id: string; text: string }[];
+    weak_topics: string[];
+  };
+  stats: {
+    total_threads: number;
+    saved_count: number;
+  };
+  teaching_modes: { id: string; label_en: string; label_si: string; instruction: string }[];
+  local_ai_online: boolean;
+};
+
+export type AdminAiDashboard = {
+  env: {
+    aiMode: string;
+    aiProvider: string;
+    cloudEnabled: boolean;
+    spendingCapUsd: number;
+    textModel: string;
+    visionModel: string;
+    maxConcurrency: number;
+    numCtx: number;
+    ollamaHost: string;
+  };
+  config: {
+    provider: "local-demo" | "ollama" | "anthropic" | "openai" | "gemini";
+    ai_mode: "local" | "hybrid" | "cloud";
+    text_model: string;
+    vision_model: string;
+    embed_model: string;
+    max_concurrency: number;
+    num_ctx: number;
+    max_tokens: number;
+    hint_only_global: boolean;
+    maintenance_mode: boolean;
+    math_verify_enabled: boolean;
+    rag_enabled: boolean;
+    vision_enabled: boolean;
+    cloud_enabled: boolean;
+    spending_cap_usd: number;
+    monthly_cap_usd: number;
+    per_student_daily_limit: number;
+    timeout_ms: number;
+    system_prompt_extra: string;
+  };
+  ollama: {
+    reachable: boolean;
+    host: string;
+    models: { name: string; size_gb: number; parameter_size: string; quantization: string; family: string; digest: string }[];
+    running: { name: string; size_vram_mb: number; expires_at: string }[];
+    error?: string;
+  };
+  gpu: {
+    available: boolean;
+    name: string;
+    memory_total_mib: number;
+    memory_used_mib: number;
+    memory_free_mib: number;
+    utilization_pct: number;
+    temperature_c: number;
+  };
+  sympy: { ok: boolean; sympy_version?: string; pypdf_version?: string; error?: string };
+  queue: {
+    active: number;
+    queued: number;
+    max_concurrency: number;
+    active_model: string | null;
+    completed: number;
+    failed: number;
+    cancelled: number;
+    timeouts: number;
+    peakQueueDepth: number;
+  };
+  metrics: {
+    total_requests: number;
+    requests_24h: number;
+    ok_count: number;
+    fallback_count: number;
+    error_count: number;
+    avg_latency_ms: number;
+    avg_ttft_ms: number;
+    avg_tok_per_sec: number;
+    verified_count: number;
+    rag_grounded_count: number;
+    total_cost_usd: number;
+  };
+  feedbackSummary: { thumbs_up: number; thumbs_down: number; saved_total: number };
+  recentFeedback: {
+    id: number;
+    feedback: "up" | "down";
+    feedback_note: string;
+    teaching_mode: string;
+    language: string;
+    verification_status: string;
+    model_used: string;
+    snippet: string;
+    created: string;
+    student_login: string;
+    student_name: string;
+  }[];
+  modeBreakdown: { teaching_mode: string; n: number }[];
+  langBreakdown: { language: string; n: number }[];
+  ragStats: { total_chunks: number; indexed_sources: number };
+  glossary: {
+    id: number;
+    category: string;
+    term_en: string;
+    term_si: string;
+    singlish_aliases: string;
+    symbol: string;
+    explanation_en: string;
+    explanation_si: string;
+  }[];
+  recentLogs: {
+    id: number;
+    provider: string;
+    model: string;
+    teaching_mode: string;
+    language: string;
+    status: string;
+    ttft_ms: number;
+    latency_ms: number;
+    tokens_out: number;
+    tokens_per_sec: number;
+    verification_status: string;
+    rag_hits: number;
+    cost_usd: number;
+    error_code: string;
+    student_login: string | null;
+    created_at: string;
+  }[];
+};
+
+export async function streamTutor(
+  body: Record<string, unknown>,
+  handlers: {
+    onMeta?: (data: Record<string, unknown>) => void;
+    onCitations?: (citations: TutorCitation[]) => void;
+    onDiagram?: (diagram: TutorDiagramData) => void;
+    onVerification?: (data: Record<string, unknown>) => void;
+    onToken?: (token: string) => void;
+    onDone?: (data: TutorAskResponse) => void;
+    onError?: (err: { code: string; message: string }) => void;
+  },
+  signal?: AbortSignal,
+): Promise<TutorAskResponse | null> {
+  const res = await fetch("/api/tutor-stream", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+  if (!res.ok || !res.body) {
+    const errJson = await res.json().catch(() => ({ error: "unavailable" }));
+    throw Error(errJson.error || errJson.code || "unavailable");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let finalData: TutorAskResponse | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let sep;
+    while ((sep = buf.indexOf("\n\n")) !== -1) {
+      const block = buf.slice(0, sep);
+      buf = buf.slice(sep + 2);
+      let evt = "message";
+      let dataStr = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) evt = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+      }
+      if (!dataStr) continue;
+      try {
+        const parsed = JSON.parse(dataStr);
+        if (evt === "meta") handlers.onMeta?.(parsed);
+        else if (evt === "citations") handlers.onCitations?.(parsed.citations || []);
+        else if (evt === "diagram") handlers.onDiagram?.(parsed.diagram);
+        else if (evt === "verification") handlers.onVerification?.(parsed);
+        else if (evt === "token") handlers.onToken?.(parsed.token || "");
+        else if (evt === "done") {
+          finalData = parsed as TutorAskResponse;
+          handlers.onDone?.(finalData);
+        } else if (evt === "error") {
+          handlers.onError?.(parsed);
+        }
+      } catch {
+        // ignore malformed SSE chunk
+      }
+    }
+  }
+  return finalData;
+}
 
 export type TutorSourceDetail = {
   id: number;

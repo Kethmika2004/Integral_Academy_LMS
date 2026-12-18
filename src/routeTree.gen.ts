@@ -15,6 +15,7 @@ import { Route as ArchiveRouteImport } from './routes/archive'
 import { Route as AssessmentsRouteImport } from './routes/assessments'
 import { Route as ClassesRouteImport } from './routes/classes'
 import { Route as EnrollmentsRouteImport } from './routes/enrollments'
+import { Route as IntegralAiRouteImport } from './routes/integral-ai'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MessagesRouteImport } from './routes/messages'
 import { Route as MfaRouteImport } from './routes/mfa'
@@ -58,6 +59,11 @@ const ClassesRoute = ClassesRouteImport.update({
 const EnrollmentsRoute = EnrollmentsRouteImport.update({
   id: '/enrollments',
   path: '/enrollments',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const IntegralAiRoute = IntegralAiRouteImport.update({
+  id: '/integral-ai',
+  path: '/integral-ai',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -138,6 +144,7 @@ export interface FileRoutesByFullPath {
   '/assessments': typeof AssessmentsRoute
   '/classes': typeof ClassesRoute
   '/enrollments': typeof EnrollmentsRoute
+  '/integral-ai': typeof IntegralAiRoute
   '/login': typeof LoginRoute
   '/messages': typeof MessagesRoute
   '/mfa': typeof MfaRoute
@@ -160,6 +167,7 @@ export interface FileRoutesByTo {
   '/assessments': typeof AssessmentsRoute
   '/classes': typeof ClassesRoute
   '/enrollments': typeof EnrollmentsRoute
+  '/integral-ai': typeof IntegralAiRoute
   '/login': typeof LoginRoute
   '/messages': typeof MessagesRoute
   '/mfa': typeof MfaRoute
@@ -183,6 +191,7 @@ export interface FileRoutesById {
   '/assessments': typeof AssessmentsRoute
   '/classes': typeof ClassesRoute
   '/enrollments': typeof EnrollmentsRoute
+  '/integral-ai': typeof IntegralAiRoute
   '/login': typeof LoginRoute
   '/messages': typeof MessagesRoute
   '/mfa': typeof MfaRoute
@@ -207,6 +216,7 @@ export interface FileRouteTypes {
     | '/assessments'
     | '/classes'
     | '/enrollments'
+    | '/integral-ai'
     | '/login'
     | '/messages'
     | '/mfa'
@@ -229,6 +239,7 @@ export interface FileRouteTypes {
     | '/assessments'
     | '/classes'
     | '/enrollments'
+    | '/integral-ai'
     | '/login'
     | '/messages'
     | '/mfa'
@@ -251,6 +262,7 @@ export interface FileRouteTypes {
     | '/assessments'
     | '/classes'
     | '/enrollments'
+    | '/integral-ai'
     | '/login'
     | '/messages'
     | '/mfa'
@@ -274,6 +286,7 @@ export interface RootRouteChildren {
   AssessmentsRoute: typeof AssessmentsRoute
   ClassesRoute: typeof ClassesRoute
   EnrollmentsRoute: typeof EnrollmentsRoute
+  IntegralAiRoute: typeof IntegralAiRoute
   LoginRoute: typeof LoginRoute
   MessagesRoute: typeof MessagesRoute
   MfaRoute: typeof MfaRoute
@@ -332,6 +345,13 @@ declare module '@tanstack/react-router' {
       path: '/enrollments'
       fullPath: '/enrollments'
       preLoaderRoute: typeof EnrollmentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/integral-ai': {
+      id: '/integral-ai'
+      path: '/integral-ai'
+      fullPath: '/integral-ai'
+      preLoaderRoute: typeof IntegralAiRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -442,6 +462,7 @@ const rootRouteChildren: RootRouteChildren = {
   AssessmentsRoute: AssessmentsRoute,
   ClassesRoute: ClassesRoute,
   EnrollmentsRoute: EnrollmentsRoute,
+  IntegralAiRoute: IntegralAiRoute,
   LoginRoute: LoginRoute,
   MessagesRoute: MessagesRoute,
   MfaRoute: MfaRoute,

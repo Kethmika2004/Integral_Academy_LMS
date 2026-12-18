@@ -16,6 +16,7 @@ import {
   Moon,
   Search,
   Settings,
+  Sparkles,
   Sun,
   User,
   X,
@@ -151,6 +152,7 @@ export function StudentShell({ children }: { children: ReactNode }) {
 
   const mainNav = [
     { href: "/student", label: w("Home", "මුල් පිටුව"), icon: Home, match: (p: string) => p === "/student" },
+    { href: "/integral-ai", label: w("Integral AI", "Integral AI ගුරුවරයා"), icon: Sparkles, match: (p: string) => p.startsWith("/integral-ai") },
     { href: "/classes", label: w("My Classes", "මගේ පන්ති"), icon: BookOpen, match: (p: string) => p.startsWith("/classes") },
     { href: "/enrollments", label: w("Enrollments", "ලියාපදිංචි"), icon: GraduationCap, match: (p: string) => p.startsWith("/enrollments") },
     { href: "/papers", label: w("Papers", "ප්‍රශ්න පත්‍ර"), icon: FileText, match: (p: string) => p.startsWith("/papers") },
