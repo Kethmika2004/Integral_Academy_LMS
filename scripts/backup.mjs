@@ -102,6 +102,11 @@ export const TABLE_ORDER = [
   "daily_scheduler_log",
   "daily_achievement",
   "daily_challenge_audit",
+  "ai_attachment",
+  "ai_document_chunk",
+  "ai_student_memory",
+  "ai_glossary",
+  "ai_request_log",
 ];
 
 function serializeValue(val) {

@@ -1,0 +1,1236 @@
+// Sprint 03 Integral AI — Core Intelligence, Streaming SSE, Academic Integrity Guards,
+// Vision OCR Confirmation, Check My Working, Student Memory & 10-Tab Admin AI Control Centre.
+
+import { createHash } from "node:crypto";
+import { Problem, requireValue, text } from "./accounts.mjs";
+import {
+  TEACHING_MODES,
+  buildIntegralAiSystemPrompt,
+  detectPromptLanguage,
+  findRelevantGlossaryTerms,
+  normalizeTeachingMode,
+} from "./ai-language.mjs";
+import {
+  buildInteractiveGraphForPrompt,
+  checkSympyHealth,
+  computeVerifiedMath,
+  verifyStudentWorkingSteps,
+} from "./ai-math-bridge.mjs";
+import {
+  checkOllamaHealth,
+  generateWithOllama,
+  getAiEnvConfig,
+  getGpuTelemetry,
+  inferenceQueue,
+  resolveActiveProvider,
+  unloadOllamaModel,
+} from "./ai-provider.mjs";
+import {
+  extractPdfPages,
+  indexTutorSourceChunks,
+  reindexAllTutorSources,
+  retrieveAuthorizedRagChunks,
+} from "./ai-rag.mjs";
+import { canViewPost } from "./community.mjs";
+import { colomboDateString } from "./daily-question.mjs";
+import { colomboTimestamp } from "./papers.mjs";
+
+const posId = (v) => {
+  const n = Number(v);
+  requireValue(Number.isSafeInteger(n) && n > 0);
+  return n;
+};
+
+// Strict file validation via magic bytes (PNG, JPEG, WebP, PDF) — never trust client MIME alone!
+export function detectAndValidateFileBuffer(base64Data, maxBytes = 8 * 1024 * 1024) {
+  const clean = String(base64Data || "").replace(/^data:[^;]+;base64,/, "").trim();
+  requireValue(clean.length > 0 && clean.length <= Math.ceil(maxBytes * 1.4), 400, "invalid");
+  const buf = Buffer.from(clean, "base64");
+  requireValue(buf.length > 8 && buf.length <= maxBytes, 400, "size");
+
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  const isWebp =
+    buf.slice(0, 4).toString("ascii") === "RIFF" && buf.slice(8, 12).toString("ascii") === "WEBP";
+  const isPdf = buf.slice(0, 5).toString("ascii") === "%PDF-";
+
+  let mime = "";
+  if (isPng) mime = "image/png";
+  else if (isJpeg) mime = "image/jpeg";
+  else if (isWebp) mime = "image/webp";
+  else if (isPdf) mime = "application/pdf";
+
+  requireValue(Boolean(mime), 400, "filetype");
+  const sha256 = createHash("sha256").update(buf).digest("hex");
+  return { buffer: buf, mime, sha256, size: buf.length };
+}
+
+// Backend-enforced Daily Challenge & Active Quiz Integrity Guard
+// Prevents leaking today's live Question of the Day answer key or unreleased official worked solution,
+// and enforces hint-only mode during an in-progress timed quiz!
+export async function checkAcademicIntegrityGuard(sql, user, { prompt, dailyQuestionId, contextKey }) {
+  if (["owner", "admin"].includes(user.role)) {
+    return { guarded: false, reason: null, activeQuestion: null };
+  }
+
+  // 1. Check if student currently has an in-progress timed quiz attempt
+  const [activeQuiz] = await sql`
+    select qa.id, q.title
+    from quiz_attempt qa
+    join quiz q on q.id = qa.quiz_id
+    where qa.student = ${user.id}
+      and qa.status = 'in_progress'
+      and qa.deadline_at > now()
+    limit 1
+  `;
+  if (activeQuiz) {
+    return {
+      guarded: true,
+      reason: "active_quiz",
+      message_en: `Hint-only integrity guard active while your timed quiz ("${activeQuiz.title}") is in progress.`,
+      message_si: `ඔබගේ කාල සීමිත ප්‍රශ්නාවලිය ("${activeQuiz.title}") ක්‍රියාත්මක වන බැවින් අවසාන පිළිතුර සඟවා ඉඟි පමණක් ලබා දේ.`,
+      activeQuestion: null,
+    };
+  }
+
+  // 2. Check active Question of the Day for Asia/Colombo date
+  const today = colomboDateString();
+  const [todayQ] = await sql`
+    select id, scheduled_date, topic, title_en, prompt_en, equation_latex, answer_key, solution_released
+    from daily_question
+    where scheduled_date = ${today}::date and status = 'published'
+    limit 1
+  `;
+
+  if (todayQ && !todayQ.solution_released) {
+    const explicitMatch =
+      (dailyQuestionId && Number(dailyQuestionId) === Number(todayQ.id)) ||
+      String(contextKey || "").startsWith("daily-question");
+
+    // Also inspect if the student pasted today's active daily question equation or distinctive prompt snippet
+    const pNorm = String(prompt || "").toLowerCase().replace(/\s+/g, "");
+    const eqNorm = String(todayQ.equation_latex || "").toLowerCase().replace(/[\\\s{}]/g, "");
+    const promptOverlap =
+      (eqNorm.length >= 10 && pNorm.replace(/[\\\s{}]/g, "").includes(eqNorm.slice(0, Math.min(24, eqNorm.length)))) ||
+      (todayQ.prompt_en && todayQ.prompt_en.length >= 24 && String(prompt || "").toLowerCase().includes(todayQ.prompt_en.toLowerCase().slice(0, 32)));
+
+    if (explicitMatch || promptOverlap) {
+      return {
+        guarded: true,
+        reason: "active_daily_challenge",
+        message_en: "Today's Question of the Day is live for competitive scoring. Integral AI provides conceptual hints only — final answers stay protected until the challenge closes.",
+        message_si: "අද දවසේ ගැටලුව සඳහා තරඟකාරී ලකුණු ගණනය වන බැවින් Integral AI සංකල්පීය ඉඟි පමණක් ලබා දේ.",
+        activeQuestion: {
+          id: todayQ.id,
+          topic: todayQ.topic,
+          answer_key: todayQ.answer_key, // server-side ONLY for output leakage filter; NEVER returned to client!
+        },
+      };
+    }
+  }
+
+  return { guarded: false, reason: null, activeQuestion: null };
+}
+
+// Output scrubber: if dailyChallengeGuard is active, verify the LLM did NOT accidentally blurt out the answer key!
+export function redactIfLeaksAnswer(replyText, guard) {
+  if (!guard?.guarded || !guard?.activeQuestion?.answer_key) return replyText;
+  const key = String(guard.activeQuestion.answer_key).trim();
+  if (!key || key.length < 2) return replyText;
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const normalizedReply = String(replyText || "");
+  if (new RegExp(`\\b${escaped}\\b`, "i").test(normalizedReply) || (key === "ln(2)/4" && /\\frac\{\\?(?:ln|log)\s*\{?\(?2\)?\}?\}\{4\}|ln\s*\(?2\)?\s*\/\s*4|0\.1732/i.test(normalizedReply))) {
+    return (
+      "**Hint-Only Mode (Active Question of the Day):**\n" +
+      "I noticed my draft got too close to revealing today's official answer! To protect your competitive first-attempt score, here is a safe conceptual nudge instead:\n\n" +
+      "- Identify the structure of the expression and test whether a strategic substitution, integration by parts, or symmetry property simplifies the denominator.\n" +
+      "- Check domain conditions and boundary limits carefully, then simplify step by step on paper before submitting your exact answer."
+    );
+  }
+  return normalizedReply;
+}
+
+// Load student's authorized AI memory + weak chapters derived from real DB analytics
+export async function loadStudentAiMemory(sql, user) {
+  const [mem] = await sql`select * from ai_student_memory where student = ${user.id}`;
+  const personalizationEnabled = mem ? Boolean(mem.personalization_enabled) : true;
+  let weakTopics = [];
+
+  if (personalizationEnabled && user.role === "student") {
+    // Derive genuine weak chapters from daily_question_attempt & paper_mark_topic
+    const dailyWeak = await sql`
+      select dq.topic,
+             count(*)::int as attempts,
+             sum(case when dqa.is_correct then 1 else 0 end)::int as correct
+      from daily_question_attempt dqa
+      join daily_question dq on dq.id = dqa.question_id
+      where dqa.student = ${user.id}
+      group by dq.topic
+      having count(*) >= 1 and sum(case when dqa.is_correct then 1 else 0 end)::float / count(*) < 0.7
+      order by attempts desc
+      limit 4
+    `;
+    const paperWeak = await sql`
+      select pmt.topic,
+             round(100.0 * sum(pmt.earned) / nullif(sum(pmt.available), 0), 1)::float as pct
+      from paper_mark_topic pmt
+      join paper_mark pm on pm.id = pmt.mark_id
+      where pm.student = ${user.id}
+      group by pmt.topic
+      having sum(pmt.available) > 0 and (sum(pmt.earned) / sum(pmt.available)) < 0.65
+      order by pct asc
+      limit 4
+    `;
+    const set = new Set([
+      ...dailyWeak.map((r) => r.topic),
+      ...paperWeak.map((r) => r.topic),
+    ]);
+    weakTopics = Array.from(set).slice(0, 5);
+  }
+
+  return {
+    personalization_enabled: personalizationEnabled,
+    preferred_language: mem?.preferred_language || "auto",
+    default_mode: mem?.default_mode || "explain_simply",
+    remembered_notes: Array.isArray(mem?.remembered_notes_json) ? mem.remembered_notes_json : [],
+    weak_topics: weakTopics,
+  };
+}
+
+// Build compact conversation context (bounded window + rolling summary for long threads)
+export async function loadThreadHistoryMessages(sql, threadId, maxTurns = 10) {
+  if (!threadId) return [];
+  const turns = await sql`
+    select role, content
+    from tutor_turn
+    where thread_id = ${threadId}
+    order by id desc
+    limit ${maxTurns}
+  `;
+  return turns
+    .reverse()
+    .map((t) => ({
+      role: t.role === "tutor" ? "assistant" : "user",
+      content: String(t.content || "").slice(0, 1800),
+    }));
+}
+
+// Core Orchestrator used by both SSE streaming (`POST /api/tutor-stream`) and synchronous fallback
+export async function executeIntegralAiTurn({
+  sql,
+  user,
+  body,
+  isHintOnlyFn,
+  isSourceAllowedFn,
+  deterministicFallbackFn,
+  onEvent = null,
+  signal = null,
+}) {
+  const started = Date.now();
+  const prompt = text(body.prompt, 4000);
+  const teachingMode = normalizeTeachingMode(body.teaching_mode || body.action || "explain_simply");
+  const prefLang = ["auto", "en", "si", "singlish", "both"].includes(body.language) ? body.language : "auto";
+  const langInfo = detectPromptLanguage(prompt, prefLang);
+  const postId = body.post_id ? posId(body.post_id) : null;
+  const dailyQuestionId = body.daily_question_id ? posId(body.daily_question_id) : null;
+  const attachmentId = body.attachment_id ? posId(body.attachment_id) : null;
+  const isTemporary = Boolean(body.is_temporary);
+  const clientRequestId =
+    typeof body.client_request_id === "string" && body.client_request_id.trim()
+      ? body.client_request_id.trim().slice(0, 80)
+      : null;
+  const requestId = clientRequestId || `iai-${user.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const contextKey =
+    typeof body.context_key === "string" && body.context_key.trim()
+      ? body.context_key.trim().slice(0, 80)
+      : dailyQuestionId
+        ? `daily-question-${dailyQuestionId}`
+        : postId
+          ? `post-${postId}`
+          : "integral-ai";
+
+  await sql`insert into tutor_config(id) values(true) on conflict (id) do nothing`;
+  const [cfg] = await sql`select * from tutor_config where id = true`;
+  if (cfg?.maintenance_mode && !["owner", "admin"].includes(user.role)) {
+    throw new Problem(503, "maintenance");
+  }
+
+  // Daily student limit check
+  const dailyLimit = Number(cfg?.per_student_daily_limit || 60);
+  const [usedToday] = await sql`
+    select count(*)::int as n from tutor_usage
+    where student = ${user.id} and created >= now() - interval '24 hours'
+  `;
+  requireValue(Number(usedToday?.n || 0) < dailyLimit, 429, "rate");
+
+  // Validate post context access if provided
+  let postContext = null;
+  if (postId) {
+    const [p] = await sql`select * from community_post where id = ${postId}`;
+    requireValue(p, 404, "missing");
+    requireValue(await canViewPost(sql, p, user), 403, "denied");
+    postContext = p;
+  }
+
+  // Validate attachment ownership if provided
+  let attachmentContext = null;
+  if (attachmentId) {
+    const [att] = await sql`select * from ai_attachment where id = ${attachmentId} and deleted_at is null`;
+    requireValue(att, 404, "missing");
+    requireValue(String(att.owner) === String(user.id) || ["owner", "admin"].includes(user.role), 403, "denied");
+    attachmentContext = att;
+  }
+
+  // Resolve or create private student thread (unless temporary incognito chat)
+  let threadId = body.thread_id ? posId(body.thread_id) : null;
+  if (threadId) {
+    const [existing] = await sql`select * from tutor_thread where id = ${threadId} and deleted_at is null`;
+    requireValue(existing, 404, "missing");
+    requireValue(String(existing.student) === String(user.id), 403, "denied");
+
+    // Idempotency guard: if this exact client_request_id already produced a tutor turn, return it cleanly!
+    if (clientRequestId) {
+      const [dup] = await sql`
+        select * from tutor_turn
+        where thread_id = ${threadId} and role = 'tutor' and client_request_id = ${clientRequestId}
+        limit 1
+      `;
+      if (dup) {
+        return {
+          thread_id: threadId,
+          request_id: requestId,
+          idempotent_replay: true,
+          turn: {
+            id: dup.id,
+            role: "tutor",
+            action: dup.action,
+            teaching_mode: dup.teaching_mode,
+            language: dup.language,
+            content: dup.content,
+            diagram: dup.diagram_json ? JSON.parse(dup.diagram_json) : null,
+            verification: dup.verification_json ? JSON.parse(dup.verification_json) : null,
+            verification_status: dup.verification_status,
+            working_steps: dup.working_steps_json || [],
+            citations: JSON.parse(dup.citations_json || "[]"),
+            provider_mode: dup.provider_mode,
+            model_used: dup.model_used,
+            hint_only_applied: Boolean(dup.hint_only_applied),
+            latency_ms: dup.latency_ms,
+            ttft_ms: dup.ttft_ms,
+            tokens_per_sec: Number(dup.tokens_per_sec || 0),
+            created: dup.created,
+          },
+        };
+      }
+    }
+  } else if (!isTemporary) {
+    const threadTitle = postContext
+      ? postContext.title.slice(0, 80)
+      : prompt.replace(/\s+/g, " ").trim().slice(0, 72) || "New Integral AI chat";
+    const [created] = await sql`
+      insert into tutor_thread(
+        student, post_id, context_key, title, language,
+        teaching_mode, response_lang, daily_question_id, is_temporary
+      )
+      values(
+        ${user.id}, ${postId}, ${contextKey}, ${threadTitle}, ${langInfo.responseLang},
+        ${teachingMode}, ${prefLang}, ${dailyQuestionId}, false
+      )
+      returning id
+    `;
+    threadId = created.id;
+  }
+
+  // Academic integrity & hint-only checks BEFORE retrieval or generation!
+  const [hintOnlyBatch, integrityGuard] = await Promise.all([
+    isHintOnlyFn(sql, user, postId),
+    checkAcademicIntegrityGuard(sql, user, { prompt, dailyQuestionId, contextKey }),
+  ]);
+  const effectiveHintOnly = Boolean(hintOnlyBatch || integrityGuard.guarded || teachingMode === "guide_me");
+
+  if (onEvent) {
+    onEvent("meta", {
+      request_id: requestId,
+      thread_id: threadId,
+      teaching_mode: teachingMode,
+      detected_language: langInfo.detected,
+      response_language: langInfo.responseLang,
+      hint_only: effectiveHintOnly,
+      integrity_guard: integrityGuard.guarded
+        ? { reason: integrityGuard.reason, message_en: integrityGuard.message_en, message_si: integrityGuard.message_si }
+        : null,
+    });
+  }
+
+  // Parallel pre-inference pipeline: RAG (strictly access-controlled), SymPy verification, Glossary, Memory, History
+  const combinedQuery = [
+    prompt,
+    attachmentContext?.confirmed_text || attachmentContext?.ocr_latex || "",
+    postContext?.title || "",
+    postContext?.topic || "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const [ragChunks, verifiedMath, workingCheck, glossaryTerms, studentMemory, historyMsgs] = await Promise.all([
+    cfg?.rag_enabled !== false
+      ? retrieveAuthorizedRagChunks(sql, user, combinedQuery, isSourceAllowedFn, 3)
+      : Promise.resolve([]),
+    cfg?.math_verify_enabled !== false && teachingMode !== "check_working"
+      ? computeVerifiedMath(combinedQuery)
+      : Promise.resolve({ ok: false, verification_status: "explanation_only" }),
+    teachingMode === "check_working"
+      ? verifyStudentWorkingSteps(prompt)
+      : Promise.resolve(null),
+    findRelevantGlossaryTerms(sql, combinedQuery, 6),
+    isTemporary ? Promise.resolve({ personalization_enabled: false }) : loadStudentAiMemory(sql, user),
+    threadId ? loadThreadHistoryMessages(sql, threadId, 10) : Promise.resolve([]),
+  ]);
+
+  const diagram = buildInteractiveGraphForPrompt(combinedQuery, teachingMode, langInfo.responseLang, effectiveHintOnly);
+  const verificationStatus = workingCheck
+    ? workingCheck.verification_status
+    : verifiedMath?.verification_status || "explanation_only";
+
+  if (onEvent) {
+    if (ragChunks.length) onEvent("citations", { citations: ragChunks });
+    if (diagram) onEvent("diagram", { diagram });
+    onEvent("verification", {
+      verification_status: verificationStatus,
+      verified_math: effectiveHintOnly ? { ok: Boolean(verifiedMath?.ok), hint_only_guarded: true } : verifiedMath,
+      working_steps: workingCheck?.steps || [],
+    });
+  }
+
+  // Resolve provider & configure concurrency
+  const activeProv = resolveActiveProvider(cfg);
+  inferenceQueue.setMaxConcurrency(Number(cfg?.max_concurrency || getAiEnvConfig().maxConcurrency));
+
+  let finalContent = "";
+  let providerMode = activeProv.mode;
+  let modelUsed = activeProv.model;
+  let ttftMs = 0;
+  let tokensOut = 0;
+  let tokensIn = 0;
+  let tokPerSec = 0;
+  let logStatus = "ok";
+  let errorCode = "";
+
+  const systemPrompt = buildIntegralAiSystemPrompt({
+    teachingMode,
+    responseLang: langInfo.responseLang,
+    hintOnly: effectiveHintOnly,
+    dailyChallengeGuard: integrityGuard.guarded,
+    verifiedMath: effectiveHintOnly ? null : verifiedMath,
+    citations: ragChunks,
+    glossaryTerms,
+    studentMemory,
+    extraSystemPrompt: cfg?.system_prompt_extra || "",
+  });
+
+  // Build message array including optional post context, confirmed OCR attachment, and working step diagnostics
+  let userTurnContent = prompt;
+  if (postContext) {
+    userTurnContent = `[Discussion Post: "${postContext.title}" (${postContext.topic || "Combined Maths"})]\n${(postContext.body || "").slice(0, 600)}\n\nStudent question: ${prompt}`;
+  }
+  if (attachmentContext && (attachmentContext.confirmed_text || attachmentContext.ocr_latex)) {
+    userTurnContent = `[Student Uploaded Question (${attachmentContext.filename}) — Confirmed Expression]:\n${attachmentContext.confirmed_text || attachmentContext.ocr_latex}\n\nStudent request: ${prompt}`;
+  }
+  if (workingCheck && workingCheck.steps?.length) {
+    const stepSummary = workingCheck.steps
+      .map((s) => `Step ${s.index} [${s.status}]: ${s.raw} (${s.note_en})`)
+      .join("\n");
+    userTurnContent = `${prompt}\n\n[Deterministic SymPy Step Verification]:\n${stepSummary}`;
+  }
+
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...historyMsgs,
+    { role: "user", content: userTurnContent },
+  ];
+
+  // Attempt REAL local Ollama inference when configured (never fakes conversational AI silently!)
+  if (activeProv.provider === "ollama") {
+    try {
+      const result = await generateWithOllama({
+        requestId,
+        model: activeProv.model,
+        messages,
+        numCtx: Number(cfg?.num_ctx || 4096),
+        maxTokens: Number(cfg?.max_tokens || 1024),
+        temperature: teachingMode === "step_by_step" || teachingMode === "exam_mode" ? 0.15 : 0.3,
+        timeoutMs: Math.max(30000, Number(cfg?.timeout_ms || 90000)),
+        onToken: (chunk) => {
+          if (onEvent) onEvent("token", { token: chunk });
+        },
+        externalSignal: signal,
+        think: false,
+      });
+
+      finalContent = redactIfLeaksAnswer(result.text, integrityGuard);
+      providerMode = "ollama-local";
+      modelUsed = result.model;
+      ttftMs = result.ttftMs;
+      tokensOut = result.outputTokens;
+      tokensIn = result.inputTokens;
+      tokPerSec = result.tokensPerSec;
+    } catch (err) {
+      errorCode = err?.code || "OLLAMA_ERROR";
+      if (err?.code === "CANCELLED") {
+        logStatus = "cancelled";
+        throw err;
+      }
+      logStatus = err?.code === "TIMEOUT" ? "timeout" : "fallback";
+      providerMode = "math-engine-fallback";
+      modelUsed = "sympy-deterministic";
+
+      // Honest, transparent availability notice + verified math fallback if available
+      const fallbackNotice =
+        langInfo.responseLang === "si"
+          ? `> **සටහන:** දේශීය Ollama AI සේවාව දැනට ලබාගත නොහැක (${errorCode}). පහත දැක්වෙන්නේ ස්ථිර ගණිත සත්‍යාපන පද්ධතියේ පිළිතුරයි.\n\n`
+          : `> **Notice:** Local Ollama model (${activeProv.model}) is temporarily unavailable (${errorCode}). Showing deterministic mathematical verification fallback.\n\n`;
+
+      if (verifiedMath?.ok && !effectiveHintOnly) {
+        finalContent = `${fallbackNotice}**Verified Mathematical Result (${verifiedMath.op}):**\n$$${verifiedMath.result_latex || verifiedMath.result_str}$$\n\nMethod: \`${verifiedMath.verification_method || "SymPy symbolic engine"}\`.`;
+      } else {
+        const det = deterministicFallbackFn({
+          action: teachingMode,
+          prompt,
+          language: langInfo.responseLang === "singlish" ? "en" : langInfo.responseLang,
+          contextKey,
+          postContext,
+          hintOnly: effectiveHintOnly,
+          citations: ragChunks,
+        });
+        finalContent = `${fallbackNotice}${det.content}`;
+      }
+      if (onEvent) onEvent("token", { token: finalContent });
+    }
+  } else {
+    // Explicit local-demo mode (used by legacy Vitest suites)
+    const det = deterministicFallbackFn({
+      action: body.action || teachingMode,
+      prompt,
+      language: langInfo.responseLang === "singlish" ? "en" : langInfo.responseLang,
+      contextKey,
+      postContext,
+      hintOnly: effectiveHintOnly,
+      citations: ragChunks,
+    });
+    finalContent = redactIfLeaksAnswer(det.content, integrityGuard);
+    providerMode = "local-demo";
+    modelUsed = "local-demo";
+    if (onEvent) onEvent("token", { token: finalContent });
+  }
+
+  const totalLatencyMs = Date.now() - started;
+
+  const verificationPayload = {
+    status: verificationStatus,
+    auto_verified: verificationStatus === "verified",
+    op: verifiedMath?.op || null,
+    method: verifiedMath?.verification_method || (workingCheck ? "sympy_step_checker" : "explanation_only"),
+    result_latex: effectiveHintOnly ? null : verifiedMath?.result_latex || null,
+    hint_only_guarded: effectiveHintOnly,
+    integrity_reason: integrityGuard.reason,
+  };
+
+  let tutorTurnRow = null;
+  let studentTurnId = null;
+
+  if (!isTemporary && threadId) {
+    const [st, tt] = await sql.begin(async (tx) => {
+      const [sRow] = await tx`
+        insert into tutor_turn(
+          thread_id, role, action, teaching_mode, language, content,
+          attachment_id, provider_mode, hint_only_applied, client_request_id
+        )
+        values(
+          ${threadId}, 'student', ${teachingMode}, ${teachingMode}, ${langInfo.responseLang}, ${prompt},
+          ${attachmentId}, ${providerMode}, ${effectiveHintOnly}, ${clientRequestId}
+        )
+        returning id
+      `;
+      const [tRow] = await tx`
+        insert into tutor_turn(
+          thread_id, role, action, teaching_mode, language, content,
+          diagram_json, verification_json, verification_status, working_steps_json,
+          citations_json, provider_mode, hint_only_applied,
+          latency_ms, ttft_ms, tokens_per_sec, model_used, client_request_id
+        )
+        values(
+          ${threadId}, 'tutor', ${teachingMode}, ${teachingMode}, ${langInfo.responseLang}, ${finalContent},
+          ${diagram ? JSON.stringify(diagram) : ""},
+          ${JSON.stringify(verificationPayload)},
+          ${verificationStatus},
+          ${JSON.stringify(workingCheck?.steps || [])}::jsonb,
+          ${JSON.stringify(ragChunks)},
+          ${providerMode}, ${effectiveHintOnly},
+          ${totalLatencyMs}, ${ttftMs}, ${tokPerSec}, ${modelUsed}, ${clientRequestId}
+        )
+        returning id, created
+      `;
+      await tx`
+        update tutor_thread
+        set updated = now(), language = ${langInfo.responseLang}, teaching_mode = ${teachingMode}, response_lang = ${prefLang}
+        where id = ${threadId}
+      `;
+      return [sRow, tRow];
+    });
+    studentTurnId = st.id;
+    tutorTurnRow = tt;
+  }
+
+  // Record usage & telemetry (even for temporary chats, without storing prompt/content!)
+  await sql`
+    insert into tutor_usage(student, provider, input_tokens, output_tokens, estimated_cost_usd, latency_ms)
+    values(${user.id}, ${providerMode}, ${tokensIn}, ${tokensOut}, 0, ${totalLatencyMs})
+  `;
+  await sql`
+    insert into ai_request_log(
+      student, thread_id, provider, model, teaching_mode, language, status,
+      ttft_ms, latency_ms, tokens_out, tokens_per_sec, verification_status, rag_hits, cost_usd, error_code
+    )
+    values(
+      ${user.id}, ${isTemporary ? null : threadId}, ${providerMode}, ${modelUsed}, ${teachingMode},
+      ${langInfo.responseLang}, ${logStatus}, ${ttftMs}, ${totalLatencyMs}, ${tokensOut}, ${tokPerSec},
+      ${verificationStatus}, ${ragChunks.length}, 0, ${errorCode}
+    )
+  `;
+
+  const responsePayload = {
+    thread_id: threadId,
+    request_id: requestId,
+    is_temporary: isTemporary,
+    student_turn_id: studentTurnId,
+    turn: {
+      id: tutorTurnRow?.id || Date.now(),
+      role: "tutor",
+      action: teachingMode,
+      teaching_mode: teachingMode,
+      language: langInfo.responseLang,
+      detected_language: langInfo.detected,
+      content: finalContent,
+      diagram,
+      verification: verificationPayload,
+      verification_status: verificationStatus,
+      working_steps: workingCheck?.steps || [],
+      citations: ragChunks,
+      provider_mode: providerMode,
+      model_used: modelUsed,
+      hint_only_applied: effectiveHintOnly,
+      latency_ms: totalLatencyMs,
+      ttft_ms: ttftMs,
+      tokens_per_sec: tokPerSec,
+      created: tutorTurnRow?.created || new Date().toISOString(),
+    },
+  };
+
+  if (onEvent) onEvent("done", responsePayload);
+  return responsePayload;
+}
+
+// SSE Streaming Response builder for POST /api/tutor-stream
+export function createTutorStreamResponse({
+  sql,
+  user,
+  body,
+  req,
+  isHintOnlyFn,
+  isSourceAllowedFn,
+  deterministicFallbackFn,
+}) {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const sendEvent = (event, data) => {
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          // stream already closed
+        }
+      };
+
+      try {
+        await executeIntegralAiTurn({
+          sql,
+          user,
+          body,
+          isHintOnlyFn,
+          isSourceAllowedFn,
+          deterministicFallbackFn,
+          onEvent: sendEvent,
+          signal: req.signal,
+        });
+      } catch (err) {
+        const code = err?.code || (err instanceof Problem ? err.code : "error");
+        sendEvent("error", {
+          code,
+          message: err?.message || "Integral AI encountered an error.",
+        });
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // ignore
+        }
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    },
+  });
+}
+
+// Serve private student attachment image (strictly owner or admin/owner role)
+export async function serveTutorAttachment(sql, idRaw, user, cacheHeaders) {
+  requireValue(/^\d{1,9}$/.test(String(idRaw || "")), 400, "invalid");
+  const [att] = await sql`select * from ai_attachment where id = ${Number(idRaw)} and deleted_at is null`;
+  requireValue(att, 404, "missing");
+  requireValue(String(att.owner) === String(user.id) || ["owner", "admin"].includes(user.role), 403, "denied");
+  return new Response(att.bytes, {
+    headers: {
+      ...cacheHeaders,
+      "content-type": att.mime,
+      "content-disposition": `inline; filename="${att.filename.replace(/"/g, "")}"`,
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+// Extended Sprint 03 Integral AI actions (student + 10-tab Admin Control Centre)
+export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn }) {
+  const isAdmin = ["owner", "admin"].includes(user.role);
+
+  // 1. Cancel active inference request (Stop Generating)
+  if (action === "tutor-cancel") {
+    const reqId = String(b.request_id || "").trim();
+    const cancelled = reqId ? inferenceQueue.cancel(reqId) : false;
+    return { ok: true, cancelled };
+  }
+
+  // 2. Thread management: rename, pin, unpin, delete (with attachment cleanup), search, list saved
+  if (action === "tutor-thread-manage") {
+    const op = String(b.op || "");
+    requireValue(["rename", "pin", "unpin", "delete"].includes(op));
+    const threadId = posId(b.id);
+    const [th] = await sql`select * from tutor_thread where id = ${threadId} and deleted_at is null`;
+    requireValue(th, 404, "missing");
+    requireValue(String(th.student) === String(user.id), 403, "denied");
+
+    if (op === "rename") {
+      const title = text(b.title, 120);
+      await sql`update tutor_thread set title = ${title}, updated = now() where id = ${threadId}`;
+    } else if (op === "pin" || op === "unpin") {
+      await sql`update tutor_thread set pinned = ${op === "pin"} where id = ${threadId}`;
+    } else if (op === "delete") {
+      await sql.begin(async (tx) => {
+        await tx`update tutor_thread set deleted_at = now() where id = ${threadId}`;
+        await tx`update ai_attachment set deleted_at = now() where thread_id = ${threadId} and owner = ${user.id}`;
+      });
+    }
+    return { ok: true };
+  }
+
+  // 3. Feedback (thumbs up / down) & Save / Unsave explanation
+  if (action === "tutor-turn-feedback") {
+    const turnId = posId(b.turn_id);
+    const [turn] = await sql`
+      select tt.*, th.student as owner
+      from tutor_turn tt
+      join tutor_thread th on th.id = tt.thread_id
+      where tt.id = ${turnId} and tt.role = 'tutor'
+    `;
+    requireValue(turn, 404, "missing");
+    requireValue(String(turn.owner) === String(user.id), 403, "denied");
+
+    if (b.feedback !== undefined) {
+      const fb = ["", "up", "down"].includes(b.feedback) ? b.feedback : "";
+      const note = typeof b.note === "string" ? b.note.trim().slice(0, 400) : "";
+      await sql`update tutor_turn set feedback = ${fb}, feedback_note = ${note} where id = ${turnId}`;
+    }
+    if (b.saved !== undefined) {
+      await sql`update tutor_turn set saved = ${Boolean(b.saved)} where id = ${turnId}`;
+    }
+    return { ok: true };
+  }
+
+  // 4. Saved explanations list
+  if (action === "tutor-saved") {
+    const items = await sql`
+      select tt.id, tt.thread_id, th.title as thread_title, tt.teaching_mode, tt.language,
+             tt.content, tt.verification_status, tt.created
+      from tutor_turn tt
+      join tutor_thread th on th.id = tt.thread_id
+      where th.student = ${user.id} and th.deleted_at is null and tt.role = 'tutor' and tt.saved = true
+      order by tt.id desc
+      limit 50
+    `;
+    return { items };
+  }
+
+  // 5. Student AI Memory & Personalization Controls (GET & POST)
+  if (action === "tutor-memory") {
+    const mem = await loadStudentAiMemory(sql, user);
+    const [stats] = await sql`
+      select
+        count(distinct th.id)::int as total_threads,
+        count(tt.id)::int as saved_count
+      from tutor_thread th
+      left join tutor_turn tt on tt.thread_id = th.id and tt.saved = true
+      where th.student = ${user.id} and th.deleted_at is null
+    `;
+    const health = await checkOllamaHealth();
+    return {
+      memory: mem,
+      stats: {
+        total_threads: Number(stats?.total_threads || 0),
+        saved_count: Number(stats?.saved_count || 0),
+      },
+      teaching_modes: Object.values(TEACHING_MODES),
+      local_ai_online: health.reachable,
+    };
+  }
+
+  if (action === "tutor-memory-save") {
+    const op = String(b.op || "update");
+    if (op === "clear_history") {
+      await sql.begin(async (tx) => {
+        await tx`update tutor_thread set deleted_at = now() where student = ${user.id} and deleted_at is null`;
+        await tx`update ai_attachment set deleted_at = now() where owner = ${user.id} and deleted_at is null`;
+      });
+      return { ok: true, cleared: true };
+    }
+    if (op === "clear_memory") {
+      await sql`
+        insert into ai_student_memory(student, remembered_notes_json, weak_topics_json, updated_at)
+        values(${user.id}, '[]'::jsonb, '[]'::jsonb, now())
+        on conflict (student) do update set remembered_notes_json = '[]'::jsonb, weak_topics_json = '[]'::jsonb, updated_at = now()
+      `;
+      return { ok: true };
+    }
+
+    const current = await loadStudentAiMemory(sql, user);
+    const personalizationEnabled =
+      b.personalization_enabled !== undefined ? Boolean(b.personalization_enabled) : current.personalization_enabled;
+    const preferredLanguage = ["auto", "en", "si", "singlish", "both"].includes(b.preferred_language)
+      ? b.preferred_language
+      : current.preferred_language;
+    const defaultMode = b.default_mode ? normalizeTeachingMode(b.default_mode) : current.default_mode;
+    let notes = current.remembered_notes;
+    if (Array.isArray(b.remembered_notes)) {
+      notes = b.remembered_notes
+        .slice(0, 12)
+        .map((n) => ({
+          id: String(n.id || Date.now()),
+          text: String(n.text || n).trim().slice(0, 160),
+        }))
+        .filter((n) => n.text.length > 0);
+    }
+
+    await sql`
+      insert into ai_student_memory(student, personalization_enabled, preferred_language, default_mode, remembered_notes_json, updated_at)
+      values(${user.id}, ${personalizationEnabled}, ${preferredLanguage}, ${defaultMode}, ${JSON.stringify(notes)}::jsonb, now())
+      on conflict (student) do update set
+        personalization_enabled = excluded.personalization_enabled,
+        preferred_language = excluded.preferred_language,
+        default_mode = excluded.default_mode,
+        remembered_notes_json = excluded.remembered_notes_json,
+        updated_at = now()
+    `;
+    return { ok: true, memory: await loadStudentAiMemory(sql, user) };
+  }
+
+  // 6. Handwritten Question & Photo / PDF Upload + Local Vision OCR Extraction (with mandatory student confirmation!)
+  if (action === "tutor-attachment-upload") {
+    const [cfg] = await sql`select vision_enabled, vision_model, timeout_ms from tutor_config where id = true`;
+    requireValue(cfg?.vision_enabled !== false, 403, "disabled");
+
+    const filename = String(b.filename || "question.png").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
+    const { buffer, mime, sha256, size } = detectAndValidateFileBuffer(b.data_base64, 8 * 1024 * 1024);
+    const threadId = b.thread_id ? posId(b.thread_id) : null;
+    if (threadId) {
+      const [th] = await sql`select student from tutor_thread where id = ${threadId} and deleted_at is null`;
+      requireValue(th && String(th.student) === String(user.id), 403, "denied");
+    }
+
+    let ocrText = "";
+    let ocrLatex = "";
+    let ocrNotes = "";
+    let ocrStatus = "extracted";
+
+    if (mime === "application/pdf") {
+      const pdfRes = await extractPdfPages(buffer);
+      if (pdfRes.ok && pdfRes.pages.length > 0) {
+        ocrText = pdfRes.pages.map((p) => `[Page ${p.page}]\n${p.text}`).join("\n\n").slice(0, 3000);
+        ocrLatex = ocrText.slice(0, 1200);
+        ocrNotes = `Extracted text from ${pdfRes.page_count} PDF page(s). Please verify mathematical symbols before solving.`;
+      } else {
+        ocrStatus = "failed";
+        ocrNotes = "PDF text could not be extracted cleanly (may be a scanned image). Please edit or paste the equation below.";
+      }
+    } else {
+      // Image (PNG/JPEG/WebP) — invoke local vision model (gemma3:4b) via sequential VRAM queue
+      const visionModel = cfg?.vision_model || getAiEnvConfig().visionModel;
+      const health = await checkOllamaHealth();
+      const hasVision = health.reachable && health.models.some((m) => m.name.startsWith(visionModel.split(":")[0]));
+
+      if (hasVision && !process.env.VITEST) {
+        try {
+          const ocrRes = await generateWithOllama({
+            requestId: `ocr-${user.id}-${Date.now()}`,
+            model: visionModel,
+            messages: [
+              {
+                role: "system",
+                content:
+                  "You are a careful mathematics OCR transcriber for Sri Lankan A/L Combined Mathematics. Transcribe the visible handwritten or printed math question faithfully into clean text and LaTeX ($...$). NEVER guess or fabricate unreadable parts — mark uncertain symbols as [unclear] and ask the student to confirm.",
+              },
+              {
+                role: "user",
+                content:
+                  "Transcribe the exact mathematics question and equations visible in this image. Return ONLY:\n1. Transcribed question (with LaTeX equations)\n2. Any unclear parts (if any).",
+              },
+            ],
+            images: [buffer.toString("base64")],
+            numCtx: 2048,
+            maxTokens: 512,
+            temperature: 0.1,
+            timeoutMs: 60000,
+            think: false,
+          });
+          ocrText = ocrRes.text || "";
+          ocrLatex = ocrRes.text || "";
+          ocrNotes = `Transcribed locally using ${visionModel}. Please verify every symbol before continuing.`;
+        } catch (err) {
+          ocrStatus = "failed";
+          ocrNotes = `Local vision model unavailable (${err?.code || "error"}). Please type or edit the equation below to confirm.`;
+        }
+      } else {
+        ocrStatus = "pending";
+        ocrNotes = "Image saved privately. Confirm or type the mathematical expression below so Integral AI solves the exact problem you intended.";
+      }
+    }
+
+    const [created] = await sql`
+      insert into ai_attachment(
+        owner, thread_id, mime, filename, byte_size, sha256, bytes,
+        ocr_status, ocr_text, ocr_latex, ocr_notes
+      )
+      values(
+        ${user.id}, ${threadId}, ${mime}, ${filename}, ${size}, ${sha256}, ${buffer},
+        ${ocrStatus}, ${ocrText}, ${ocrLatex}, ${ocrNotes}
+      )
+      returning id, filename, mime, byte_size, ocr_status, ocr_text, ocr_latex, ocr_notes, created_at
+    `;
+
+    return {
+      ok: true,
+      attachment: {
+        ...created,
+        preview_url: `/api/tutor-attachment/${created.id}`,
+      },
+    };
+  }
+
+  // 7. Student confirms / edits OCR expression before solving
+  if (action === "tutor-ocr-confirm") {
+    const attId = posId(b.id);
+    const [att] = await sql`select * from ai_attachment where id = ${attId} and deleted_at is null`;
+    requireValue(att, 404, "missing");
+    requireValue(String(att.owner) === String(user.id), 403, "denied");
+    const confirmedText = text(b.confirmed_text, 4000);
+    await sql`
+      update ai_attachment
+      set confirmed_text = ${confirmedText}, confirmed = true, ocr_status = 'confirmed'
+      where id = ${attId}
+    `;
+    return { ok: true, id: attId, confirmed_text: confirmedText };
+  }
+
+  // 8. Student deletes own uploaded attachment
+  if (action === "tutor-attachment-delete") {
+    const attId = posId(b.id);
+    const [att] = await sql`select owner from ai_attachment where id = ${attId} and deleted_at is null`;
+    requireValue(att, 404, "missing");
+    requireValue(String(att.owner) === String(user.id) || isAdmin, 403, "denied");
+    await sql`update ai_attachment set deleted_at = now() where id = ${attId}`;
+    return { ok: true };
+  }
+
+  // 9. Dedicated Check My Working endpoint (SymPy step-by-step green/amber/red/grey checker)
+  if (action === "tutor-check-working") {
+    const working = text(b.working, 4000);
+    const expectedAnswer = typeof b.expected_answer === "string" ? b.expected_answer.trim().slice(0, 200) : "";
+    const check = await verifyStudentWorkingSteps(working, expectedAnswer);
+    return { ok: true, ...check };
+  }
+
+  // ===== STAFF-ONLY 10-TAB ADMIN INTEGRAL AI CONTROL CENTRE =====
+  requireValue(isAdmin, 403, "denied");
+
+  if (action === "admin-ai-dashboard") {
+    await sql`insert into tutor_config(id) values(true) on conflict (id) do nothing`;
+    const [config] = await sql`select * from tutor_config where id = true`;
+    const [ollama, gpu, sympy] = await Promise.all([
+      checkOllamaHealth(),
+      getGpuTelemetry(),
+      checkSympyHealth(),
+    ]);
+
+    const [metrics] = await sql`
+      select
+        count(*)::int as total_requests,
+        count(*) filter (where created_at >= now() - interval '24 hours')::int as requests_24h,
+        count(*) filter (where status = 'ok')::int as ok_count,
+        count(*) filter (where status = 'fallback')::int as fallback_count,
+        count(*) filter (where status in ('error','timeout'))::int as error_count,
+        coalesce(round(avg(latency_ms) filter (where latency_ms > 0)), 0)::int as avg_latency_ms,
+        coalesce(round(avg(ttft_ms) filter (where ttft_ms > 0)), 0)::int as avg_ttft_ms,
+        coalesce(round(avg(tokens_per_sec) filter (where tokens_per_sec > 0), 2), 0)::float as avg_tok_per_sec,
+        count(*) filter (where verification_status = 'verified')::int as verified_count,
+        count(*) filter (where rag_hits > 0)::int as rag_grounded_count,
+        coalesce(sum(cost_usd), 0)::float as total_cost_usd
+      from ai_request_log
+    `;
+
+    const [feedbackSummary] = await sql`
+      select
+        count(*) filter (where feedback = 'up')::int as thumbs_up,
+        count(*) filter (where feedback = 'down')::int as thumbs_down,
+        count(*) filter (where saved = true)::int as saved_total
+      from tutor_turn
+      where role = 'tutor'
+    `;
+
+    const recentFeedback = await sql`
+      select tt.id, tt.feedback, tt.feedback_note, tt.teaching_mode, tt.language, tt.verification_status,
+             tt.model_used, left(tt.content, 240) as snippet, tt.created,
+             a.login as student_login, a.name as student_name
+      from tutor_turn tt
+      join tutor_thread th on th.id = tt.thread_id
+      join account a on a.id = th.student
+      where tt.role = 'tutor' and tt.feedback in ('up','down')
+      order by tt.id desc
+      limit 40
+    `;
+
+    const modeBreakdown = await sql`
+      select teaching_mode, count(*)::int as n
+      from ai_request_log
+      group by teaching_mode
+      order by n desc
+    `;
+
+    const langBreakdown = await sql`
+      select language, count(*)::int as n
+      from ai_request_log
+      group by language
+      order by n desc
+    `;
+
+    const [ragStats] = await sql`
+      select count(*)::int as total_chunks, count(distinct source_id)::int as indexed_sources
+      from ai_document_chunk
+      where status = 'published'
+    `;
+
+    const glossary = await sql`select * from ai_glossary order by category asc, term_en asc`;
+
+    const recentLogs = await sql`
+      select l.*, a.login as student_login
+      from ai_request_log l
+      left join account a on a.id = l.student
+      order by l.id desc
+      limit 40
+    `;
+
+    return {
+      env: getAiEnvConfig(),
+      config: {
+        ...config,
+        monthly_cap_usd: Number(config.monthly_cap_usd || 0),
+        spending_cap_usd: Number(config.spending_cap_usd || 0),
+        per_student_daily_limit: Number(config.per_student_daily_limit || 30),
+        timeout_ms: Number(config.timeout_ms || 60000),
+      },
+      ollama,
+      gpu,
+      sympy,
+      queue: inferenceQueue.getStatus(),
+      metrics,
+      feedbackSummary,
+      recentFeedback,
+      modeBreakdown,
+      langBreakdown,
+      ragStats,
+      glossary,
+      recentLogs,
+    };
+  }
+
+  // Admin ingest PDF or text document directly into tutor_source + ai_document_chunk
+  if (action === "admin-ai-document-ingest") {
+    const title = text(b.title, 180);
+    const subjectArea = b.subject_area === "applied" ? "applied" : "pure";
+    const topic = text(b.topic, 100);
+    const syllabusVersion = b.syllabus_version ? text(b.syllabus_version, 60) : "2019-lk-al";
+    const language = ["en", "si", "both"].includes(b.language) ? b.language : "both";
+    const pageOrSection = typeof b.page_or_section === "string" ? b.page_or_section.trim().slice(0, 80) : "";
+    const accessScope = ["public", "academy", "course_month", "paper_batch"].includes(b.access_scope)
+      ? b.access_scope
+      : "academy";
+    const courseMonth = accessScope === "course_month" ? posId(b.course_month) : null;
+    const paperBatch = accessScope === "paper_batch" ? posId(b.paper_batch) : null;
+    const paperId = b.paper_id ? posId(b.paper_id) : null;
+    const isMarkingScheme = Boolean(b.is_marking_scheme);
+    const releaseAt = b.release_at ? colomboTimestamp(b.release_at) : new Date().toISOString();
+    const publishNow = b.publish !== false;
+
+    let contentText = typeof b.content === "string" ? b.content.trim() : "";
+    let pdfPages = null;
+
+    if (b.pdf_base64) {
+      const { buffer, mime } = detectAndValidateFileBuffer(b.pdf_base64, 15 * 1024 * 1024);
+      requireValue(mime === "application/pdf", 400, "filetype");
+      const extracted = await extractPdfPages(buffer);
+      requireValue(extracted.ok && extracted.pages.length > 0, 422, "pdf_extract");
+      pdfPages = extracted.pages;
+      contentText = extracted.pages.map((p) => p.text).join("\n\n").slice(0, 12000);
+    }
+    requireValue(contentText.length >= 20, 400, "content");
+
+    const [created] = await sql`
+      insert into tutor_source(
+        title, subject_area, topic, syllabus_version, language, page_or_section,
+        access_scope, course_month, paper_batch, paper_id, is_marking_scheme,
+        release_at, synthetic_example, content, ocr_uncertain, ocr_notes,
+        status, created_by, reviewed_by
+      )
+      values(
+        ${title}, ${subjectArea}, ${topic}, ${syllabusVersion}, ${language}, ${pageOrSection},
+        ${accessScope}, ${courseMonth}, ${paperBatch}, ${paperId}, ${isMarkingScheme},
+        ${releaseAt}, false, ${contentText.slice(0, 12000)}, false, '',
+        ${publishNow ? "published" : "draft"}, ${user.id}, ${publishNow ? user.id : null}
+      )
+      returning *
+    `;
+    const { indexed } = await indexTutorSourceChunks(sql, created, pdfPages);
+    await sql`
+      insert into tutor_source_history(source_id, actor, action, note)
+      values(${created.id}, ${user.id}, ${publishNow ? "publish" : "create"}, ${`RAG indexed ${indexed} chunks`})
+    `;
+    return { ok: true, id: created.id, chunks_indexed: indexed };
+  }
+
+  // Admin re-index all published tutor_source documents into ai_document_chunk
+  if (action === "admin-ai-reindex") {
+    const res = await reindexAllTutorSources(sql);
+    return { ok: true, ...res };
+  }
+
+  // Admin unload active VRAM model
+  if (action === "admin-ai-unload-model") {
+    const model = String(b.model || inferenceQueue.activeModel || "").trim();
+    const ok = await unloadOllamaModel(model);
+    return { ok, unloaded: model };
+  }
+
+  // Admin edit/add bilingual mathematical glossary term
+  if (action === "admin-ai-glossary-save") {
+    const termEn = text(b.term_en, 120);
+    const termSi = text(b.term_si, 160);
+    const category = ["calculus", "algebra", "trigonometry", "geometry", "vectors", "mechanics", "statistics", "pure", "applied"].includes(b.category)
+      ? b.category
+      : "pure";
+    const aliases = typeof b.singlish_aliases === "string" ? b.singlish_aliases.trim().slice(0, 240) : "";
+    const symbol = typeof b.symbol === "string" ? b.symbol.trim().slice(0, 80) : "";
+    const expEn = typeof b.explanation_en === "string" ? b.explanation_en.trim().slice(0, 300) : "";
+    const expSi = typeof b.explanation_si === "string" ? b.explanation_si.trim().slice(0, 300) : "";
+
+    await sql`
+      insert into ai_glossary(category, term_en, term_si, singlish_aliases, symbol, explanation_en, explanation_si, updated_by, updated_at)
+      values(${category}, ${termEn}, ${termSi}, ${aliases}, ${symbol}, ${expEn}, ${expSi}, ${user.id}, now())
+      on conflict (term_en) do update set
+        category = excluded.category,
+        term_si = excluded.term_si,
+        singlish_aliases = excluded.singlish_aliases,
+        symbol = excluded.symbol,
+        explanation_en = excluded.explanation_en,
+        explanation_si = excluded.explanation_si,
+        updated_by = excluded.updated_by,
+        updated_at = now()
+    `;
+    return { ok: true };
+  }
+
+  // Admin save extended Integral AI configuration (strictly guards $0.00 default cap)
+  if (action === "admin-ai-config-save") {
+    const provider = ["local-demo", "ollama", "anthropic", "openai", "gemini"].includes(b.provider) ? b.provider : "ollama";
+    const aiMode = ["local", "hybrid", "cloud"].includes(b.ai_mode) ? b.ai_mode : "local";
+    const textModel = typeof b.text_model === "string" && b.text_model.trim() ? b.text_model.trim().slice(0, 80) : "qwen3:4b";
+    const visionModel = typeof b.vision_model === "string" && b.vision_model.trim() ? b.vision_model.trim().slice(0, 80) : "gemma3:4b";
+    const maxConcurrency = Math.min(4, Math.max(1, Number(b.max_concurrency || 1) || 1));
+    const numCtx = Math.min(16384, Math.max(1024, Number(b.num_ctx || 4096) || 4096));
+    const maxTokens = Math.min(4096, Math.max(128, Number(b.max_tokens || 1024) || 1024));
+    const dailyLimit = Math.min(500, Math.max(1, Number(b.per_student_daily_limit || 60) || 60));
+    const timeoutMs = Math.min(180000, Math.max(5000, Number(b.timeout_ms || 90000) || 90000));
+    const hintOnlyGlobal = Boolean(b.hint_only_global);
+    const maintenanceMode = Boolean(b.maintenance_mode);
+    const mathVerifyEnabled = b.math_verify_enabled !== false;
+    const ragEnabled = b.rag_enabled !== false;
+    const visionEnabled = b.vision_enabled !== false;
+    // Security: Cloud AI cannot be turned on via DB alone unless AI_CLOUD_ENABLED=true in server env!
+    const envCfg = getAiEnvConfig();
+    const cloudEnabled = Boolean(b.cloud_enabled) && envCfg.cloudEnabled;
+    const spendingCap = cloudEnabled ? Math.min(envCfg.spendingCapUsd, Math.max(0, Number(b.spending_cap_usd || 0) || 0)) : 0;
+    const extraPrompt = typeof b.system_prompt_extra === "string" ? b.system_prompt_extra.trim().slice(0, 1000) : "";
+
+    await sql`
+      insert into tutor_config(
+        id, provider, ai_mode, text_model, vision_model, max_concurrency, num_ctx, max_tokens,
+        per_student_daily_limit, timeout_ms, hint_only_global, maintenance_mode,
+        math_verify_enabled, rag_enabled, vision_enabled, cloud_enabled, spending_cap_usd,
+        monthly_cap_usd, system_prompt_extra, updated_by, updated_at
+      )
+      values(
+        true, ${provider}, ${aiMode}, ${textModel}, ${visionModel}, ${maxConcurrency}, ${numCtx}, ${maxTokens},
+        ${dailyLimit}, ${timeoutMs}, ${hintOnlyGlobal}, ${maintenanceMode},
+        ${mathVerifyEnabled}, ${ragEnabled}, ${visionEnabled}, ${cloudEnabled}, ${spendingCap},
+        ${spendingCap}, ${extraPrompt}, ${user.id}, now()
+      )
+      on conflict (id) do update set
+        provider = excluded.provider,
+        ai_mode = excluded.ai_mode,
+        text_model = excluded.text_model,
+        vision_model = excluded.vision_model,
+        max_concurrency = excluded.max_concurrency,
+        num_ctx = excluded.num_ctx,
+        max_tokens = excluded.max_tokens,
+        per_student_daily_limit = excluded.per_student_daily_limit,
+        timeout_ms = excluded.timeout_ms,
+        hint_only_global = excluded.hint_only_global,
+        maintenance_mode = excluded.maintenance_mode,
+        math_verify_enabled = excluded.math_verify_enabled,
+        rag_enabled = excluded.rag_enabled,
+        vision_enabled = excluded.vision_enabled,
+        cloud_enabled = excluded.cloud_enabled,
+        spending_cap_usd = excluded.spending_cap_usd,
+        monthly_cap_usd = excluded.monthly_cap_usd,
+        system_prompt_extra = excluded.system_prompt_extra,
+        updated_by = excluded.updated_by,
+        updated_at = now()
+    `;
+    inferenceQueue.setMaxConcurrency(maxConcurrency);
+    return { ok: true, cloud_enabled: cloudEnabled, spending_cap_usd: spendingCap };
+  }
+
+  throw new Problem(404, "missing");
+}

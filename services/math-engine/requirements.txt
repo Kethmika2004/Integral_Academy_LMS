@@ -1,0 +1,4 @@
+# Integral AI — Controlled Local Symbolic Mathematics & PDF Text Extraction Dependencies
+# Install with: python -m pip install -r services/math-engine/requirements.txt
+sympy>=1.13.3
+pypdf>=5.1.0

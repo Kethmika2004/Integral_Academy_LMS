@@ -1627,6 +1627,221 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(21)`;
       }
+      if (!(await tx`select version from academy_migration where version=22`).length) {
+        await tx.unsafe(`
+          -- v22: Sprint 03 Integral AI — Hardware-aware local Ollama inference,
+          -- bilingual glossary, private handwritten OCR attachments, local RAG chunks,
+          -- student AI memory/preferences, and inference telemetry.
+
+          -- 1. Extend tutor_config for local Ollama, concurrency, context limits & feature gates
+          ALTER TABLE tutor_config DROP CONSTRAINT IF EXISTS tutor_config_provider_check;
+          ALTER TABLE tutor_config
+            ADD CONSTRAINT tutor_config_provider_check
+            CHECK (provider IN ('local-demo','ollama','anthropic','openai','gemini'));
+
+          ALTER TABLE tutor_config DROP CONSTRAINT IF EXISTS tutor_config_timeout_ms_check;
+          ALTER TABLE tutor_config
+            ADD CONSTRAINT tutor_config_timeout_ms_check
+            CHECK (timeout_ms BETWEEN 1000 AND 180000);
+
+          ALTER TABLE tutor_config
+            ADD COLUMN IF NOT EXISTS ai_mode text NOT NULL DEFAULT 'local' CHECK(ai_mode IN ('local','hybrid','cloud')),
+            ADD COLUMN IF NOT EXISTS text_model text NOT NULL DEFAULT 'qwen3:4b',
+            ADD COLUMN IF NOT EXISTS vision_model text NOT NULL DEFAULT 'gemma3:4b',
+            ADD COLUMN IF NOT EXISTS embed_model text NOT NULL DEFAULT 'local-hybrid',
+            ADD COLUMN IF NOT EXISTS max_concurrency int NOT NULL DEFAULT 1 CHECK(max_concurrency BETWEEN 1 AND 8),
+            ADD COLUMN IF NOT EXISTS num_ctx int NOT NULL DEFAULT 4096 CHECK(num_ctx BETWEEN 512 AND 32768),
+            ADD COLUMN IF NOT EXISTS max_tokens int NOT NULL DEFAULT 1024 CHECK(max_tokens BETWEEN 128 AND 4096),
+            ADD COLUMN IF NOT EXISTS maintenance_mode boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS allowed_languages_json jsonb NOT NULL DEFAULT '["auto","en","si","singlish","both"]'::jsonb,
+            ADD COLUMN IF NOT EXISTS math_verify_enabled boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS rag_enabled boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS vision_enabled boolean NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS cloud_enabled boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS spending_cap_usd numeric(10,2) NOT NULL DEFAULT 0.00 CHECK(spending_cap_usd >= 0),
+            ADD COLUMN IF NOT EXISTS system_prompt_extra text NOT NULL DEFAULT '';
+
+          -- 2. Extend tutor_thread for Integral AI sidebar management, temporary chat & context summary
+          ALTER TABLE tutor_thread DROP CONSTRAINT IF EXISTS tutor_thread_language_check;
+          ALTER TABLE tutor_thread
+            ADD CONSTRAINT tutor_thread_language_check
+            CHECK (language IN ('auto','en','si','singlish','both'));
+
+          ALTER TABLE tutor_thread
+            ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS is_temporary boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS summary_text text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS teaching_mode text NOT NULL DEFAULT 'explain_simply',
+            ADD COLUMN IF NOT EXISTS response_lang text NOT NULL DEFAULT 'auto',
+            ADD COLUMN IF NOT EXISTS daily_question_id int REFERENCES daily_question(id) ON DELETE SET NULL,
+            ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+
+          CREATE INDEX IF NOT EXISTS tutor_thread_student_active_idx
+            ON tutor_thread(student, pinned desc, updated desc)
+            WHERE deleted_at IS NULL;
+
+          -- 3. Extend tutor_turn for teaching mode, honest verification status, working steps, feedback, save & telemetry
+          ALTER TABLE tutor_turn
+            ADD COLUMN IF NOT EXISTS teaching_mode text NOT NULL DEFAULT 'explain_simply',
+            ADD COLUMN IF NOT EXISTS verification_status text NOT NULL DEFAULT 'explanation_only'
+              CHECK(verification_status IN ('verified','partial','explanation_only','unverified')),
+            ADD COLUMN IF NOT EXISTS working_steps_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS attachment_id int,
+            ADD COLUMN IF NOT EXISTS feedback text NOT NULL DEFAULT '' CHECK(feedback IN ('','up','down')),
+            ADD COLUMN IF NOT EXISTS feedback_note text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS saved boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS latency_ms int NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS ttft_ms int NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS tokens_per_sec numeric(8,2) NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS model_used text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS client_request_id text;
+
+          CREATE UNIQUE INDEX IF NOT EXISTS tutor_turn_thread_req_uidx
+            ON tutor_turn(thread_id, role, client_request_id)
+            WHERE client_request_id IS NOT NULL AND client_request_id <> '';
+
+          -- 4. Private student uploaded attachments (handwritten photos / PDFs for OCR confirmation)
+          CREATE TABLE IF NOT EXISTS ai_attachment (
+            id serial PRIMARY KEY,
+            owner bigint NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+            thread_id int REFERENCES tutor_thread(id) ON DELETE SET NULL,
+            mime text NOT NULL,
+            filename text NOT NULL DEFAULT 'question.png',
+            byte_size int NOT NULL CHECK(byte_size > 0 AND byte_size <= 10485760),
+            sha256 text NOT NULL DEFAULT '',
+            bytes bytea NOT NULL,
+            ocr_status text NOT NULL DEFAULT 'pending' CHECK(ocr_status IN ('pending','extracted','confirmed','failed')),
+            ocr_text text NOT NULL DEFAULT '',
+            ocr_latex text NOT NULL DEFAULT '',
+            ocr_notes text NOT NULL DEFAULT '',
+            confirmed_text text NOT NULL DEFAULT '',
+            confirmed boolean NOT NULL DEFAULT false,
+            deleted_at timestamptz,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS ai_attachment_owner_idx ON ai_attachment(owner, id desc) WHERE deleted_at IS NULL;
+
+          -- 5. Local RAG document chunks with strict LMS access control & math notation index
+          CREATE TABLE IF NOT EXISTS ai_document_chunk (
+            id serial PRIMARY KEY,
+            source_id int REFERENCES tutor_source(id) ON DELETE CASCADE,
+            class_resource_id int REFERENCES class_resource(id) ON DELETE CASCADE,
+            paper_id int REFERENCES paper(id) ON DELETE CASCADE,
+            document_title text NOT NULL,
+            subject_area text NOT NULL DEFAULT 'pure' CHECK(subject_area IN ('pure','applied','general')),
+            chapter text NOT NULL DEFAULT '',
+            section text NOT NULL DEFAULT '',
+            page_number int NOT NULL DEFAULT 1,
+            chunk_index int NOT NULL DEFAULT 0,
+            language text NOT NULL DEFAULT 'both',
+            doc_version text NOT NULL DEFAULT '1.0',
+            access_scope text NOT NULL DEFAULT 'academy' CHECK(access_scope IN ('public','academy','course_month','paper_batch')),
+            course_month int REFERENCES month(id) ON DELETE CASCADE,
+            paper_batch int REFERENCES paper_batch(id) ON DELETE CASCADE,
+            is_marking_scheme boolean NOT NULL DEFAULT false,
+            release_at timestamptz NOT NULL DEFAULT now(),
+            status text NOT NULL DEFAULT 'published' CHECK(status IN ('draft','published','withdrawn')),
+            content text NOT NULL,
+            math_tokens text NOT NULL DEFAULT '',
+            embedding_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS ai_document_chunk_source_idx ON ai_document_chunk(source_id, chunk_index);
+          CREATE INDEX IF NOT EXISTS ai_document_chunk_scope_idx ON ai_document_chunk(status, access_scope, release_at);
+
+          -- 6. Per-student AI preferences & editable learning memory (privacy-controlled)
+          CREATE TABLE IF NOT EXISTS ai_student_memory (
+            student bigint PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
+            personalization_enabled boolean NOT NULL DEFAULT true,
+            preferred_language text NOT NULL DEFAULT 'auto' CHECK(preferred_language IN ('auto','en','si','singlish','both')),
+            default_mode text NOT NULL DEFAULT 'explain_simply',
+            remembered_notes_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            weak_topics_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+
+          -- 7. Editable Sri Lankan A/L Combined Mathematics bilingual glossary (EN / SI / Singlish)
+          CREATE TABLE IF NOT EXISTS ai_glossary (
+            id serial PRIMARY KEY,
+            category text NOT NULL DEFAULT 'pure',
+            term_en text NOT NULL UNIQUE,
+            term_si text NOT NULL,
+            singlish_aliases text NOT NULL DEFAULT '',
+            symbol text NOT NULL DEFAULT '',
+            explanation_en text NOT NULL DEFAULT '',
+            explanation_si text NOT NULL DEFAULT '',
+            updated_by bigint REFERENCES account(id),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+
+          INSERT INTO ai_glossary(category, term_en, term_si, singlish_aliases, symbol, explanation_en, explanation_si) VALUES
+            ('calculus', 'Differentiation', 'අවකලනය', 'awakanaya,avakalana,derivative,differentiate', 'dy/dx', 'Rate of change of a function with respect to a variable.', 'විචල්‍යයකට සාපේක්ෂව ශ්‍රිතයක වෙනස් වීමේ ශීඝ්‍රතාව.'),
+            ('calculus', 'Integration', 'අනුකලනය', 'anukalanaya,anukalana,integral,integrate', '∫ f(x) dx', 'Reverse process of differentiation; signed area under a curve.', 'අවකලනයේ ප්‍රතිලෝම ක්‍රියාවලිය; වක්‍රයක් යට සලකුණු සහිත වර්ගඵලය.'),
+            ('calculus', 'Integration by Parts', 'කොටස් අනුකලනය', 'kotas anukalanaya,by parts,uv rule', '∫ u dv = uv - ∫ v du', 'Product rule in reverse for integrating products of functions.', 'ශ්‍රිත ගුණිතයක් අනුකලනය කිරීමේ ක්‍රමය.'),
+            ('calculus', 'Definite Integral', 'නිශ්චිත අනුකලනය', 'nishchitha anukalanaya,limits integral', '∫_a^b f(x) dx', 'Integral evaluated between lower and upper limits a and b.', 'සීමා අතර ගණනය කරන නිශ්චිත අනුකලය.'),
+            ('calculus', 'Limit', 'සීමාව', 'seemawa,sima,limit', 'lim_{x→a} f(x)', 'Value approached by a function as input approaches a point.', 'විචල්‍යය ලක්ෂ්‍යයකට ළඟා වන විට ශ්‍රිතය ළඟා වන අගය.'),
+            ('calculus', 'Stationary Point', 'ස්ථාවර ලක්ෂ්‍යය', 'sthawara lakshaya,turning point,max min', 'dy/dx = 0', 'Point where the first derivative is zero.', 'පළමු ව්‍යුත්පන්නය ශුන්‍ය වන ලක්ෂ්‍යය.'),
+            ('calculus', 'Maximum / Minimum', 'උපරිම / අවම අගය', 'uparima,awama,max,min', 'd²y/dx²', 'Local peak or valley identified using first or second derivative test.', 'පළමු හෝ දෙවන ව්‍යුත්පන්න පරීක්ෂාවෙන් හඳුනාගන්නා උපරිම හෝ අවම අගය.'),
+            ('calculus', 'Tangent', 'ස්පර්ශකය', 'sparshakaya,tangent line', 'y - y₁ = m(x - x₁)', 'Line touching a curve with gradient equal to dy/dx.', 'වක්‍රය ස්පර්ශ කරන අනුක්‍රමණය dy/dx වන රේඛාව.'),
+            ('calculus', 'Normal', 'අභිලම්බය', 'abhilambaya,normal line', 'm_n = -1/m_t', 'Line perpendicular to the tangent at the point of contact.', 'ස්පර්ශ ලක්ෂ්‍යයේදී ස්පර්ශකයට ලම්බ රේඛාව.'),
+            ('algebra', 'Quadratic Equation', 'වර්ගජ සමීකරණය', 'wargaja sameekaranaya,quadratic', 'ax² + bx + c = 0', 'Degree-2 polynomial equation with discriminant Δ = b² - 4ac.', 'විවේචකය Δ = b² - 4ac වන දෙවන මාත්‍රයේ සමීකරණය.'),
+            ('algebra', 'Discriminant', 'විවේචකය', 'wiwechakaya,discriminant', 'Δ = b² - 4ac', 'Determines nature of roots: Δ > 0 two real, Δ = 0 equal, Δ < 0 complex.', 'මූලවල ස්වභාවය තීරණය කරන ප්‍රකාශනය.'),
+            ('algebra', 'Partial Fractions', 'ආංශික භාග', 'anshika bhaga,partial fraction', 'A/(x-a) + B/(x-b)', 'Decomposition of a rational function into simpler fractions.', 'පරිමේය ශ්‍රිතයක් සරල භාගවල එකතුවක් ලෙස වෙන් කිරීම.'),
+            ('algebra', 'Mathematical Induction', 'ගණිතමය අභ්‍යුහනය', 'ganithamaya abhyuhanaya,induction', 'P(1), P(k) ⇒ P(k+1)', 'Proof method for statements over positive integers.', 'ධන නිඛිල සඳහා ප්‍රකාශ සාධනය කිරීමේ ක්‍රමය.'),
+            ('algebra', 'Binomial Expansion', 'ද්විපද ප්‍රසාරණය', 'dwipada prasaranaya,binomial', '(a + b)^n', 'Expansion of powers of a binomial using C(n, r).', 'ද්විපද බලයක් ප්‍රසාරණය කිරීම.'),
+            ('algebra', 'Complex Number', 'සංකීර්ණ සංඛ්‍යාව', 'sankeerna sankyawa,complex,argand', 'z = x + iy', 'Number with real and imaginary parts where i² = -1.', 'තාත්වික හා අතාත්වික කොටස් ඇති සංඛ්‍යාව.'),
+            ('algebra', 'Domain', 'වසම', 'wasama,domain', 'D(f)', 'Set of all valid input values for a function.', 'ශ්‍රිතයක් අර්ථ දැක්වෙන සියලු ආදාන අගයන්ගේ කුලකය.'),
+            ('algebra', 'Extraneous Root', 'බාහිර මූලය', 'bahira mulaya,extraneous', 'LHS ≠ RHS', 'Candidate root introduced by squaring that fails the original equation.', 'දෙපස වර්ග කිරීමෙන් ලැබෙන නමුත් මුල් සමීකරණය තෘප්ත නොකරන මූලය.'),
+            ('trigonometry', 'Trigonometric Identity', 'ත්‍රිකෝණමිතික සර්වසාම්‍යය', 'thrikonamithika sarwasamyaya,trig identity', 'sin²θ + cos²θ = 1', 'Equation true for all admissible values of the angle.', 'සියලු වලංගු කෝණ සඳහා සත්‍ය ත්‍රිකෝණමිතික සමීකරණය.'),
+            ('trigonometry', 'Radians', 'රේඩියන්', 'radian,radians', 'π rad = 180°', 'Standard angular unit used in calculus and A/L Combined Maths.', 'කලනයේදී භාවිතා වන සම්මත කෝණ ඒකකය.'),
+            ('geometry', 'Straight Line', 'සරල රේඛාව', 'sarala rekawa,line,gradient', 'y = mx + c', 'Linear equation with gradient m and y-intercept c.', 'අනුක්‍රමණය m සහ y-අන්තඃඛණ්ඩය c වන රේඛාව.'),
+            ('geometry', 'Circle', 'වෘත්තය', 'wruththaya,circle', '(x-h)² + (y-k)² = r²', 'Locus of points equidistant from centre (h, k).', 'කේන්ද්‍රයේ සිට සමාන දුරින් පිහිටි ලක්ෂ්‍ය පථය.'),
+            ('vectors', 'Vector', 'දෛශිකය', 'daishikaya,vector', 'a = xi + yj', 'Quantity with both magnitude and direction.', 'විශාලත්වය සහ දිශාව යන දෙකම ඇති රාශිය.'),
+            ('vectors', 'Dot Product', 'අදිශ ගුණිතය', 'adisha gunithaya,dot product,scalar product', 'a · b = |a||b|cosθ', 'Scalar product used to find angles and test perpendicularity.', 'දෛශික දෙකක් අතර කෝණය සහ ලම්බකතාව සෙවීමට භාවිතා වේ.'),
+            ('mechanics', 'Displacement', 'විස්ථාපනය', 'wisthapanaya,displacement', 's (m)', 'Vector change in position from the starting point.', 'ආරම්භක ස්ථානයේ සිට පිහිටීමේ දෛශික වෙනස.'),
+            ('mechanics', 'Velocity', 'ප්‍රවේගය', 'prawegaya,velocity', 'v = ds/dt (m/s)', 'Rate of change of displacement with respect to time.', 'කාලයට සාපේක්ෂව විස්ථාපනය වෙනස් වීමේ ශීඝ්‍රතාව.'),
+            ('mechanics', 'Acceleration', 'ත්වරණය', 'thwaranaya,acceleration', 'a = dv/dt (m/s²)', 'Rate of change of velocity with respect to time.', 'කාලයට සාපේක්ෂව ප්‍රවේගය වෙනස් වීමේ ශීඝ්‍රතාව.'),
+            ('mechanics', 'Force', 'බලය', 'balaya,force', 'F = ma (N)', 'Interaction that changes the momentum of a body.', 'වස්තුවක ගම්‍යතාව වෙනස් කරන බලපෑම.'),
+            ('mechanics', 'Normal Reaction', 'ලම්බ ප්‍රතික්‍රියාව', 'lamba prathikriyawa,normal reaction', 'R (N)', 'Contact force exerted perpendicular to a surface.', 'පෘෂ්ඨයට ලම්බව ක්‍රියා කරන ස්පර්ශ බලය.'),
+            ('mechanics', 'Friction', 'ඝර්ෂණය', 'garshanaya,friction', 'F ≤ μR', 'Tangential contact force opposing relative motion or tendency to slip.', 'සාපේක්ෂ චලිතයට හෝ ලිස්සා යාමේ ප්‍රවණතාවට විරුද්ධ බලය.'),
+            ('mechanics', 'Inclined Plane', 'ආනත තලය', 'anatha thalaya,inclined plane,slope', 'mg sinθ, mg cosθ', 'Sloped surface where weight resolves parallel and perpendicular to plane.', 'බර තලය දිගේ සහ තලයට ලම්බව විභේදනය කරන ආනත පෘෂ්ඨය.'),
+            ('mechanics', 'Tension', 'ආතතිය', 'athathiya,tension,string', 'T (N)', 'Pulling force transmitted along a taut string or cable.', 'ඇදුණු තන්තුවක් දිගේ ක්‍රියා කරන ඇදීමේ බලය.'),
+            ('mechanics', 'Momentum', 'ගම්‍යතාව', 'gamyathawa,momentum', 'p = mv (kg m/s)', 'Product of mass and velocity; conserved in absence of external impulse.', 'ස්කන්ධයේ සහ ප්‍රවේගයේ ගුණිතය.'),
+            ('mechanics', 'Impulse', 'ආවේගය', 'awegaya,impulse', 'I = Ft = Δp', 'Change in momentum produced by a force over time.', 'බලයක් කාලයක් තුළ ක්‍රියා කිරීමෙන් ඇතිවන ගම්‍යතා වෙනස.'),
+            ('mechanics', 'Work & Energy', 'කාර්යය හා ශක්තිය', 'karyaya,shakthiya,kinetic,potential', 'KE = ½mv², PE = mgh', 'Energy transferred by a force moving through displacement.', 'බලයක් විස්ථාපනයක් ඔස්සේ ක්‍රියා කිරීමෙන් හුවමාරු වන ශක්තිය.'),
+            ('mechanics', 'Projectile Motion', 'ප්‍රක්ෂිප්ත චලිතය', 'prakshipta,projectile', 'x = ut cosα, y = ut sinα - ½gt²', '2D motion under uniform gravity with zero horizontal acceleration.', 'ගුරුත්වය යටතේ ද්විමාන චලිතය.'),
+            ('mechanics', 'Circular Motion', 'වෘත්තාකාර චලිතය', 'wruththakara chalithaya,centripetal', 'a = v²/r = rω²', 'Motion along a circle requiring centripetal acceleration towards the centre.', 'කේන්ද්‍රය දෙසට කේන්ද්‍රාභිසාරී ත්වරණයක් අවශ්‍ය වන වෘත්ත චලිතය.'),
+            ('mechanics', 'Equilibrium', 'සමතුලිතතාව', 'samathulithathawa,equilibrium,moment', 'ΣF = 0, ΣM = 0', 'State where net force and net moment about every point are zero.', 'සම්ප්‍රයුක්ත බලය සහ ඝූර්ණය ශුන්‍ය වන අවස්ථාව.'),
+            ('statistics', 'Probability', 'සම්භාවිතාව', 'sambhawithawa,probability', 'P(A)', 'Measure between 0 and 1 of the likelihood of an event.', 'සිද්ධියක් සිදුවීමේ හැකියාව 0 හා 1 අතර මැනීම.'),
+            ('statistics', 'Conditional Probability', 'කොන්දේසි සහිත සම්භාවිතාව', 'kondesi sahitha sambhawithawa,bayes', 'P(A|B) = P(A∩B)/P(B)', 'Probability of A given that event B has occurred.', 'B සිද්ධිය සිදුවී ඇති විට A සිදුවීමේ සම්භාවිතාව.'),
+            ('statistics', 'Variance & Standard Deviation', 'විචලතාව හා සම්මත අපගමනය', 'wichalathawa,sammatha apagamanaya,variance,sd', 'σ² = E(X²) - [E(X)]²', 'Measures of spread of a distribution around its mean.', 'මධ්‍යන්‍යය වටා දත්ත විසිරී ඇති ප්‍රමාණය.')
+          ON CONFLICT (term_en) DO NOTHING;
+
+          -- 8. Real inference telemetry for Admin Integral AI Control Centre
+          CREATE TABLE IF NOT EXISTS ai_request_log (
+            id serial PRIMARY KEY,
+            student bigint REFERENCES account(id) ON DELETE SET NULL,
+            thread_id int REFERENCES tutor_thread(id) ON DELETE SET NULL,
+            provider text NOT NULL DEFAULT 'ollama',
+            model text NOT NULL DEFAULT '',
+            teaching_mode text NOT NULL DEFAULT 'explain_simply',
+            language text NOT NULL DEFAULT 'en',
+            status text NOT NULL DEFAULT 'ok' CHECK(status IN ('ok','fallback','cancelled','timeout','error','blocked')),
+            ttft_ms int NOT NULL DEFAULT 0,
+            latency_ms int NOT NULL DEFAULT 0,
+            tokens_out int NOT NULL DEFAULT 0,
+            tokens_per_sec numeric(8,2) NOT NULL DEFAULT 0,
+            verification_status text NOT NULL DEFAULT 'explanation_only',
+            rag_hits int NOT NULL DEFAULT 0,
+            cost_usd numeric(10,6) NOT NULL DEFAULT 0,
+            error_code text NOT NULL DEFAULT '',
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS ai_request_log_created_idx ON ai_request_log(created_at desc);
+          CREATE INDEX IF NOT EXISTS ai_request_log_status_idx ON ai_request_log(status, created_at desc);
+        `);
+        await tx`insert into academy_migration(version) values(22)`;
+      }
     });
   } finally {
     await sql.end();

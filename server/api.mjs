@@ -13,7 +13,14 @@ import {
   startDiscoveryRefreshWorker,
   stopDiscoveryRefreshWorker,
 } from "./discovery.mjs";
-import { tutorAction } from "./tutor.mjs";
+import {
+  buildDeterministicTutorReply,
+  createTutorStreamResponse,
+  isHintOnlyActive,
+  isSourceAllowedForStudent,
+  serveTutorAttachment,
+  tutorAction,
+} from "./tutor.mjs";
 import { getPublicContent, publicContentAdminAction, servePublicAsset } from "./public-content.mjs";
 import {
   dailyQuestionAdminAction,
@@ -226,14 +233,35 @@ const dailyAdminPostActions = [
   "admin-daily-correct",
   "admin-daily-report-resolve",
 ];
-const tutorGetActions = ["tutor-threads", "tutor-thread", "tutor-source-open", "admin-tutor-data"];
+const tutorGetActions = [
+  "tutor-threads",
+  "tutor-thread",
+  "tutor-source-open",
+  "tutor-saved",
+  "tutor-memory",
+  "admin-tutor-data",
+  "admin-ai-dashboard",
+];
 const tutorPostActions = [
   "tutor-ask",
+  "tutor-cancel",
+  "tutor-thread-manage",
+  "tutor-turn-feedback",
+  "tutor-memory-save",
+  "tutor-attachment-upload",
+  "tutor-ocr-confirm",
+  "tutor-attachment-delete",
+  "tutor-check-working",
   "tutor-report-error",
   "tutor-source-save",
   "tutor-source-action",
   "tutor-config-save",
   "tutor-error-review",
+  "admin-ai-document-ingest",
+  "admin-ai-reindex",
+  "admin-ai-unload-model",
+  "admin-ai-glossary-save",
+  "admin-ai-config-save",
 ];
 const authentication = [
   "login",
@@ -341,6 +369,9 @@ export async function api(req) {
       if (action.startsWith("profile-image/")) {
         return await serveProfileImage(sql, action.slice("profile-image/".length), a, cache);
       }
+      if (action.startsWith("tutor-attachment/")) {
+        return await serveTutorAttachment(sql, action.slice("tutor-attachment/".length), a, cache);
+      }
       if (action === "me") return json(a);
       if (["admin-data", "student-data", "lesson"].includes(action))
         return json(await school(sql, action, Object.fromEntries(url.searchParams), a));
@@ -407,9 +438,9 @@ export async function api(req) {
           action,
         ));
     requireValue(originHeader === url.origin || isNativeMobile, 403, "denied");
-    const limit = ["paper-create", "paper-scheme", "class-resource-create", "assignment-save", "assignment-submit", "assignment-grade"].includes(action)
+    const limit = ["paper-create", "paper-scheme", "class-resource-create", "assignment-save", "assignment-submit", "assignment-grade", "admin-ai-document-ingest"].includes(action)
       ? 24000000
-      : ["post-create", "enrollment-submit", "enrollment-replace", "class-forum-post-create"].includes(action)
+      : ["post-create", "enrollment-submit", "enrollment-replace", "class-forum-post-create", "tutor-attachment-upload"].includes(action)
         ? 12000000
         : ["enroll", "replace", "profile-image-upload", "public-content-asset", "quiz-save-full", "quiz-attempt-autosave", "quiz-attempt-submit", "reply-create"].includes(action)
           ? 2850000
@@ -462,6 +493,17 @@ export async function api(req) {
       return json(await studyToolsAction(sql, action, b, a));
     if (communityPostActions.includes(action)) return json(await communityAction(sql, action, b, a));
     if (messagingPostActions.includes(action)) return json(await messagingAction(sql, action, b, a, req));
+    if (action === "tutor-stream") {
+      return createTutorStreamResponse({
+        sql,
+        user: a,
+        body: b,
+        req,
+        isHintOnlyFn: isHintOnlyActive,
+        isSourceAllowedFn: isSourceAllowedForStudent,
+        deterministicFallbackFn: buildDeterministicTutorReply,
+      });
+    }
     if (tutorPostActions.includes(action)) return json(await tutorAction(sql, action, b, a));
     if (publicContentPostActions.includes(action))
       return json(await publicContentAdminAction(sql, action, b, a));

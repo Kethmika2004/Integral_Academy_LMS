@@ -1,4 +1,6 @@
 import { Problem, requireValue, text } from "./accounts.mjs";
+import { resolveActiveProvider } from "./ai-provider.mjs";
+import { indexTutorSourceChunks } from "./ai-rag.mjs";
 import { canViewPost } from "./community.mjs";
 import {
   buildMechanicsDiagram,
@@ -11,6 +13,16 @@ import {
   verifyVelocityChallenge,
 } from "./math-verifier.mjs";
 import { colomboTimestamp, hasPaperBatchAccess } from "./papers.mjs";
+import {
+  checkAcademicIntegrityGuard,
+  createTutorStreamResponse,
+  executeIntegralAiTurn,
+  integralAiAction,
+  redactIfLeaksAnswer,
+  serveTutorAttachment,
+} from "./tutor-ai.mjs";
+
+export { createTutorStreamResponse, serveTutorAttachment };
 
 const posId = (v) => {
   const n = Number(v);
@@ -229,7 +241,7 @@ async function retrieveEntitledSources(sql, user, queryText) {
   }));
 }
 
-async function isHintOnlyActive(sql, user, postId) {
+export async function isHintOnlyActive(sql, user, postId) {
   const [cfg] = await sql`select * from tutor_config where id = true`;
   if (cfg?.hint_only_global) return true;
   if (["owner", "admin"].includes(user.role)) return false;
@@ -621,14 +633,28 @@ export async function tutorAction(sql, action, b, user) {
   const isAdmin = ["owner", "admin"].includes(user.role);
 
   if (action === "tutor-threads") {
-    const threads = await sql`
-      select id, post_id, context_key, title, language, created, updated
-      from tutor_thread
-      where student = ${user.id}
-      order by updated desc, id desc
-      limit 30
+    const q = typeof b.q === "string" ? b.q.trim() : "";
+    const threads = q
+      ? await sql`
+          select id, post_id, context_key, title, language, pinned, teaching_mode, response_lang, daily_question_id, created, updated
+          from tutor_thread
+          where student = ${user.id} and deleted_at is null and is_temporary = false
+            and (title ilike ${"%" + q + "%"} or exists(select 1 from tutor_turn tt where tt.thread_id = tutor_thread.id and tt.content ilike ${"%" + q + "%"}))
+          order by pinned desc, updated desc, id desc
+          limit 50
+        `
+      : await sql`
+          select id, post_id, context_key, title, language, pinned, teaching_mode, response_lang, daily_question_id, created, updated
+          from tutor_thread
+          where student = ${user.id} and deleted_at is null and is_temporary = false
+          order by pinned desc, updated desc, id desc
+          limit 50
+        `;
+    const [cfg] = await sql`
+      select provider, ai_mode, text_model, vision_model, hint_only_global, monthly_cap_usd,
+             per_student_daily_limit, rag_enabled, vision_enabled, math_verify_enabled, maintenance_mode
+      from tutor_config where id = true
     `;
-    const [cfg] = await sql`select provider, hint_only_global, monthly_cap_usd, per_student_daily_limit from tutor_config where id = true`;
     const hintOnly = await isHintOnlyActive(sql, user, null);
     const [todayUsage] = await sql`
       select count(*)::int as n from tutor_usage
@@ -636,6 +662,13 @@ export async function tutorAction(sql, action, b, user) {
     `;
     return {
       provider: cfg?.provider || "local-demo",
+      ai_mode: cfg?.ai_mode || "local",
+      text_model: cfg?.text_model || "qwen3:4b",
+      vision_model: cfg?.vision_model || "gemma3:4b",
+      rag_enabled: cfg?.rag_enabled !== false,
+      vision_enabled: cfg?.vision_enabled !== false,
+      math_verify_enabled: cfg?.math_verify_enabled !== false,
+      maintenance_mode: Boolean(cfg?.maintenance_mode),
       hint_only_active: hintOnly,
       daily_used: Number(todayUsage?.n || 0),
       daily_limit: Number(cfg?.per_student_daily_limit || 30),
@@ -645,7 +678,7 @@ export async function tutorAction(sql, action, b, user) {
 
   if (action === "tutor-thread") {
     const threadId = posId(b.id);
-    const [thread] = await sql`select * from tutor_thread where id = ${threadId}`;
+    const [thread] = await sql`select * from tutor_thread where id = ${threadId} and deleted_at is null`;
     requireValue(thread, 404, "missing");
     // Student conversations are strictly private to the student!
     requireValue(String(thread.student) === String(user.id), 403, "denied");
@@ -658,6 +691,7 @@ export async function tutorAction(sql, action, b, user) {
       const rawCitations = JSON.parse(t.citations_json || "[]");
       const allowedCitations = [];
       for (const c of rawCitations) {
+        if (!c.source_id) continue;
         const [src] = await sql`select * from tutor_source where id = ${c.source_id}`;
         if (src && (await isSourceAllowedForStudent(sql, src, user))) {
           allowedCitations.push(c);
@@ -667,10 +701,20 @@ export async function tutorAction(sql, action, b, user) {
         id: t.id,
         role: t.role,
         action: t.action,
+        teaching_mode: t.teaching_mode || t.action,
         language: t.language,
         content: t.content,
         diagram: t.diagram_json ? JSON.parse(t.diagram_json) : null,
         verification: t.verification_json ? JSON.parse(t.verification_json) : null,
+        verification_status: t.verification_status || "explanation_only",
+        working_steps: Array.isArray(t.working_steps_json) ? t.working_steps_json : [],
+        attachment_id: t.attachment_id || null,
+        feedback: t.feedback || "",
+        saved: Boolean(t.saved),
+        latency_ms: Number(t.latency_ms || 0),
+        ttft_ms: Number(t.ttft_ms || 0),
+        tokens_per_sec: Number(t.tokens_per_sec || 0),
+        model_used: t.model_used || "",
         citations: allowedCitations,
         provider_mode: t.provider_mode,
         hint_only_applied: Boolean(t.hint_only_applied),
@@ -699,6 +743,19 @@ export async function tutorAction(sql, action, b, user) {
   }
 
   if (action === "tutor-ask") {
+    const [activeCfg] = await sql`select * from tutor_config where id = true`;
+    const activeProv = resolveActiveProvider(activeCfg);
+    if (activeProv.provider === "ollama" && !b.force_legacy_demo) {
+      return await executeIntegralAiTurn({
+        sql,
+        user,
+        body: b,
+        isHintOnlyFn: isHintOnlyActive,
+        isSourceAllowedFn: isSourceAllowedForStudent,
+        deterministicFallbackFn: buildDeterministicTutorReply,
+      });
+    }
+
     const started = Date.now();
     const act = VALID_ACTIONS.includes(b.action) ? b.action : "ask";
     const prompt = text(b.prompt, 4000);
@@ -706,7 +763,7 @@ export async function tutorAction(sql, action, b, user) {
     const postId = b.post_id ? posId(b.post_id) : null;
     const contextKey = typeof b.context_key === "string" && b.context_key.trim() ? b.context_key.trim().slice(0, 80) : "velocity-challenge";
 
-    const [cfg] = await sql`select * from tutor_config where id = true`;
+    const cfg = activeCfg;
     const dailyLimit = Number(cfg?.per_student_daily_limit || 30);
     const [usedToday] = await sql`
       select count(*)::int as n from tutor_usage
@@ -737,7 +794,7 @@ export async function tutorAction(sql, action, b, user) {
     // Resolve or create private student thread
     let threadId = b.thread_id ? posId(b.thread_id) : null;
     if (threadId) {
-      const [existing] = await sql`select * from tutor_thread where id = ${threadId}`;
+      const [existing] = await sql`select * from tutor_thread where id = ${threadId} and deleted_at is null`;
       requireValue(existing, 404, "missing");
       requireValue(String(existing.student) === String(user.id), 403, "denied");
     } else {
@@ -754,8 +811,12 @@ export async function tutorAction(sql, action, b, user) {
       threadId = created.id;
     }
 
-    // Enforce hint-only mode and entitlement-filtered retrieval BEFORE generating answer!
-    const hintOnly = await isHintOnlyActive(sql, user, postId);
+    // Enforce hint-only mode + active Daily Challenge / Quiz integrity guard BEFORE generating answer!
+    const [hintOnlyBatch, integrityGuard] = await Promise.all([
+      isHintOnlyActive(sql, user, postId),
+      checkAcademicIntegrityGuard(sql, user, { prompt, dailyQuestionId: b.daily_question_id, contextKey }),
+    ]);
+    const hintOnly = Boolean(hintOnlyBatch || integrityGuard.guarded);
     const contextHint =
       contextKey === "velocity-challenge" && inferQueryDomain(prompt) === "general"
         ? "velocity kinematics displacement signed area"
@@ -783,7 +844,7 @@ export async function tutorAction(sql, action, b, user) {
       prompt,
     });
 
-    const finalContent = providerResult.text || deterministic.content;
+    const finalContent = redactIfLeaksAnswer(providerResult.text || deterministic.content, integrityGuard);
     const latency = Date.now() - started;
 
     const [studentTurn, tutorTurn] = await sql.begin(async (tx) => {
@@ -866,6 +927,31 @@ export async function tutorAction(sql, action, b, user) {
       `;
     }
     return { ok: true, id: created.id };
+  }
+
+  if (
+    [
+      "tutor-cancel",
+      "tutor-thread-manage",
+      "tutor-turn-feedback",
+      "tutor-saved",
+      "tutor-memory",
+      "tutor-memory-save",
+      "tutor-attachment-upload",
+      "tutor-ocr-confirm",
+      "tutor-attachment-delete",
+      "tutor-check-working",
+      "admin-ai-dashboard",
+      "admin-ai-document-ingest",
+      "admin-ai-reindex",
+      "admin-ai-unload-model",
+      "admin-ai-glossary-save",
+      "admin-ai-config-save",
+    ].includes(action)
+  ) {
+    return await integralAiAction(sql, action, b, user, {
+      isSourceAllowedFn: isSourceAllowedForStudent,
+    });
   }
 
   // Staff-only tutor management below
@@ -962,7 +1048,7 @@ export async function tutorAction(sql, action, b, user) {
           ${releaseAt}, ${syntheticExample}, ${content}, ${ocrUncertain}, ${ocrNotes},
           ${status}, ${user.id}, ${publishNow ? user.id : null}
         )
-        returning id
+        returning *
       `;
       await tx`
         insert into tutor_source_history(source_id, actor, action, note)
@@ -970,6 +1056,9 @@ export async function tutorAction(sql, action, b, user) {
       `;
       return [row];
     });
+    if (publishNow) {
+      await indexTutorSourceChunks(sql, created).catch(() => {});
+    }
     return { ok: true, id: created.id, status };
   }
 
@@ -987,6 +1076,8 @@ export async function tutorAction(sql, action, b, user) {
         await tx`update tutor_source set status = 'published', reviewed_by = ${user.id}, updated_at = now() where id = ${sourceId}`;
         await tx`insert into tutor_source_history(source_id, actor, action, note) values(${sourceId}, ${user.id}, 'publish', ${note})`;
       });
+      const [updated] = await sql`select * from tutor_source where id = ${sourceId}`;
+      if (updated) await indexTutorSourceChunks(sql, updated).catch(() => {});
     } else if (op === "approve_ocr") {
       const nextContent = b.content ? text(b.content, 12000) : existing.content;
       await sql.begin(async (tx) => {
@@ -1004,10 +1095,13 @@ export async function tutorAction(sql, action, b, user) {
         await tx`update tutor_source set content = ${nextContent}, ocr_uncertain = false, reviewed_by = ${user.id}, updated_at = now() where id = ${sourceId}`;
         await tx`insert into tutor_source_history(source_id, actor, action, note) values(${sourceId}, ${user.id}, 'correct', ${note})`;
       });
+      const [updated] = await sql`select * from tutor_source where id = ${sourceId}`;
+      if (updated && updated.status === "published") await indexTutorSourceChunks(sql, updated).catch(() => {});
     } else if (op === "withdraw") {
       requireValue(note.length > 0, 400, "reason");
       await sql.begin(async (tx) => {
         await tx`update tutor_source set status = 'withdrawn', updated_at = now() where id = ${sourceId}`;
+        await tx`delete from ai_document_chunk where source_id = ${sourceId}`;
         await tx`insert into tutor_source_history(source_id, actor, action, note) values(${sourceId}, ${user.id}, 'withdraw', ${note})`;
       });
     }
@@ -1015,7 +1109,7 @@ export async function tutorAction(sql, action, b, user) {
   }
 
   if (action === "tutor-config-save") {
-    const provider = ["local-demo", "anthropic", "openai"].includes(b.provider) ? b.provider : "local-demo";
+    const provider = ["local-demo", "ollama", "anthropic", "openai", "gemini"].includes(b.provider) ? b.provider : "local-demo";
     const hintOnlyGlobal = Boolean(b.hint_only_global);
     const monthlyCap = Number(b.monthly_cap_usd ?? 0);
     const dailyLimit = Number(b.per_student_daily_limit ?? 30);

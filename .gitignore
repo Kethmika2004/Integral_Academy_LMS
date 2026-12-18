@@ -23,6 +23,12 @@ backups/
 *.ia-backup/
 *.ia-backup.gz
 
+# Python math-engine caches and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+services/math-engine/.venv/
+
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
