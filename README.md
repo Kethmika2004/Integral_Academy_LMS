@@ -873,6 +873,6 @@ $$
 
 Learn Maths with Passion - Yasandu Kethmika
 
-🇱🇰 Made in Sri Lanka
+🇱🇰 Made in Sri Lanka - YK Productions
 
 </div>
