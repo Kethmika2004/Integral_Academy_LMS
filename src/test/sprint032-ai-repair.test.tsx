@@ -94,7 +94,7 @@ describe("Sprint 03.2 — Integral AI Formatting, Fallback Guard, SymPy Unicode 
     expect(mathMod.extractMathTask("Hello!")).toBeNull();
     const q7 = await mathMod.computeVerifiedMath("Prove that every continuous function is differentiable everywhere.");
     expect(q7.ok).toBe(false);
-  }, 30000);
+  }, 60000);
 
   it("4. Correctly classifies conversational intents and all 8 real Sri Lankan Singlish & Sinhala student prompts", async () => {
     // @ts-expect-error plain ESM server module

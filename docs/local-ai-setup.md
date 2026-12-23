@@ -7,7 +7,7 @@ This guide documents the **100% local, zero-cloud-spend (`$0.00` cap)** Integral
 ## 1. Architecture Overview
 
 1. **Loopback-Only Local Ollama (`127.0.0.1:11434`):** Never exposed publicly. Accessed exclusively through the authenticated LMS backend with a bounded FIFO queue (`AI_MAX_CONCURRENCY=1`) and sequential VRAM model unloading.
-2. **Primary Language Model (`qwen3:4b-instruct-2507-q4_K_M`, 2.5 GB, 4096 context):** Dedicated non-thinking Qwen3-4B-Instruct release in `Q4_K_M` quantization. Fits 100% on the RTX 4050 6 GB GPU (~4.5–5.3 GB peak total system VRAM), streams at ~39–56 tok/s with ~250 ms warm time-to-first-token, and avoids the multi-thousand-token thinking loops observed on Ollama's default thinking-tuned `qwen3:4b` tag on Sinhala Unicode prompts.
+2. **Primary Language Model (`qwen3:4b-instruct-2507-q4_K_M`, 2.5 GB, `num_ctx: 8192`, adaptive `num_predict` up to `4096`):** Dedicated non-thinking Qwen3-4B-Instruct release in `Q4_K_M` quantization. Fits **100% on the RTX 4050 6 GB GPU** even at `num_ctx: 8192` (`3,608 MB` model footprint, ~`5,173 MiB` peak total system VRAM, `749 MiB` headroom), streams at ~39–56 tok/s with ~250 ms warm time-to-first-token, and avoids the multi-thousand-token thinking loops observed on Ollama's default thinking-tuned `qwen3:4b` tag on Sinhala Unicode prompts.
 3. **Optional Vision OCR Model (`gemma3:4b`):** Loaded sequentially after unloading the text model to keep peak VRAM safely under 6 GB.
 4. **Hybrid Symbolic Mathematics Worker (`services/math-engine/math_service.py`):** Bounded, allowlisted Python SymPy worker supporting Unicode integrals (`∫₀¹ ... dx`), LaTeX, inequalities, stationary points, King's symmetry theorem, differentiation, equations, limits, and step-by-step student working checks without ever executing model-generated code.
 5. **Strict 4-Level Recovery Hierarchy:**
@@ -24,7 +24,24 @@ This guide documents the **100% local, zero-cloud-spend (`$0.00` cap)** Integral
 |---|---:|---:|---:|---:|---|
 | `qwen3:0.6b` (`think=false`) | 6.0 s | 112 ms | 183.9 tok/s | 2,840 MiB | Fast baseline, weak on advanced proofs and Sinhala |
 | `qwen3:4b` (`think=true`) | 4.9 s | 14,311 ms | 39.3 tok/s | 5,305 MiB | Thinking-only weights; long thinking loops on Sinhala Unicode |
-| **`qwen3:4b-instruct-2507-q4_K_M`** *(Selected Default)* | **5.6 s** | **250 ms** | **39.4–56.4 tok/s** | **4,563–5,295 MiB** | **57× faster warm TTFT than thinking tag; 10/10 live browser benchmark pass; 0 timeouts** |
+| **`qwen3:4b-instruct-2507-q4_K_M`** *(Selected Default, `num_ctx: 8192`)* | **5.6–11.1 s** | **250 ms** | **39.4–56.4 tok/s** | **5,173 MiB (100% GPU)** | **Completes full multi-part proofs cleanly (`done_reason: "stop"`); 0 timeouts; bounded auto-continuation ready** |
+
+## 1.2 Sprint 03.3 Adaptive Output Token Budgets & Bounded Continuation
+
+Integral AI dynamically allocates output budgets according to task complexity instead of blindly maxing tokens on greetings or starving long proofs:
+
+| Task Tier | `num_predict` | Continuation Budget | Examples |
+|---|---:|---:|---|
+| Simple conversation | `384` | `384` | Greetings, brief check-ins |
+| Short explanation | `1,280` | `1,024` | Concept summaries, study guidance |
+| Standard worked solution | `2,560` | `1,536` | Single-part differentiation/integration/mechanics |
+| Advanced multi-part derivation | `4,096` | `2,048` | Multi-step proofs (`∫₀¹ x⁴(1−x)⁴/(1+x²) dx`, hence prove `π < 22/7` + discovery) |
+| Manual continuation | `2,560` | `2,048` | `"continue"`, `"ඉතුරු ටික කියන්න"`, `"ithuru tika kiyanna"`, or **Continue response** button |
+
+- **Bounded Automatic Continuation:** Detects incomplete output using both Ollama `done_reason === "length"` / `eval_count >= num_predict - 4` AND mathematical structure (unclosed `$$`/`$`, incomplete `\frac` commands, missing requested conclusions). Automatically continues up to **3 segments** with boundary-overlap deduplication, mid-LaTeX seamless joining, and anti-repetition loop guards.
+- **Full-Context Thread History:** Preserves up to `8,500` characters of the latest assistant turn within a `14,000`-character history window so manual `"continue"` picks up at the exact stopping equation without restarting earlier steps.
+- **Honest Status & Verification Badges:** Separates **Response Status** (`complete`, `interrupted`, `cancelled`, `failed`) from **Verification Status** (`Final answer verified`, `Selected calculations verified`, `Partially verified`, `Explanation only`). Incomplete or stopped answers never display a `"Verified"` badge and expose an accessible **Continue response** button.
+- **Zero-Duplication Copy Modes:** Uses `.katex .katex-mathml { user-select: none; }` plus dedicated **Copy formatted answer**, **Copy plain text**, and **Copy LaTeX** actions sourcing original stored Markdown/LaTeX.
 
 ---
 
@@ -49,6 +66,7 @@ $env:PORT="4173"
 $env:AI_MODE="local"
 $env:AI_PROVIDER="ollama"
 $env:AI_TEXT_MODEL="qwen3:4b-instruct-2507-q4_K_M"
+$env:AI_NUM_CTX="8192"
 $env:AI_CLOUD_ENABLED="false"
 $env:AI_SPENDING_CAP_USD="0"
 node .output/server/index.mjs
@@ -80,6 +98,9 @@ node scripts/eval-integral-ai.mjs
 
 # Live 10-question real browser E2E verification + demonstration video
 node scripts/verify-sprint032-live-ai.mjs
+
+# Sprint 03.3 live long-form proof, automatic continuation, interrupted recovery & copy verification
+node scripts/verify-sprint033-continuation.mjs
 
 # 13-viewport + 4-zoom layout regression suite
 node scripts/verify-integral-ai-viewports.mjs
