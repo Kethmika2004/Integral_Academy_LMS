@@ -426,6 +426,11 @@
 .katex .mfrac .frac-line {
   border-bottom-width: max(0.055em, 1px);
 }
+/* Prevent browser selection/copy from duplicating KaTeX equations (visual HTML + hidden MathML) */
+.katex .katex-mathml {
+  user-select: none;
+  -webkit-user-select: none;
+}
 
 @keyframes ia-panel-in {
   from {
