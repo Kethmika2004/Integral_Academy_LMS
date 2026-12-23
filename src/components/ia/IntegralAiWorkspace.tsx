@@ -8,6 +8,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   EyeOff,
   FileText,
@@ -23,6 +24,7 @@ import {
   PanelLeftClose,
   Pencil,
   Pin,
+  Play,
   Plus,
   Printer,
   RefreshCw,
@@ -56,7 +58,7 @@ import {
 import { consumeAiHandoff, loadAiDraft, saveAiDraft, saveAiHandoff } from "@/lib/aiHandoff";
 import { usePrefs } from "@/lib/prefs";
 import { useError, useWords } from "./Forms";
-import { RichTex } from "./Tex";
+import { extractResponseLatex, formatResponsePlainText, RichTex } from "./Tex";
 import { TutorDiagram } from "./TutorDiagram";
 
 const TEACHING_MODE_LIST = [
@@ -185,20 +187,90 @@ function groupThreadsByDate(threads: TutorThreadSummary[]) {
   return { pinned, today, yest, earlier };
 }
 
-function VerificationBadge({ status, lang }: { status?: string | undefined; lang: "en" | "si" }) {
+function VerificationBadge({
+  status,
+  responseStatus,
+  labelEn,
+  labelSi,
+  lang,
+}: {
+  status?: string | undefined;
+  responseStatus?: string | undefined;
+  labelEn?: string | undefined;
+  labelSi?: string | undefined;
+  lang: "en" | "si";
+}) {
+  // Never display a verified badge on incomplete, interrupted, cancelled, or failed responses
+  if (responseStatus && responseStatus !== "complete") return null;
   if (status === "verified") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+      <span
+        data-testid="integral-ai-verification-badge"
+        className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+      >
         <ShieldCheck className="h-3 w-3 shrink-0" />
-        {lang === "si" ? "තහවුරු කළ පිළිතුර" : "Verified"}
+        {lang === "si" ? labelSi || "අවසන් පිළිතුර තහවුරු කළා" : labelEn || "Final answer verified"}
       </span>
     );
   }
   if (status === "partial") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+      <span
+        data-testid="integral-ai-verification-badge"
+        className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+      >
         <AlertTriangle className="h-3 w-3 shrink-0" />
-        {lang === "si" ? "අර්ධ තහවුරු කිරීම" : "Partially verified"}
+        {lang === "si" ? labelSi || "තෝරාගත් ගණනය කිරීම් තහවුරු කළා" : labelEn || "Partially verified"}
+      </span>
+    );
+  }
+  return null;
+}
+
+function ResponseStatusBadge({
+  responseStatus,
+  continuationSegments,
+  lang,
+}: {
+  responseStatus?: string | undefined;
+  continuationSegments?: number | undefined;
+  lang: "en" | "si";
+}) {
+  if (responseStatus === "interrupted") {
+    return (
+      <span
+        data-testid="integral-ai-status-badge"
+        className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
+      >
+        <AlertTriangle className="h-3 w-3 shrink-0" />
+        {lang === "si" ? "අසම්පූර්ණයි — බාධා විය" : "Incomplete — interrupted"}
+      </span>
+    );
+  }
+  if (responseStatus === "cancelled") {
+    return (
+      <span
+        data-testid="integral-ai-status-badge"
+        className="inline-flex items-center gap-1 rounded-full bg-slate-500/15 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+      >
+        <Square className="h-2.5 w-2.5 shrink-0 fill-current" />
+        {lang === "si" ? "නවත්වන ලදී" : "Stopped"}
+      </span>
+    );
+  }
+  if (responseStatus === "complete" && Number(continuationSegments || 0) > 0) {
+    return (
+      <span
+        data-testid="integral-ai-continued-badge"
+        className="inline-flex items-center gap-1 rounded-full bg-sky-500/12 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300"
+        title={
+          lang === "si"
+            ? `ස්වයංක්‍රීය කොටස් ${continuationSegments} කින් සම්පූර්ණ කරන ලදී`
+            : `Completed smoothly across ${Number(continuationSegments) + 1} segments`
+        }
+      >
+        <CheckCircle2 className="h-3 w-3 shrink-0" />
+        {lang === "si" ? "සම්පූර්ණයි" : "Complete"}
       </span>
     );
   }
@@ -342,6 +414,8 @@ export function IntegralAiWorkspace({
   // Citations, copy, report error
   const [citationPreview, setCitationPreview] = useState<TutorSourceDetail | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [copiedMode, setCopiedMode] = useState<"formatted" | "plain" | "latex" | null>(null);
+  const [copyMenuTurnId, setCopyMenuTurnId] = useState<number | null>(null);
   const [reportTurnId, setReportTurnId] = useState<number | null>(null);
   const [reportReason, setReportReason] = useState("");
   const [reportNotice, setReportNotice] = useState("");
@@ -350,6 +424,7 @@ export function IntegralAiWorkspace({
   const [shortViewport, setShortViewport] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const streamingTextRef = useRef<string>("");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const userScrolledUpRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -572,7 +647,7 @@ export function IntegralAiWorkspace({
     setBusy(false);
   };
 
-  const sendPrompt = async (customPrompt?: string, customMode?: string) => {
+  const sendPrompt = async (customPrompt?: string, customMode?: string, isContinueTurn = false) => {
     const textToSend = (customPrompt ?? input).trim();
     if (!textToSend || busy) return;
 
@@ -592,8 +667,14 @@ export function IntegralAiWorkspace({
     setIntegrityBanner("");
     setPlusMenuOpen(false);
     setSettingsOpen(false);
+    setCopyMenuTurnId(null);
     setBusy(true);
-    setStageLabel(w("Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."));
+    setStageLabel(
+      isContinueTurn
+        ? w("Continuing the derivation...", "ඉතිරි පියවර සම්පූර්ණ කරමින්...")
+        : w("Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."),
+    );
+    streamingTextRef.current = "";
     setStreamingText("");
     setStreamingDiagram(null);
     setStreamingCitations([]);
@@ -642,6 +723,7 @@ export function IntegralAiWorkspace({
           language: responseLang,
           attachment_id: pendingAttachment?.id || null,
           is_temporary: isTemporary,
+          continue_turn: isContinueTurn,
           client_request_id: reqId,
         },
         {
@@ -662,7 +744,10 @@ export function IntegralAiWorkspace({
             if (v["verification_status"]) setStreamingVerification(String(v["verification_status"]));
             if (Array.isArray(v["working_steps"])) setStreamingSteps(v["working_steps"] as WorkingStepVerdict[]);
           },
-          onToken: (tok) => setStreamingText((prev) => prev + tok),
+          onToken: (tok) => {
+            streamingTextRef.current += tok;
+            setStreamingText((prev) => prev + tok);
+          },
           onError: (err) => {
             if (err.code !== "CANCELLED") {
               setError(err.message || explain(err.code));
@@ -675,6 +760,7 @@ export function IntegralAiWorkspace({
       if (doneData?.turn) {
         if (doneData.thread_id && !isTemporary) setThreadId(doneData.thread_id);
         setTurns((prev) => [...prev, doneData.turn]);
+        streamingTextRef.current = "";
         setStreamingText("");
         setStreamingDiagram(null);
         setStreamingCitations([]);
@@ -685,7 +771,34 @@ export function IntegralAiWorkspace({
         void loadThreads(sidebarSearch);
       }
     } catch (e) {
-      if ((e as Error)?.name !== "AbortError") {
+      if ((e as Error)?.name === "AbortError") {
+        // Preserve already-streamed partial answer locally when user clicks Stop
+        const partial = streamingTextRef.current.trim();
+        if (partial) {
+          setTurns((prev) => [
+            ...prev,
+            {
+              id: Date.now() + 1,
+              role: "tutor",
+              action: modeToUse,
+              teaching_mode: modeToUse,
+              language: responseLang,
+              content: partial,
+              diagram: null,
+              verification: { status: "unverified", response_status: "cancelled" },
+              verification_status: "unverified",
+              response_status: "cancelled",
+              done_reason: "cancelled",
+              citations: [],
+              provider_mode: "ollama-local",
+              hint_only_applied: false,
+              created: new Date().toISOString(),
+            },
+          ]);
+        }
+        streamingTextRef.current = "";
+        setStreamingText("");
+      } else {
         setError(explain(e));
       }
     } finally {
@@ -795,11 +908,26 @@ export function IntegralAiWorkspace({
     if (sidebarTab === "saved") void loadSaved();
   };
 
-  const handleCopy = async (turnId: number, content: string) => {
+  const handleCopy = async (
+    turnId: number,
+    content: string,
+    mode: "formatted" | "plain" | "latex" = "formatted",
+  ) => {
+    const payload =
+      mode === "plain"
+        ? formatResponsePlainText(content)
+        : mode === "latex"
+          ? extractResponseLatex(content)
+          : cleanStudentResponseText(content);
     try {
-      await navigator.clipboard.writeText(content);
+      await navigator.clipboard.writeText(payload);
       setCopiedId(turnId);
-      setTimeout(() => setCopiedId(null), 1800);
+      setCopiedMode(mode);
+      setCopyMenuTurnId(null);
+      setTimeout(() => {
+        setCopiedId(null);
+        setCopiedMode(null);
+      }, 1800);
     } catch {
       // ignore
     }
@@ -1591,7 +1719,18 @@ export function IntegralAiWorkspace({
                       <div className="min-w-0 flex-1">
                         <div className="mb-1 flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-bold text-foreground">Integral AI</span>
-                          <VerificationBadge status={turn.verification_status || turn.verification?.status} lang={lang} />
+                          <ResponseStatusBadge
+                            responseStatus={turn.response_status || turn.verification?.response_status}
+                            continuationSegments={turn.continuation_segments ?? turn.verification?.continuation_segments}
+                            lang={lang}
+                          />
+                          <VerificationBadge
+                            status={turn.verification_status || turn.verification?.status}
+                            responseStatus={turn.response_status || turn.verification?.response_status}
+                            labelEn={turn.verification?.label_en}
+                            labelSi={turn.verification?.label_si}
+                            lang={lang}
+                          />
                           {turn.hint_only_applied && (
                             <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                               {w("Hint mode", "ඉඟි මාදිලිය")}
@@ -1604,8 +1743,51 @@ export function IntegralAiWorkspace({
                         )}
 
                         <div className="ia-ai-msg-body prose prose-sm max-w-none text-[14px] leading-relaxed text-foreground dark:prose-invert">
-                          <RichTex text={cleanStudentResponseText(turn.content)} />
+                          <RichTex
+                            text={cleanStudentResponseText(turn.content)}
+                            streaming={
+                              (turn.response_status || turn.verification?.response_status) === "interrupted" ||
+                              (turn.response_status || turn.verification?.response_status) === "cancelled"
+                            }
+                          />
                         </div>
+
+                        {((turn.response_status || turn.verification?.response_status) === "interrupted" ||
+                          (turn.response_status || turn.verification?.response_status) === "cancelled") &&
+                          !turn.unavailable && (
+                            <div
+                              data-testid="integral-ai-continue-bar"
+                              className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/8 px-3 py-2 text-xs"
+                            >
+                              <span className="text-amber-900 dark:text-amber-200">
+                                {(turn.response_status || turn.verification?.response_status) === "cancelled"
+                                  ? w(
+                                      "Generation stopped. You can continue from this exact step.",
+                                      "පිළිතුර නවත්වන ලදී. ඔබට මෙතැනින් ඉතුරු ටික දිගටම ලබාගත හැක.",
+                                    )
+                                  : w(
+                                      "This derivation paused before finishing. Continue from this exact step.",
+                                      "මෙම පැහැදිලි කිරීම සම්පූර්ණ වීමට පෙර නතර විය. මෙතැනින් ඉතුරු ටික සම්පූර්ණ කරන්න.",
+                                    )}
+                              </span>
+                              <button
+                                type="button"
+                                data-testid="integral-ai-continue-btn"
+                                disabled={busy}
+                                onClick={() =>
+                                  void sendPrompt(
+                                    w("Continue from where you stopped.", "නතර කළ තැනින් ඉතුරු ටික සම්පූර්ණ කරන්න."),
+                                    turn.teaching_mode || teachingMode,
+                                    true,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:opacity-50"
+                              >
+                                <Play className="h-3 w-3 fill-current" />
+                                {w("Continue response", "පිළිතුර දිගටම ලබාගන්න")}
+                              </button>
+                            </div>
+                          )}
 
                         {(turn.unavailable || turn.provider_mode === "unavailable") && (
                           <div
@@ -1689,15 +1871,75 @@ export function IntegralAiWorkspace({
 
                         {/* Subtle Response Action Bar (visible on hover/focus and accessible on touch) */}
                         <div className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground opacity-90 transition sm:opacity-60 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                          <button
-                            type="button"
-                            onClick={() => void handleCopy(turn.id, turn.content)}
-                            className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 hover:bg-muted hover:text-foreground"
-                            title={w("Copy", "පිටපත්")}
-                          >
-                            {copiedId === turn.id ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                            <span className="hidden sm:inline">{copiedId === turn.id ? w("Copied", "පිටපත් විය") : w("Copy", "පිටපත්")}</span>
-                          </button>
+                          <div className="relative inline-flex items-center">
+                            <button
+                              type="button"
+                              data-testid="integral-ai-copy-btn"
+                              onClick={() => void handleCopy(turn.id, turn.content, "formatted")}
+                              className="inline-flex items-center gap-1 rounded-l-lg px-1.5 py-1 hover:bg-muted hover:text-foreground"
+                              title={w("Copy formatted answer", "සැකසූ පිළිතුර පිටපත් කරන්න")}
+                            >
+                              {copiedId === turn.id ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                              <span className="hidden sm:inline">
+                                {copiedId === turn.id
+                                  ? copiedMode === "plain"
+                                    ? w("Copied text", "පෙළ පිටපත් විය")
+                                    : copiedMode === "latex"
+                                      ? w("Copied LaTeX", "LaTeX පිටපත් විය")
+                                      : w("Copied", "පිටපත් විය")
+                                  : w("Copy", "පිටපත්")}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="integral-ai-copy-menu-toggle"
+                              onClick={() => setCopyMenuTurnId((cur) => (cur === turn.id ? null : turn.id))}
+                              className="inline-flex items-center rounded-r-lg px-1 py-1 hover:bg-muted hover:text-foreground"
+                              aria-label={w("More copy formats", "තවත් පිටපත් ආකෘති")}
+                              aria-expanded={copyMenuTurnId === turn.id}
+                              title={w("Copy formats (Formatted / Plain / LaTeX)", "පිටපත් ආකෘති")}
+                            >
+                              <ChevronDown className="h-3 w-3" />
+                            </button>
+                            {copyMenuTurnId === turn.id && (
+                              <div
+                                data-testid="integral-ai-copy-menu"
+                                role="menu"
+                                className="absolute bottom-full left-0 z-30 mb-1.5 w-48 rounded-xl border border-border bg-card p-1 text-xs shadow-lg"
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  data-testid="copy-mode-formatted"
+                                  onClick={() => void handleCopy(turn.id, turn.content, "formatted")}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-foreground hover:bg-muted"
+                                >
+                                  <Copy className="h-3.5 w-3.5 text-primary" />
+                                  {w("Copy formatted answer", "සැකසූ පිළිතුර පිටපත්")}
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  data-testid="copy-mode-plain"
+                                  onClick={() => void handleCopy(turn.id, turn.content, "plain")}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-foreground hover:bg-muted"
+                                >
+                                  <FileText className="h-3.5 w-3.5 text-sky-600" />
+                                  {w("Copy plain text", "සාමාන්‍ය පෙළ පිටපත්")}
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  data-testid="copy-mode-latex"
+                                  onClick={() => void handleCopy(turn.id, turn.content, "latex")}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-foreground hover:bg-muted"
+                                >
+                                  <Calculator className="h-3.5 w-3.5 text-amber-600" />
+                                  {w("Copy LaTeX", "LaTeX පිටපත්")}
+                                </button>
+                              </div>
+                            )}
+                          </div>
                           <button
                             type="button"
                             onClick={() => void handleSaveTurn(turn.id)}
@@ -1767,12 +2009,11 @@ export function IntegralAiWorkspace({
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-center gap-2">
                       <ThinkingIndicator lang={lang} stageLabel={stageLabel} />
-                      <VerificationBadge status={streamingVerification} lang={lang} />
                     </div>
                     {streamingSteps.length > 0 && <WorkingStepsCard steps={streamingSteps} lang={lang} />}
                     {streamingText && (
                       <div className="ia-ai-msg-body prose prose-sm max-w-none text-[14px] leading-relaxed text-foreground dark:prose-invert">
-                        <RichTex text={cleanStudentResponseText(streamingText)} />
+                        <RichTex text={cleanStudentResponseText(streamingText)} streaming />
                       </div>
                     )}
                     {streamingDiagram && <TutorDiagram diagram={streamingDiagram} />}

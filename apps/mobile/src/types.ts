@@ -546,10 +546,18 @@ export type TutorTurn = {
   verification: {
     status?: string;
     auto_verified?: boolean;
+    label_en?: string;
+    label_si?: string;
+    response_status?: "preparing" | "generating" | "continuing" | "complete" | "interrupted" | "cancelled" | "failed";
+    done_reason?: string;
+    continuation_segments?: number;
     teacher_judgment_note?: string;
     [k: string]: unknown;
   } | null;
   verification_status?: "verified" | "partial" | "explanation_only" | "unverified";
+  response_status?: "preparing" | "generating" | "continuing" | "complete" | "interrupted" | "cancelled" | "failed";
+  done_reason?: string;
+  continuation_segments?: number;
   working_steps?: TutorWorkingStep[];
   saved?: boolean;
   feedback?: "" | "up" | "down";

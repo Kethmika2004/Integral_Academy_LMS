@@ -105,7 +105,7 @@ export function TutorModal({
     setActiveReqId(null);
   }
 
-  async function ask(promptText: string, selectedMode = mode) {
+  async function ask(promptText: string, selectedMode = mode, isContinueTurn = false) {
     const clean = promptText.trim();
     if (!clean || busy) return;
     setBusy(true);
@@ -144,6 +144,7 @@ export function TutorModal({
           action: selectedMode,
           language: tutorLang,
           prompt: clean,
+          continue_turn: isContinueTurn,
           client_request_id: reqId,
         },
       );
@@ -185,9 +186,21 @@ export function TutorModal({
     }
   }
 
-  const verifyLabel = (status?: string) => {
-    if (status === "verified") return w("✓ Verified", "✓ තහවුරුයි");
-    if (status === "partial") return w("Partially verified", "අර්ධ තහවුරු");
+  const verifyLabel = (turn: TutorTurn) => {
+    const respStatus = turn.response_status || turn.verification?.response_status;
+    if (respStatus === "interrupted") return w("Incomplete — interrupted", "අසම්පූර්ණයි — බාධා විය");
+    if (respStatus === "cancelled") return w("Stopped", "නවත්වන ලදී");
+    const status = turn.verification_status || turn.verification?.status;
+    if (status === "verified") {
+      return lang === "si"
+        ? String(turn.verification?.label_si || "✓ අවසන් පිළිතුර තහවුරු කළා")
+        : String(turn.verification?.label_en || "✓ Final answer verified");
+    }
+    if (status === "partial") {
+      return lang === "si"
+        ? String(turn.verification?.label_si || "තෝරාගත් ගණනය කිරීම් තහවුරු කළා")
+        : String(turn.verification?.label_en || "Partially verified");
+    }
     return "";
   };
 
@@ -321,8 +334,17 @@ export function TutorModal({
               >
                 {turn.role === "tutor" && (
                   <View style={styles.turnMetaRow}>
-                    <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "700" }}>
-                      {verifyLabel(turn.verification_status || turn.verification?.status)}
+                    <Text
+                      style={{
+                        color:
+                          (turn.response_status || turn.verification?.response_status) === "interrupted"
+                            ? palette.warm
+                            : palette.primary,
+                        fontSize: 11,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {verifyLabel(turn)}
                     </Text>
                     {turn.hint_only_applied && (
                       <Text style={{ color: palette.warm, fontSize: 11, fontWeight: "700" }}>
@@ -335,6 +357,33 @@ export function TutorModal({
                 <Text style={{ color: turn.role === "student" ? "#fff" : palette.text, fontSize: 14, lineHeight: 21 }}>
                   {turn.content}
                 </Text>
+
+                {turn.role === "tutor" &&
+                  ((turn.response_status || turn.verification?.response_status) === "interrupted" ||
+                    (turn.response_status || turn.verification?.response_status) === "cancelled") && (
+                    <Pressable
+                      disabled={busy}
+                      onPress={() =>
+                        void ask(
+                          w("Continue from where you stopped.", "නතර කළ තැනින් ඉතුරු ටික සම්පූර්ණ කරන්න."),
+                          turn.teaching_mode || mode,
+                          true,
+                        )
+                      }
+                      style={{
+                        marginTop: 8,
+                        alignSelf: "flex-start",
+                        backgroundColor: palette.primary,
+                        borderRadius: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 7,
+                      }}
+                    >
+                      <Text style={{ color: "#fff", fontSize: 12, fontWeight: "700" }}>
+                        {w("Continue response", "පිළිතුර දිගටම ලබාගන්න")}
+                      </Text>
+                    </Pressable>
+                  )}
 
                 {turn.working_steps && turn.working_steps.length > 0 && (
                   <View style={{ marginTop: 8, gap: 4 }}>
