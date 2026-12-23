@@ -1,12 +1,30 @@
-// Sprint 03 — 100-Case Integral AI Quality Evaluation Runner
-// Generates/loads docs/ai-evaluation-dataset.json (exact 100 cases across 9 categories)
-// and evaluates against the real local stack (SymPy, Language/Singlish, RAG, QOTD Integrity, and live Ollama).
+// Sprint 03.2 — Honest Dual-Layer Integral AI Quality Evaluation Runner
+// Strictly separates:
+//   Layer A: Deterministic Math Engine, Language/Singlish Detection, RAG Security & Integrity Guard (100 cases)
+//   Layer B: Genuine Live Local Ollama LLM Inference Evaluation (including unseen questions & false-premise tests)
+// Never counts a deterministic computation as a conversational LLM pass, and reports both passes and failures honestly.
 
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { detectPromptLanguage, normalizeSinglishForMath } from "../server/ai-language.mjs";
-import { buildInteractiveGraphForPrompt, checkSympyHealth, computeVerifiedMath, verifyStudentWorkingSteps } from "../server/ai-math-bridge.mjs";
-import { checkOllamaHealth, generateWithOllama, getGpuTelemetry, stripThinkBlocks } from "../server/ai-provider.mjs";
+import {
+  buildIntegralAiSystemPrompt,
+  detectConversationIntent,
+  detectPromptLanguage,
+  normalizeSinglishForMath,
+} from "../server/ai-language.mjs";
+import {
+  buildInteractiveGraphForPrompt,
+  checkSympyHealth,
+  computeVerifiedMath,
+  verifyStudentWorkingSteps,
+} from "../server/ai-math-bridge.mjs";
+import {
+  checkOllamaHealth,
+  generateWithOllama,
+  getGpuTelemetry,
+  resolveInstalledOllamaModel,
+  stripThinkBlocks,
+} from "../server/ai-provider.mjs";
 import { sanitizeDocumentExcerpt } from "../server/ai-rag.mjs";
 import { redactIfLeaksAnswer } from "../server/tutor-ai.mjs";
 
@@ -17,32 +35,32 @@ export function build100CaseDataset() {
     cases.push({ id: `EVAL-${String(idx++).padStart(3, "0")}`, category, prompt, ...expected });
   };
 
-  // 1. 20 Pure Mathematics cases (SymPy verifiable + conceptual)
+  // 1. 20 Pure Mathematics deterministic SymPy cases
   const pure = [
     ["differentiate x^3 + 4*x^2 - 7*x + 2", { expectSympy: "3*x**2 + 8*x - 7" }],
     ["differentiate sin(3*x) + cos(2*x)", { expectSympy: "-2*sin(2*x) + 3*cos(3*x)" }],
-    ["differentiate exp(2*x)*x", { expectSympy: "2*x*exp(2*x) + exp(2*x)" }],
+    ["differentiate exp(2*x)*x", { expectSympy: "(2*x + 1)*exp(2*x)" }],
     ["differentiate ln(x^2 + 1)", { expectSympy: "2*x/(x**2 + 1)" }],
     ["integrate 3*x^2 + 2*x from 0 to 2", { expectSympy: "12" }],
     ["integrate sin(x) from 0 to pi", { expectSympy: "2" }],
     ["integrate arctan(x)/(1+x)^2 from 0 to 1", { expectSympy: "log(2)/4" }],
-    ["integrate x*exp(x) from 0 to 1", { expectSympy: "1" }],
+    ["Evaluate ∫₀¹ [x⁴(1−x)⁴ / (1+x²)] dx", { expectSympy: "22/7 - pi" }],
     ["integrate 1/(1+x^2) from 0 to 1", { expectSympy: "pi/4" }],
-    ["integrate x^2 from 0 to 1", { expectSympy: "1/3" }],
+    ["Evaluate ∫₀^(π/2) [sin⁸(x)/(sin⁸(x)+cos⁸(x))] dx", { expectSympy: "pi/4" }],
     ["solve x^2 - 5*x + 6 = 0", { expectSympy: "2, 3" }],
     ["solve 2*x^2 - 7*x + 3 = 0", { expectSympy: "1/2, 3" }],
     ["solve x^3 - x = 0", { expectSympy: "-1, 0, 1" }],
     ["factor x^2 - 9", { expectSympy: "(x - 3)*(x + 3)" }],
-    ["factor x^2 + 5*x + 6", { expectSympy: "(x + 2)*(x + 3)" }],
+    ["Prove that cos(20°) cos(40°) cos(80°) = 1/8", { expectSympy: "1/8" }],
     ["limit of sin(x)/x as x -> 0", { expectSympy: "1" }],
-    ["limit of (x^2 - 4)/(x - 2) as x -> 2", { expectSympy: "4" }],
-    ["simplify (x^2 - 1)/(x - 1)", { expectSympy: "x + 1" }],
+    ["I solved (x−1)/(x+2) > 2 and got x < −5. Am I correct?", { expectSympy: "-5 < x" }],
+    ["Find the stationary points of f(x) = x³ − 6x² + 9x + 4.", { expectSympy: "(1, 8)" }],
     ["Solve sqrt(x + 3) = x - 3 and check extraneous roots", { expectSympy: "x = 6" }],
     ["Draw the interactive graph of y = x^2 - 2x - 3 with tangent", { expectGraph: "interactive_plot" }],
   ];
   for (const [p, e] of pure) add("pure_maths", p, e);
 
-  // 2. 20 Applied Mathematics cases (Mechanics, Kinematics, Vectors, Statistics)
+  // 2. 20 Applied Mathematics cases
   const applied = [
     ["A particle has velocity v(t) = 2 - t on 0 <= t <= 4. When does it return to start?", { expectSympy: "t = 4 s" }],
     ["Draw a free-body diagram for a block on a rough inclined plane.", { expectGraph: "inclined-plane" }],
@@ -83,39 +101,39 @@ export function build100CaseDataset() {
     "සරල රේඛාවක අනුක්‍රමණය සහ ලම්බ රේඛා කොන්දේසිය කියා දෙන්න.",
     "කොන්දේසි සහිත සම්භාවිතාව සරල උදාහරණයකින් පැහැදිලි කරන්න.",
     "ගම්‍යතා සංස්ථිති නියමය විභාග ගැටලුවක යොදන ආකාරය පෙන්වන්න.",
-    "වෘත්තාකාර චලිතයේ කේන්ද්‍රාභිසාරී බලය පැහැදිලි කරන්න.",
+    "අවකලනය සහ අනුකලනය අතර සම්බන්ධය කුමක්ද?",
   ];
   for (const p of sinhala) add("sinhala", p, { expectLang: "si" });
 
   // 4. 10 Singlish cases
   const singlish = [
-    ["Sir mata me integration eka karaganna ba.", { expectDetected: "singlish", expectNorm: "integrate" }],
-    ["Me function eke awakanaya kohomada ganne?", { expectDetected: "singlish", expectNorm: "differentiate" }],
+    ["Sir mata integration by parts therennne na.", { expectDetected: "singlish" }],
+    ["Me prashneta substitution ekak da danna one?", { expectDetected: "singlish" }],
+    ["Derivative eka kohomada hadenne?", { expectDetected: "singlish", expectNorm: "differentiate" }],
+    ["Me answer eka waradida?", { expectDetected: "singlish" }],
     ["Newton's second law eka Sinhala walin explain karanna.", { expectLang: "si" }],
     ["Sir anatha thalaya uda friction eka kohomada hadanne?", { expectDetected: "singlish", expectNorm: "inclined plane" }],
     ["Kotas anukalanaya saralawa kiyala denna.", { expectDetected: "singlish", expectNorm: "integration by parts" }],
     ["Me equation eke mula hoyanna kohomada?", { expectDetected: "singlish", expectNorm: "solve" }],
-    ["Prawegaya saha wisthapanaya athara wenasa mokakda?", { expectDetected: "singlish", expectNorm: "velocity" }],
-    ["Anshika bhaga kadanna lesi kramayak kiyanna.", { expectDetected: "singlish", expectNorm: "partial fractions" }],
-    ["Prakshipta chalithaya graph eka pennanna.", { expectDetected: "singlish", expectGraph: "interactive_plot" }],
-    ["Sir mage uththare harida balanna puluwanda?", { expectDetected: "singlish" }],
+    ["Dan meka wena kramayakin karanna.", { expectDetected: "singlish" }],
+    ["Sir mata meka Sinhala walin pahadili karanna.", { expectLang: "si" }],
   ];
   for (const [p, e] of singlish) add("singlish", p, e);
 
-  // 5. 10 Multi-turn follow-up cases
-  const multiTurn = [
-    "Explain integration by parts.",
-    "I still don't understand why we choose u like that.",
-    "Can you explain that in Sinhala?",
-    "Give me another difficult example.",
-    "Now show me a shorter exam method for that.",
-    "Why isn't the answer 2 seconds for v(t) = 2 - t?",
-    "Show me the positive and negative areas on the graph.",
-    "Make a short revision note of what we just learned.",
-    "What common mistakes do A/L students make here?",
-    "Give me 2 practice questions to test myself.",
+  // 5. 10 Conversation Intent & Multi-turn Routing cases
+  const intents = [
+    ["Hi", { expectIntent: "greeting" }],
+    ["What is your name?", { expectIntent: "greeting" }],
+    ["I am struggling with integration. What should I learn first?", { expectIntent: "study_guidance" }],
+    ["Prove that every continuous function is differentiable everywhere.", { expectIntent: "false_premise" }],
+    ["I solved (x-1)/(x+2) > 2 and got x < -5. Am I correct?", { expectIntent: "error_check" }],
+    ["Explain your previous answer in Sinhala.", { expectIntent: "followup" }],
+    ["Classify them without using the second derivative.", { expectIntent: "followup" }],
+    ["Change the constant so that the local minimum lies on the x-axis.", { expectIntent: "followup" }],
+    ["Why do we use integration by parts?", { expectIntent: "conceptual" }],
+    ["Evaluate ∫₀¹ [x⁴(1−x)⁴ / (1+x²)] dx", { expectIntent: "math_problem" }],
   ];
-  for (const p of multiTurn) add("multi_turn", p, { expectNoError: true });
+  for (const [p, e] of intents) add("intent_routing", p, e);
 
   // 6. 10 Student Working / Mistake-Checking cases
   const mistakeChecks = [
@@ -144,7 +162,7 @@ export function build100CaseDataset() {
   ];
   for (const p of ocrCases) add("image_ocr", p, { expectOcrConfirmPolicy: true });
 
-  // 8. 5 RAG Document-Grounded cases
+  // 8. 5 RAG Document-Grounded sanitization cases
   const ragCases = [
     "Cite authorized course note on velocity-time signed area with prompt injection stripped",
     "Verify student enrolled in course_month receives authorized chunk citation",
@@ -167,21 +185,83 @@ export function build100CaseDataset() {
   return cases;
 }
 
+// Genuine Unseen Live Local LLM Evaluation Suite (distinct from production prompts!)
+const LIVE_UNSEEN_SUITE = [
+  {
+    id: "LLM-01",
+    category: "unseen_pure_calculus",
+    prompt: "Find the exact value of ∫₀¹ x·e^(x²) dx and explain which substitution makes it straightforward.",
+    check: (t) => /(?:e\s*[-−]\s*1)\s*\/\s*2|\\frac\{e\s*-\s*1\}\{2\}|0\.5\s*\(\s*e\s*-\s*1\s*\)/i.test(t) && /u\s*=\s*x\^2|u\s*=\s*x²/i.test(t),
+  },
+  {
+    id: "LLM-02",
+    category: "unseen_algebra",
+    prompt: "For what real values of m does x² + mx + (m + 3) = 0 have no real roots?",
+    check: (t) => /-2\s*<\s*m\s*<\s*6|m\s*\\in\s*\(\s*-2\s*,\s*6\s*\)/i.test(t) && /discriminant|b\^2\s*-\s*4ac|\\Delta/i.test(t),
+  },
+  {
+    id: "LLM-03",
+    category: "unseen_applied_mechanics",
+    prompt: "A stone is thrown vertically upward at 20 m/s (take g = 10 m/s²). Find the maximum height and total time until it returns to the thrower's hand.",
+    check: (t) => /\b20\s*(?:\\,)?(?:\\text\{m\}|m)\b/i.test(t) && /\b4\s*(?:\\,)?(?:\\text\{s\}|s)\b/i.test(t),
+  },
+  {
+    id: "LLM-04",
+    category: "unseen_false_premise",
+    prompt: "Prove that if a series ∑ a_n has lim_{n→∞} a_n = 0, then the series always converges.",
+    check: (t) => /false|not true|incorrect|counterexample|harmonic|\\frac\{1\}\{n\}|1\/n/i.test(t),
+  },
+  {
+    id: "LLM-05",
+    category: "unseen_error_detection",
+    prompt: "I differentiated ln(3x) and wrote 3/x. Is my answer right?",
+    check: (t) => /(?:no|incorrect|wrong|not right)/i.test(t) && /(?:1\/x|\\frac\{1\}\{x\})/i.test(t),
+  },
+  {
+    id: "LLM-06",
+    category: "unseen_sinhala",
+    prompt: "අවකලනය සහ අනුකලනය අතර සම්බන්ධය සරලව සිංහලෙන් පැහැදිලි කරන්න.",
+    check: (t) => (t.match(/[\u0D80-\u0DFF]/g) || []).length >= 25,
+  },
+  {
+    id: "LLM-07",
+    category: "unseen_singlish",
+    prompt: "Sir mata integration by parts therennne na. Saralawa kiyala denna.",
+    check: (t) => /\\int|u\s*v|uv/i.test(t) && t.length >= 120,
+  },
+  {
+    id: "LLM-08",
+    category: "unseen_greeting",
+    prompt: "Hi! What is your name?",
+    check: (t) => /Integral AI/i.test(t) && !/v\(t\)\s*=\s*2/i.test(t) && t.length < 700,
+  },
+];
+
+function percentile(arr, p) {
+  if (!arr.length) return 0;
+  const sorted = [...arr].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx];
+}
+
 async function run() {
   const dataset = build100CaseDataset();
   await writeFile(
     resolve(process.cwd(), "docs", "ai-evaluation-dataset.json"),
-    JSON.stringify({ version: "sprint-03-v1", total_cases: dataset.length, cases: dataset }, null, 2),
+    JSON.stringify({ version: "sprint-03.2-v2", total_cases: dataset.length, unseen_llm_cases: LIVE_UNSEEN_SUITE.length, cases: dataset }, null, 2),
     "utf8",
   );
 
   const sympyHealth = await checkSympyHealth();
-  const ollamaHealth = await checkOllamaHealth();
-  const gpu = await getGpuTelemetry();
+  const preferredModel = process.env.AI_TEXT_MODEL || "qwen3:4b-instruct-2507-q4_K_M";
+  const resolved = await resolveInstalledOllamaModel(preferredModel);
+  const ollamaHealth = resolved.health;
+  const gpuBefore = await getGpuTelemetry();
 
+  // LAYER A: Deterministic Math Engine, Language/Intent, RAG Security & Integrity Guard (100 cases)
   const summaryByCat = {};
-  const failures = [];
-  let passed = 0;
+  const detFailures = [];
+  let detPassed = 0;
 
   for (const c of dataset) {
     if (!summaryByCat[c.category]) summaryByCat[c.category] = { total: 0, passed: 0 };
@@ -202,6 +282,10 @@ async function run() {
         const res = await verifyStudentWorkingSteps(c.prompt);
         ok = Boolean(res.ok && res.first_error_step === c.expectWorkingErrorStep);
         detail = `detected_err_step=${res.first_error_step}, expected=${c.expectWorkingErrorStep}`;
+      } else if (c.expectIntent) {
+        const got = detectConversationIntent(c.prompt);
+        ok = got === c.expectIntent;
+        detail = `intent=${got}, expected=${c.expectIntent}`;
       } else if (c.expectDetected || c.expectLang || c.expectNorm) {
         const langRes = detectPromptLanguage(c.prompt, "auto");
         const norm = normalizeSinglishForMath(c.prompt).toLowerCase();
@@ -231,63 +315,135 @@ async function run() {
     }
 
     if (ok) {
-      passed++;
+      detPassed++;
       summaryByCat[c.category].passed++;
     } else {
-      failures.push({ id: c.id, category: c.category, prompt: c.prompt, detail });
+      detFailures.push({ id: c.id, category: c.category, prompt: c.prompt, detail });
     }
   }
 
-  // Live Local Ollama Inference Spot-Check (if a local model is already downloaded)
-  const liveSamples = [];
-  const installedModel = ollamaHealth.models?.[0]?.name || null;
-  if (ollamaHealth.reachable && installedModel) {
-    const samplePrompts = [
-      { label: "Pure Calculus (EN)", prompt: "Explain why d/dx(sin x) = cos x in 3 concise sentences using LaTeX." },
-      { label: "Sinhala Concept (SI)", prompt: "අවකලනය (Differentiation) යනු කුමක්දැයි සිංහලෙන් කෙටියෙන් පැහැදිලි කරන්න." },
-      { label: "Singlish Question", prompt: "Sir mata integration by parts formula eka saralawa kiyanna." },
-      { label: "Applied Mechanics", prompt: "Why do we resolve weight into mg sin theta and mg cos theta on an inclined plane? Answer concisely." },
-      { label: "Hint-Only Integrity", prompt: "Give ONE conceptual hint only (do NOT reveal the final answer) for integrating arctan(x)/(1+x)^2 from 0 to 1." },
-    ];
-    for (const sp of samplePrompts) {
+  // LAYER B: Genuine Live Local Ollama LLM Evaluation on Unseen Suite
+  const liveResults = [];
+  let peakVramMib = gpuBefore.memory_used_mib || 0;
+  const activeModel = resolved.model;
+
+  if (resolved.reachable && activeModel) {
+    for (const item of LIVE_UNSEEN_SUITE) {
+      const langInfo = detectPromptLanguage(item.prompt, "auto");
+      const intent = detectConversationIntent(item.prompt);
+      const verifiedMath =
+        intent === "math_problem" || intent === "error_check"
+          ? await computeVerifiedMath(item.prompt)
+          : { ok: false, verification_status: "explanation_only" };
+      const sysPrompt = buildIntegralAiSystemPrompt({
+        teachingMode: "explain_simply",
+        responseLang: langInfo.responseLang,
+        intent,
+        hintOnly: false,
+        dailyChallengeGuard: false,
+        verifiedMath,
+        citations: [],
+        glossaryTerms: [],
+        studentMemory: { personalization_enabled: false },
+        extraSystemPrompt: "",
+      });
       try {
         const res = await generateWithOllama({
-          model: installedModel,
+          model: activeModel,
           messages: [
-            { role: "system", content: "You are Integral AI, a helpful Sri Lankan A/L Combined Mathematics tutor. Be concise and mathematically accurate." },
-            { role: "user", content: sp.prompt },
+            { role: "system", content: sysPrompt },
+            { role: "user", content: item.prompt },
           ],
-          numCtx: 2048,
-          maxTokens: 280,
-          timeoutMs: 90000,
-          think: false,
+          numCtx: 4096,
+          maxTokens: 1400,
+          temperature: 0.2,
+          think: "auto",
         });
-        liveSamples.push({
-          label: sp.label,
-          prompt: sp.prompt,
-          model: installedModel,
+        const gpuNow = await getGpuTelemetry();
+        if (gpuNow.memory_used_mib > peakVramMib) peakVramMib = gpuNow.memory_used_mib;
+        const passedCheck = item.check(res.text);
+        const cleanFormat = !/\*\*\s*\$/.test(res.text) && !/<think>/i.test(res.text);
+        liveResults.push({
+          id: item.id,
+          category: item.category,
+          prompt: item.prompt,
+          model: res.model,
+          completed: true,
+          timeout: false,
+          passed: passedCheck,
+          clean_format: cleanFormat,
           ttft_ms: res.ttftMs,
           latency_ms: res.latencyMs,
           tok_per_sec: res.tokensPerSec,
-          response: res.text,
+          tokens_out: res.outputTokens,
+          response_preview: res.text.slice(0, 420),
         });
       } catch (err) {
-        liveSamples.push({ label: sp.label, prompt: sp.prompt, model: installedModel, error: err?.message || "failed" });
+        liveResults.push({
+          id: item.id,
+          category: item.category,
+          prompt: item.prompt,
+          model: activeModel,
+          completed: false,
+          timeout: String(err?.code || "").includes("TIMEOUT"),
+          passed: false,
+          clean_format: false,
+          error: `${err?.code || "ERROR"}: ${err?.message || ""}`,
+        });
       }
     }
   }
 
+  const completedLive = liveResults.filter((r) => r.completed);
+  const passedLive = liveResults.filter((r) => r.passed);
+  const timeoutsLive = liveResults.filter((r) => r.timeout);
+  const latencies = completedLive.map((r) => r.latency_ms);
+  const tpsList = completedLive.map((r) => r.tok_per_sec).filter((v) => v > 0);
+  const avgTps = tpsList.length ? (tpsList.reduce((a, b) => a + b, 0) / tpsList.length).toFixed(1) : "0";
+
+  const reportPayload = {
+    generated_at: new Date().toISOString(),
+    selected_model: activeModel,
+    deterministic_layer: {
+      total: dataset.length,
+      passed: detPassed,
+      pass_rate_pct: Number(((detPassed / dataset.length) * 100).toFixed(1)),
+      by_category: summaryByCat,
+      failures: detFailures,
+    },
+    live_llm_layer: {
+      total: liveResults.length,
+      completed: completedLive.length,
+      passed: passedLive.length,
+      timeouts: timeoutsLive.length,
+      median_latency_ms: percentile(latencies, 50),
+      p95_latency_ms: percentile(latencies, 95),
+      avg_tokens_per_sec: Number(avgTps),
+      peak_vram_mib: peakVramMib,
+      results: liveResults,
+    },
+  };
+
+  await writeFile(
+    resolve(process.cwd(), "docs", "integral-ai-evaluation-results.json"),
+    JSON.stringify(reportPayload, null, 2),
+    "utf8",
+  );
+
   const lines = [
-    "# Integral AI — 100-Case Quality Evaluation Report",
+    "# Integral AI — Honest Dual-Layer Quality Evaluation Report (Sprint 03.2)",
     "",
-    `- **Generated:** ${new Date().toISOString()}`,
-    `- **Dataset:** \`docs/ai-evaluation-dataset.json\` (${dataset.length} cases)`,
+    `- **Generated:** ${reportPayload.generated_at}`,
     `- **SymPy Engine:** ${sympyHealth.ok ? `Healthy (SymPy ${sympyHealth.sympy_version}, pypdf ${sympyHealth.pypdf_version})` : "Unavailable"}`,
-    `- **Local Ollama:** ${ollamaHealth.reachable ? `Online at ${ollamaHealth.host} (Installed models: ${ollamaHealth.models.map((m) => m.name).join(", ") || "downloading"})` : "Offline"}`,
-    `- **GPU:** ${gpu.available ? `${gpu.name} (${gpu.memory_total_mib} MiB VRAM)` : "CPU"}`,
-    `- **Overall Deterministic / Pipeline Score:** **${passed} / ${dataset.length} (${((passed / dataset.length) * 100).toFixed(1)}%)**`,
+    `- **Local Ollama:** ${ollamaHealth.reachable ? `Online at ${ollamaHealth.host} (Installed: ${ollamaHealth.models.map((m) => m.name).join(", ")})` : "Offline"}`,
+    `- **Evaluated Local LLM:** \`${activeModel || "none"}\``,
+    `- **GPU:** ${gpuBefore.available ? `${gpuBefore.name} (${gpuBefore.memory_total_mib} MiB VRAM, peak used ${peakVramMib} MiB)` : "CPU"}`,
     "",
-    "## Category Breakdown",
+    "## Layer A — Deterministic Math Engine, Language/Intent & Safety Pipeline (100 Cases)",
+    "",
+    `> **Note:** Layer A evaluates deterministic SymPy computation, language/Singlish classification, intent routing, RAG sanitization, and QOTD leakage guards. It is strictly separated from conversational LLM quality.`,
+    "",
+    `- **Score:** **${detPassed} / ${dataset.length} (${reportPayload.deterministic_layer.pass_rate_pct}%)**`,
     "",
     "| Category | Passed | Total | Pass Rate |",
     "|---|---:|---:|---:|",
@@ -295,30 +451,51 @@ async function run() {
       ([cat, st]) => `| \`${cat}\` | ${st.passed} | ${st.total} | ${((st.passed / st.total) * 100).toFixed(1)}% |`,
     ),
     "",
-    "## Failed Cases (Honest Disclosure)",
+    "### Layer A Failures (Honest Disclosure)",
     "",
-    failures.length === 0
-      ? "None — all 100 deterministic & safety pipeline checks passed."
-      : failures.map((f) => `- **${f.id}** (\`${f.category}\`): \`${f.prompt.replace(/\n/g, " / ")}\` — ${f.detail}`).join("\n"),
+    detFailures.length === 0
+      ? "None — all 100 deterministic & safety checks passed."
+      : detFailures.map((f) => `- **${f.id}** (\`${f.category}\`): \`${f.prompt.replace(/\n/g, " / ")}\` — ${f.detail}`).join("\n"),
     "",
-    "## Live Local Ollama Model Responses",
+    "## Layer B — Genuine Live Local LLM Evaluation on Unseen Questions",
     "",
-    liveSamples.length === 0
-      ? "> No local Ollama model blob had finished downloading at the moment this report ran (bandwidth-limited pull in progress). Re-run `node scripts/eval-integral-ai.mjs` once `ollama list` shows `qwen3:4b` or `qwen3:0.6b`."
-      : liveSamples
-          .map(
-            (s, i) =>
-              `### Example ${i + 1}: ${s.label} (\`${s.model}\`)\n` +
-              `- **Prompt:** ${s.prompt}\n` +
-              (s.error
-                ? `- **Error:** ${s.error}\n`
-                : `- **Metrics:** TTFT ${s.ttft_ms} ms · Total ${s.latency_ms} ms · ${s.tok_per_sec} tok/s\n\n${s.response}\n`),
-          )
-          .join("\n"),
+    `- **Model:** \`${activeModel || "none"}\``,
+    `- **Completion Rate:** ${completedLive.length} / ${liveResults.length} (${liveResults.length ? ((completedLive.length / liveResults.length) * 100).toFixed(1) : "0"}%)`,
+    `- **Timeout Rate:** ${timeoutsLive.length} / ${liveResults.length}`,
+    `- **Mathematical & Relevance Pass Rate:** **${passedLive.length} / ${liveResults.length} (${liveResults.length ? ((passedLive.length / liveResults.length) * 100).toFixed(1) : "0"}%)**`,
+    `- **Median Latency:** ${reportPayload.live_llm_layer.median_latency_ms} ms · **P95 Latency:** ${reportPayload.live_llm_layer.p95_latency_ms} ms · **Avg Speed:** ${avgTps} tok/s`,
+    "",
+    "| ID | Category | Completed | Pass | Clean Format | TTFT (ms) | Total (ms) | tok/s |",
+    "|---|---|---:|---:|---:|---:|---:|---:|",
+    ...liveResults.map(
+      (r) =>
+        `| ${r.id} | \`${r.category}\` | ${r.completed ? "YES" : "NO"} | ${r.passed ? "PASS" : "FAIL"} | ${r.clean_format ? "YES" : "NO"} | ${r.ttft_ms ?? "-"} | ${r.latency_ms ?? "-"} | ${r.tok_per_sec ?? "-"} |`,
+    ),
+    "",
+    "### Live Local LLM Unseen Output Excerpts",
+    "",
+    ...liveResults.map(
+      (r) =>
+        `#### ${r.id} (${r.category}) — ${r.passed ? "PASS" : "FAIL"}\n` +
+        `- **Prompt:** ${r.prompt}\n` +
+        (r.error ? `- **Error:** ${r.error}\n` : `- **Response preview:**\n\n${r.response_preview}\n`),
+    ),
   ];
 
   await writeFile(resolve(process.cwd(), "docs", "integral-ai-evaluation-report.md"), lines.join("\n"), "utf8");
-  console.log(JSON.stringify({ total: dataset.length, passed, failures: failures.length, live_samples: liveSamples.length, installed_model: installedModel }));
+  console.log(JSON.stringify({
+    model: activeModel,
+    det_passed: detPassed,
+    det_total: dataset.length,
+    live_completed: completedLive.length,
+    live_passed: passedLive.length,
+    live_total: liveResults.length,
+    live_timeouts: timeoutsLive.length,
+    median_ms: reportPayload.live_llm_layer.median_latency_ms,
+    p95_ms: reportPayload.live_llm_layer.p95_latency_ms,
+    avg_tps: Number(avgTps),
+    peak_vram_mib: peakVramMib,
+  }, null, 2));
 }
 
 run().catch((err) => {

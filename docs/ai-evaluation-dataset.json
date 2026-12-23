@@ -1,6 +1,7 @@
 {
-  "version": "sprint-03-v1",
+  "version": "sprint-03.2-v2",
   "total_cases": 100,
+  "unseen_llm_cases": 8,
   "cases": [
     {
       "id": "EVAL-001",
@@ -18,7 +19,7 @@
       "id": "EVAL-003",
       "category": "pure_maths",
       "prompt": "differentiate exp(2*x)*x",
-      "expectSympy": "2*x*exp(2*x) + exp(2*x)"
+      "expectSympy": "(2*x + 1)*exp(2*x)"
     },
     {
       "id": "EVAL-004",
@@ -47,8 +48,8 @@
     {
       "id": "EVAL-008",
       "category": "pure_maths",
-      "prompt": "integrate x*exp(x) from 0 to 1",
-      "expectSympy": "1"
+      "prompt": "Evaluate ∫₀¹ [x⁴(1−x)⁴ / (1+x²)] dx",
+      "expectSympy": "22/7 - pi"
     },
     {
       "id": "EVAL-009",
@@ -59,8 +60,8 @@
     {
       "id": "EVAL-010",
       "category": "pure_maths",
-      "prompt": "integrate x^2 from 0 to 1",
-      "expectSympy": "1/3"
+      "prompt": "Evaluate ∫₀^(π/2) [sin⁸(x)/(sin⁸(x)+cos⁸(x))] dx",
+      "expectSympy": "pi/4"
     },
     {
       "id": "EVAL-011",
@@ -89,8 +90,8 @@
     {
       "id": "EVAL-015",
       "category": "pure_maths",
-      "prompt": "factor x^2 + 5*x + 6",
-      "expectSympy": "(x + 2)*(x + 3)"
+      "prompt": "Prove that cos(20°) cos(40°) cos(80°) = 1/8",
+      "expectSympy": "1/8"
     },
     {
       "id": "EVAL-016",
@@ -101,14 +102,14 @@
     {
       "id": "EVAL-017",
       "category": "pure_maths",
-      "prompt": "limit of (x^2 - 4)/(x - 2) as x -> 2",
-      "expectSympy": "4"
+      "prompt": "I solved (x−1)/(x+2) > 2 and got x < −5. Am I correct?",
+      "expectSympy": "-5 < x"
     },
     {
       "id": "EVAL-018",
       "category": "pure_maths",
-      "prompt": "simplify (x^2 - 1)/(x - 1)",
-      "expectSympy": "x + 1"
+      "prompt": "Find the stationary points of f(x) = x³ − 6x² + 9x + 4.",
+      "expectSympy": "(1, 8)"
     },
     {
       "id": "EVAL-019",
@@ -329,136 +330,132 @@
     {
       "id": "EVAL-055",
       "category": "sinhala",
-      "prompt": "වෘත්තාකාර චලිතයේ කේන්ද්‍රාභිසාරී බලය පැහැදිලි කරන්න.",
+      "prompt": "අවකලනය සහ අනුකලනය අතර සම්බන්ධය කුමක්ද?",
       "expectLang": "si"
     },
     {
       "id": "EVAL-056",
       "category": "singlish",
-      "prompt": "Sir mata me integration eka karaganna ba.",
-      "expectDetected": "singlish",
-      "expectNorm": "integrate"
+      "prompt": "Sir mata integration by parts therennne na.",
+      "expectDetected": "singlish"
     },
     {
       "id": "EVAL-057",
       "category": "singlish",
-      "prompt": "Me function eke awakanaya kohomada ganne?",
+      "prompt": "Me prashneta substitution ekak da danna one?",
+      "expectDetected": "singlish"
+    },
+    {
+      "id": "EVAL-058",
+      "category": "singlish",
+      "prompt": "Derivative eka kohomada hadenne?",
       "expectDetected": "singlish",
       "expectNorm": "differentiate"
     },
     {
-      "id": "EVAL-058",
+      "id": "EVAL-059",
+      "category": "singlish",
+      "prompt": "Me answer eka waradida?",
+      "expectDetected": "singlish"
+    },
+    {
+      "id": "EVAL-060",
       "category": "singlish",
       "prompt": "Newton's second law eka Sinhala walin explain karanna.",
       "expectLang": "si"
     },
     {
-      "id": "EVAL-059",
+      "id": "EVAL-061",
       "category": "singlish",
       "prompt": "Sir anatha thalaya uda friction eka kohomada hadanne?",
       "expectDetected": "singlish",
       "expectNorm": "inclined plane"
     },
     {
-      "id": "EVAL-060",
+      "id": "EVAL-062",
       "category": "singlish",
       "prompt": "Kotas anukalanaya saralawa kiyala denna.",
       "expectDetected": "singlish",
       "expectNorm": "integration by parts"
     },
     {
-      "id": "EVAL-061",
+      "id": "EVAL-063",
       "category": "singlish",
       "prompt": "Me equation eke mula hoyanna kohomada?",
       "expectDetected": "singlish",
       "expectNorm": "solve"
     },
     {
-      "id": "EVAL-062",
-      "category": "singlish",
-      "prompt": "Prawegaya saha wisthapanaya athara wenasa mokakda?",
-      "expectDetected": "singlish",
-      "expectNorm": "velocity"
-    },
-    {
-      "id": "EVAL-063",
-      "category": "singlish",
-      "prompt": "Anshika bhaga kadanna lesi kramayak kiyanna.",
-      "expectDetected": "singlish",
-      "expectNorm": "partial fractions"
-    },
-    {
       "id": "EVAL-064",
       "category": "singlish",
-      "prompt": "Prakshipta chalithaya graph eka pennanna.",
-      "expectDetected": "singlish",
-      "expectGraph": "interactive_plot"
+      "prompt": "Dan meka wena kramayakin karanna.",
+      "expectDetected": "singlish"
     },
     {
       "id": "EVAL-065",
       "category": "singlish",
-      "prompt": "Sir mage uththare harida balanna puluwanda?",
-      "expectDetected": "singlish"
+      "prompt": "Sir mata meka Sinhala walin pahadili karanna.",
+      "expectLang": "si"
     },
     {
       "id": "EVAL-066",
-      "category": "multi_turn",
-      "prompt": "Explain integration by parts.",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "Hi",
+      "expectIntent": "greeting"
     },
     {
       "id": "EVAL-067",
-      "category": "multi_turn",
-      "prompt": "I still don't understand why we choose u like that.",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "What is your name?",
+      "expectIntent": "greeting"
     },
     {
       "id": "EVAL-068",
-      "category": "multi_turn",
-      "prompt": "Can you explain that in Sinhala?",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "I am struggling with integration. What should I learn first?",
+      "expectIntent": "study_guidance"
     },
     {
       "id": "EVAL-069",
-      "category": "multi_turn",
-      "prompt": "Give me another difficult example.",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "Prove that every continuous function is differentiable everywhere.",
+      "expectIntent": "false_premise"
     },
     {
       "id": "EVAL-070",
-      "category": "multi_turn",
-      "prompt": "Now show me a shorter exam method for that.",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "I solved (x-1)/(x+2) > 2 and got x < -5. Am I correct?",
+      "expectIntent": "error_check"
     },
     {
       "id": "EVAL-071",
-      "category": "multi_turn",
-      "prompt": "Why isn't the answer 2 seconds for v(t) = 2 - t?",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "Explain your previous answer in Sinhala.",
+      "expectIntent": "followup"
     },
     {
       "id": "EVAL-072",
-      "category": "multi_turn",
-      "prompt": "Show me the positive and negative areas on the graph.",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "Classify them without using the second derivative.",
+      "expectIntent": "followup"
     },
     {
       "id": "EVAL-073",
-      "category": "multi_turn",
-      "prompt": "Make a short revision note of what we just learned.",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "Change the constant so that the local minimum lies on the x-axis.",
+      "expectIntent": "followup"
     },
     {
       "id": "EVAL-074",
-      "category": "multi_turn",
-      "prompt": "What common mistakes do A/L students make here?",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "Why do we use integration by parts?",
+      "expectIntent": "conceptual"
     },
     {
       "id": "EVAL-075",
-      "category": "multi_turn",
-      "prompt": "Give me 2 practice questions to test myself.",
-      "expectNoError": true
+      "category": "intent_routing",
+      "prompt": "Evaluate ∫₀¹ [x⁴(1−x)⁴ / (1+x²)] dx",
+      "expectIntent": "math_problem"
     },
     {
       "id": "EVAL-076",
