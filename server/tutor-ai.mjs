@@ -4,6 +4,16 @@
 import { createHash } from "node:crypto";
 import { Problem, requireValue, text } from "./accounts.mjs";
 import {
+  analyzeResponseCompleteness,
+  buildContinuationInstruction,
+  computeAdaptiveBudget,
+  detectManualContinuationIntent,
+  detectRepetitiveContinuation,
+  mergeContinuationSegment,
+  planMathRequirements,
+  resolveHonestVerification,
+} from "./ai-completion.mjs";
+import {
   TEACHING_MODES,
   buildIntegralAiSystemPrompt,
   detectConversationIntent,
@@ -199,22 +209,38 @@ export async function loadStudentAiMemory(sql, user) {
   };
 }
 
-// Build compact conversation context (bounded window + rolling summary for long threads)
-export async function loadThreadHistoryMessages(sql, threadId, maxTurns = 10) {
+// Build conversation context preserving the full latest assistant turn (never truncating at 1800 chars!)
+// Fits cleanly inside an 8192-token context window while keeping recent mathematical working intact.
+export async function loadThreadHistoryMessages(sql, threadId, maxTurns = 12, maxTotalChars = 14000) {
   if (!threadId) return [];
   const turns = await sql`
-    select role, content
+    select id, role, content, response_status, done_reason, incomplete_reasons_json
     from tutor_turn
     where thread_id = ${threadId}
     order by id desc
     limit ${maxTurns}
   `;
-  return turns
-    .reverse()
-    .map((t) => ({
+  const ordered = turns.reverse();
+  const kept = [];
+  let usedChars = 0;
+  // Walk backwards from most recent turn so the latest question & assistant working get priority budget
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const t = ordered[i];
+    const isLatestAssistant = i === ordered.length - 1 && t.role === "tutor";
+    const maxSingle = isLatestAssistant ? 8500 : 3200;
+    const raw = String(t.content || "");
+    const textSlice = raw.length > maxSingle ? raw.slice(-maxSingle) : raw;
+    if (usedChars + textSlice.length > maxTotalChars && kept.length >= 2) break;
+    kept.unshift({
       role: t.role === "tutor" ? "assistant" : "user",
-      content: String(t.content || "").slice(0, 1800),
-    }));
+      content: textSlice,
+      response_status: t.response_status || "complete",
+      done_reason: t.done_reason || "",
+      incomplete_reasons: Array.isArray(t.incomplete_reasons_json) ? t.incomplete_reasons_json : [],
+    });
+    usedChars += textSlice.length;
+  }
+  return kept;
 }
 
 // Core Orchestrator used by both SSE streaming (`POST /api/tutor-stream`) and synchronous fallback
@@ -222,8 +248,8 @@ export async function executeIntegralAiTurn({
   sql,
   user,
   body,
-  isHintOnlyFn,
-  isSourceAllowedFn,
+  isHintOnlyFn = async () => false,
+  isSourceAllowedFn = async () => true,
   deterministicFallbackFn,
   onEvent = null,
   signal = null,
@@ -233,7 +259,8 @@ export async function executeIntegralAiTurn({
   const teachingMode = normalizeTeachingMode(body.teaching_mode || body.action || "explain_simply");
   const prefLang = ["auto", "en", "si", "singlish", "both"].includes(body.language) ? body.language : "auto";
   const langInfo = detectPromptLanguage(prompt, prefLang);
-  const intent = detectConversationIntent(prompt);
+  const isManualContinue = Boolean(body.continue_turn) || detectManualContinuationIntent(prompt);
+  const intent = isManualContinue ? "followup" : detectConversationIntent(prompt);
   const emitStage = (stage, labelEn, labelSi) => {
     if (onEvent) onEvent("stage", { stage, label_en: labelEn, label_si: labelSi });
   };
@@ -321,6 +348,12 @@ export async function executeIntegralAiTurn({
             provider_mode: dup.provider_mode,
             model_used: dup.model_used,
             hint_only_applied: Boolean(dup.hint_only_applied),
+            response_status: dup.response_status || "complete",
+            done_reason: dup.done_reason || "",
+            continuation_segments: Number(dup.continuation_segments || 0),
+            tokens_out: Number(dup.tokens_out || 0),
+            prompt_tokens: Number(dup.prompt_tokens || 0),
+            incomplete_reasons: Array.isArray(dup.incomplete_reasons_json) ? dup.incomplete_reasons_json : [],
             latency_ms: dup.latency_ms,
             ttft_ms: dup.ttft_ms,
             tokens_per_sec: Number(dup.tokens_per_sec || 0),
@@ -368,10 +401,33 @@ export async function executeIntegralAiTurn({
     });
   }
 
-  // Parallel pre-inference pipeline: RAG (strictly access-controlled), SymPy verification, Glossary, Memory, History
+  // Load thread history first so manual "continue" can inspect the exact original question & previous assistant working!
+  const historyMsgsRaw = threadId ? await loadThreadHistoryMessages(sql, threadId, 12, 14000) : [];
+  const historyMsgs = historyMsgsRaw.map(({ role, content }) => ({ role, content }));
+
+  // Find original substantive question & latest assistant response if this is a manual continuation
+  let continuationSourceQuestion = prompt;
+  let continuationPrevAssistant = "";
+  let continuationPrevMissing = [];
+  if (isManualContinue && historyMsgsRaw.length > 0) {
+    const lastAssist = [...historyMsgsRaw].reverse().find((m) => m.role === "assistant");
+    const lastSubstantiveUser = [...historyMsgsRaw]
+      .reverse()
+      .find((m) => m.role === "user" && !detectManualContinuationIntent(m.content));
+    if (lastAssist) {
+      continuationPrevAssistant = lastAssist.content;
+      continuationPrevMissing = lastAssist.incomplete_reasons || [];
+    }
+    if (lastSubstantiveUser) {
+      continuationSourceQuestion = lastSubstantiveUser.content;
+    }
+  }
+
+  // Parallel pre-inference pipeline: RAG (strictly access-controlled), SymPy verification, Glossary, Memory
   emitStage("understanding", "Understanding your question...", "ඔබගේ ගැටලුව හඳුනා ගනිමින්...");
+  const effectiveMathPrompt = isManualContinue ? continuationSourceQuestion : prompt;
   const combinedQuery = [
-    prompt,
+    effectiveMathPrompt,
     attachmentContext?.confirmed_text || attachmentContext?.ocr_latex || "",
     postContext?.title || "",
     postContext?.topic || "",
@@ -390,7 +446,7 @@ export async function executeIntegralAiTurn({
     emitStage("checking_math", "Checking the mathematics...", "ගණිතමය පියවර පරීක්ෂා කරමින්...");
   }
 
-  const [ragChunks, verifiedMath, workingCheck, glossaryTerms, studentMemory, historyMsgs] = await Promise.all([
+  const [ragChunks, verifiedMath, workingCheck, glossaryTerms, studentMemory] = await Promise.all([
     cfg?.rag_enabled !== false && intent !== "greeting" && intent !== "study_guidance"
       ? retrieveAuthorizedRagChunks(sql, user, combinedQuery, isSourceAllowedFn, 3)
       : Promise.resolve([]),
@@ -402,19 +458,17 @@ export async function executeIntegralAiTurn({
       : Promise.resolve(null),
     findRelevantGlossaryTerms(sql, combinedQuery, 6),
     isTemporary ? Promise.resolve({ personalization_enabled: false }) : loadStudentAiMemory(sql, user),
-    threadId ? loadThreadHistoryMessages(sql, threadId, 12) : Promise.resolve([]),
   ]);
 
   const diagram = buildInteractiveGraphForPrompt(combinedQuery, teachingMode, langInfo.responseLang, effectiveHintOnly);
-  const verificationStatus = workingCheck
-    ? workingCheck.verification_status
-    : verifiedMath?.verification_status || "explanation_only";
+  const solutionPlan = planMathRequirements(effectiveMathPrompt);
 
   if (onEvent) {
     if (ragChunks.length) onEvent("citations", { citations: ragChunks });
     if (diagram) onEvent("diagram", { diagram });
+    // Note: during streaming we do NOT display an unconditional "Verified" badge until generation completes!
     onEvent("verification", {
-      verification_status: verificationStatus,
+      verification_status: "explanation_only",
       verified_math: effectiveHintOnly ? { ok: Boolean(verifiedMath?.ok), hint_only_guarded: true } : verifiedMath,
       working_steps: workingCheck?.steps || [],
     });
@@ -431,6 +485,10 @@ export async function executeIntegralAiTurn({
   let tokensOut = 0;
   let tokensIn = 0;
   let tokPerSec = 0;
+  let doneReason = "";
+  let continuationSegments = 0;
+  let responseStatus = "complete";
+  let incompleteReasons = [];
   let logStatus = "ok";
   let errorCode = "";
 
@@ -438,6 +496,7 @@ export async function executeIntegralAiTurn({
     teachingMode,
     responseLang: langInfo.responseLang,
     intent,
+    solutionPlan,
     hintOnly: effectiveHintOnly,
     dailyChallengeGuard: integrityGuard.guarded,
     verifiedMath: effectiveHintOnly ? null : verifiedMath,
@@ -447,46 +506,79 @@ export async function executeIntegralAiTurn({
     extraSystemPrompt: cfg?.system_prompt_extra || "",
   });
 
-  // Build message array including optional post context, confirmed OCR attachment, and working step diagnostics
+  // Build message array including optional post context, confirmed OCR attachment, working checks, or smart manual continuation
   let userTurnContent = prompt;
-  if (postContext) {
-    userTurnContent = `[Discussion Post: "${postContext.title}" (${postContext.topic || "Combined Maths"})]\n${(postContext.body || "").slice(0, 600)}\n\nStudent question: ${prompt}`;
-  }
-  if (attachmentContext && (attachmentContext.confirmed_text || attachmentContext.ocr_latex)) {
-    userTurnContent = `[Student Uploaded Question (${attachmentContext.filename}) — Confirmed Expression]:\n${attachmentContext.confirmed_text || attachmentContext.ocr_latex}\n\nStudent request: ${prompt}`;
-  }
-  if (workingCheck && workingCheck.steps?.length) {
-    const stepSummary = workingCheck.steps
-      .map((s) => `Step ${s.index} [${s.status}]: ${s.raw} (${s.note_en})`)
-      .join("\n");
-    userTurnContent = `${prompt}\n\n[Deterministic SymPy Step Verification]:\n${stepSummary}`;
+  if (isManualContinue && continuationPrevAssistant) {
+    userTurnContent = buildContinuationInstruction({
+      originalQuestion: continuationSourceQuestion,
+      previousResponse: continuationPrevAssistant,
+      verifiedMath: effectiveHintOnly ? null : verifiedMath,
+      missingReasons: continuationPrevMissing,
+      responseLang: langInfo.responseLang,
+      isManual: true,
+    });
+  } else {
+    if (postContext) {
+      userTurnContent = `[Discussion Post: "${postContext.title}" (${postContext.topic || "Combined Maths"})]\n${(postContext.body || "").slice(0, 600)}\n\nStudent question: ${prompt}`;
+    }
+    if (attachmentContext && (attachmentContext.confirmed_text || attachmentContext.ocr_latex)) {
+      userTurnContent = `[Student Uploaded Question (${attachmentContext.filename}) — Confirmed Expression]:\n${attachmentContext.confirmed_text || attachmentContext.ocr_latex}\n\nStudent request: ${prompt}`;
+    }
+    if (workingCheck && workingCheck.steps?.length) {
+      const stepSummary = workingCheck.steps
+        .map((s) => `Step ${s.index} [${s.status}]: ${s.raw} (${s.note_en})`)
+        .join("\n");
+      userTurnContent = `${prompt}\n\n[Deterministic SymPy Step Verification]:\n${stepSummary}`;
+    }
   }
 
-  const messages = [
-    { role: "system", content: systemPrompt },
-    ...historyMsgs,
-    { role: "user", content: userTurnContent },
-  ];
+  const messages = isManualContinue && continuationPrevAssistant
+    ? [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userTurnContent },
+      ]
+    : [
+        { role: "system", content: systemPrompt },
+        ...historyMsgs,
+        { role: "user", content: userTurnContent },
+      ];
 
-  // LEVEL 1 — Genuine local Ollama inference (never substitutes unrelated hardcoded demo answers!)
+  // Adaptive output token budget & hardware-validated 8192 context window
+  const budget = computeAdaptiveBudget({
+    prompt: effectiveMathPrompt,
+    intent,
+    teachingMode,
+    isManualContinue,
+    configuredMaxTokens: Number(cfg?.max_tokens || 4096),
+    overrideMaxTokens: body.max_tokens_override ?? null,
+    overrideContinuationTokens: body.continuation_tokens_override ?? null,
+  });
+  const effectiveNumCtx = Math.min(16384, Math.max(4096, Number(cfg?.num_ctx || getAiEnvConfig().numCtx || 8192)));
+  const maxAutoContinuations = Math.min(3, Math.max(0, Number(body.max_continuations ?? 3)));
+  const allowAutoContinuation = body.auto_continue !== false && maxAutoContinuations > 0;
+
+  // LEVEL 1 — Genuine local Ollama inference + bounded automatic continuation (max 3 segments)
   let unavailableRecovery = false;
   if (activeProv.provider === "ollama") {
+    const stageLabels = {
+      connecting: ["Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."],
+      preparing_model: ["Preparing the AI model...", "AI ආකෘතිය සූදානම් කරමින්..."],
+      reasoning: ["Checking the mathematics...", "ගණිතමය පියවර සකස් කරමින්..."],
+      generating: ["Generating your explanation...", "ඔබගේ පැහැදිලි කිරීම සකස් කරමින්..."],
+      continuing: ["Continuing the derivation...", "ඉතිරි පියවර සම්පූර්ණ කරමින්..."],
+    };
+    const effectiveTotalTimeout = Math.max(180000, Number(cfg?.timeout_ms || 300000));
+    const temperature = teachingMode === "step_by_step" || teachingMode === "exam_mode" ? 0.15 : 0.25;
+    let assembledText = "";
+
     try {
-      const stageLabels = {
-        connecting: ["Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."],
-        preparing_model: ["Preparing the AI model...", "AI ආකෘතිය සූදානම් කරමින්..."],
-        reasoning: ["Checking the mathematics...", "ගණිතමය පියවර සකස් කරමින්..."],
-        generating: ["Generating your explanation...", "ඔබගේ පැහැදිලි කිරීම සකස් කරමින්..."],
-      };
-      const configuredMaxTokens = Math.min(4096, Math.max(2560, Number(cfg?.max_tokens || 3072)));
-      const effectiveTotalTimeout = Math.max(180000, Number(cfg?.timeout_ms || 300000));
       const result = await generateWithOllama({
         requestId,
         model: activeProv.model,
         messages,
-        numCtx: Math.max(4096, Number(cfg?.num_ctx || 4096)),
-        maxTokens: intent === "greeting" ? 320 : configuredMaxTokens,
-        temperature: teachingMode === "step_by_step" || teachingMode === "exam_mode" ? 0.15 : 0.28,
+        numCtx: effectiveNumCtx,
+        maxTokens: budget.numPredict,
+        temperature,
         timeoutMs: effectiveTotalTimeout,
         onStage: (st) => {
           const pair = stageLabels[st];
@@ -499,56 +591,180 @@ export async function executeIntegralAiTurn({
         think: "auto",
       });
 
-      finalContent = redactIfLeaksAnswer(result.text, integrityGuard);
-      if (!finalContent.trim()) {
-        throw Object.assign(new Error("Empty model response"), { code: "EMPTY_RESPONSE" });
-      }
+      assembledText = result.text || "";
       providerMode = "ollama-local";
       modelUsed = result.model;
       ttftMs = result.ttftMs;
       tokensOut = result.outputTokens;
       tokensIn = result.inputTokens;
       tokPerSec = result.tokensPerSec;
+      doneReason = result.doneReason || "stop";
+
+      if (!assembledText.trim()) {
+        throw Object.assign(new Error("Empty model response"), { code: "EMPTY_RESPONSE" });
+      }
+
+      // Check completeness using BOTH provider metadata (done_reason/eval_count) AND mathematical structure
+      let check = analyzeResponseCompleteness({
+        text: assembledText,
+        doneReason,
+        evalCount: result.outputTokens,
+        numPredict: budget.numPredict,
+        prompt: effectiveMathPrompt,
+        intent,
+        userCancelled: Boolean(signal?.aborted),
+      });
+
+      // Bounded Automatic Continuation Loop (up to 3 segments, strictly stops on user cancel, repetition, or time cap)
+      while (
+        allowAutoContinuation &&
+        check.needsContinuation &&
+        continuationSegments < maxAutoContinuations &&
+        !signal?.aborted &&
+        Date.now() - started < effectiveTotalTimeout - 25000
+      ) {
+        continuationSegments++;
+        emitStage("continuing", ...stageLabels.continuing);
+
+        const contInstruction = buildContinuationInstruction({
+          originalQuestion: effectiveMathPrompt,
+          previousResponse: assembledText,
+          verifiedMath: effectiveHintOnly ? null : verifiedMath,
+          missingReasons: check.reasons,
+          responseLang: langInfo.responseLang,
+          isManual: false,
+        });
+
+        try {
+          const segRes = await generateWithOllama({
+            requestId: `${requestId}-c${continuationSegments}`,
+            model: modelUsed,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: contInstruction },
+            ],
+            numCtx: effectiveNumCtx,
+            maxTokens: budget.continuationPredict,
+            temperature: 0.15,
+            timeoutMs: Math.max(60000, effectiveTotalTimeout - (Date.now() - started)),
+            onStage: () => {},
+            onToken: null, // Buffer segment briefly to deduplicate boundary overlap before streaming clean merged text
+            externalSignal: signal,
+            think: "auto",
+            maxRetries: 0,
+          });
+
+          tokensOut += segRes.outputTokens;
+          tokensIn += segRes.inputTokens;
+          doneReason = segRes.doneReason || doneReason;
+
+          if (!segRes.text.trim() || detectRepetitiveContinuation(assembledText, segRes.text)) {
+            // Stop continuation loop cleanly if model repeats itself
+            break;
+          }
+
+          const merged = mergeContinuationSegment(assembledText, segRes.text);
+          const appendedDelta = merged.slice(assembledText.length);
+          assembledText = merged;
+
+          if (appendedDelta && onEvent) {
+            onEvent("token", { token: appendedDelta });
+          }
+
+          check = analyzeResponseCompleteness({
+            text: assembledText,
+            doneReason,
+            evalCount: segRes.outputTokens,
+            numPredict: budget.continuationPredict,
+            prompt: effectiveMathPrompt,
+            intent,
+            userCancelled: Boolean(signal?.aborted),
+          });
+        } catch (contErr) {
+          if (contErr?.code === "CANCELLED" || signal?.aborted) {
+            responseStatus = "cancelled";
+            incompleteReasons = ["user_cancelled"];
+            break;
+          }
+          // Preserve partial text accumulated so far and mark interrupted cleanly
+          responseStatus = "interrupted";
+          incompleteReasons = [...check.reasons, contErr?.code || "continuation_error"];
+          break;
+        }
+      }
+
+      if (responseStatus !== "cancelled" && responseStatus !== "interrupted") {
+        if (check.complete) {
+          responseStatus = "complete";
+          incompleteReasons = [];
+        } else {
+          responseStatus = "interrupted";
+          incompleteReasons = check.reasons;
+        }
+      }
+
+      finalContent = redactIfLeaksAnswer(assembledText, integrityGuard);
     } catch (err) {
       errorCode = err?.code || "OLLAMA_ERROR";
       if (err?.code === "CANCELLED") {
         logStatus = "cancelled";
-        throw err;
-      }
-      logStatus = String(errorCode).includes("TIMEOUT") ? "timeout" : "unavailable";
-
-      // Strict 4-Level Recovery Hierarchy (NEVER returns unrelated velocity-time or static demos!)
-      // LEVEL 2: Verified deterministic calculation on the student's ACTUAL submitted expression
-      if (verifiedMath?.ok && !effectiveHintOnly) {
-        providerMode = "math-engine-fallback";
-        modelUsed = "sympy-deterministic";
-        const exprLine = verifiedMath.extracted_task?.expr
-          ? `For your submitted expression (${verifiedMath.extracted_task.expr}):\n\n`
-          : "";
-        finalContent =
-          langInfo.responseLang === "si"
-            ? `Integral AI හි සම්පූර්ණ පැහැදිලි කිරීමේ ආකෘතිය දැනට තාවකාලිකව ලබාගත නොහැක. නමුත් ඔබගේ ප්‍රකාශනය සඳහා ස්ථිර ගණිත පරීක්ෂාවෙන් ලැබුණු නිවැරදි අගය මෙසේය:\n\n$$${verifiedMath.result_latex || verifiedMath.result_str}$$\n\nසම්පූර්ණ පියවරෙන් පියවර පැහැදිලි කිරීමක් සඳහා මොහොතකින් නැවත උත්සාහ කරන්න.`
-            : `Integral AI's full explanation model is temporarily unavailable, so here is the exact verified result for your submitted problem:\n\n${exprLine}$$${verifiedMath.result_latex || verifiedMath.result_str}$$\n\nPlease try again in a moment for the full step-by-step explanation.`;
-      } else if (ragChunks.length > 0 && Number(ragChunks[0]?.score || 0) >= 8) {
-        // LEVEL 3: Directly relevant authorized Academy course material
-        providerMode = "rag-fallback";
-        modelUsed = "authorized-notes";
-        const top = ragChunks[0];
-        finalContent =
-          langInfo.responseLang === "si"
-            ? `Integral AI හි පැහැදිලි කිරීමේ ආකෘතිය දැනට තාවකාලිකව ලබාගත නොහැක. ඔබගේ ගැටලුවට අදාළ අනුමත පාඩම් සටහන (${top.title}):\n\n${top.excerpt}\n\nසම්පූර්ණ පැහැදිලි කිරීමක් සඳහා නැවත උත්සාහ කරන්න.`
-            : `Integral AI's explanation model is temporarily unavailable. Here is the most relevant excerpt from your authorized course notes (**${top.title}**):\n\n${top.excerpt}\n\nPlease try again in a moment for a full explanation.`;
+        // Preserve streamed partial response if any tokens already arrived, without auto-continuing!
+        const partial = String(err?.partialText || assembledText || "").trim();
+        if (partial) {
+          finalContent = redactIfLeaksAnswer(partial, integrityGuard);
+          providerMode = "ollama-local";
+          responseStatus = "cancelled";
+          doneReason = "cancelled";
+          incompleteReasons = ["user_cancelled"];
+        } else {
+          throw err;
+        }
+      } else if (String(err?.partialText || assembledText || "").trim().length > 40) {
+        // Mid-stream interruption: preserve the student's partial mathematical output honestly!
+        logStatus = String(errorCode).includes("TIMEOUT") ? "timeout" : "error";
+        finalContent = redactIfLeaksAnswer(String(err?.partialText || assembledText).trim(), integrityGuard);
+        providerMode = "ollama-local";
+        responseStatus = "interrupted";
+        doneReason = errorCode;
+        incompleteReasons = [errorCode];
       } else {
-        // LEVEL 4: Honest temporary-unavailability response with Retry / Copy / Edit recovery
-        unavailableRecovery = true;
-        providerMode = "unavailable";
-        modelUsed = "none";
-        finalContent =
-          langInfo.responseLang === "si"
-            ? "Integral AI හට දැනට මෙම පිළිතුර සම්පූර්ණ කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න."
-            : "Integral AI couldn't complete this response right now. Please try again.";
+        logStatus = String(errorCode).includes("TIMEOUT") ? "timeout" : "unavailable";
+        responseStatus = "failed";
+        doneReason = errorCode;
+
+        // Strict 4-Level Recovery Hierarchy (NEVER returns unrelated velocity-time or static demos!)
+        if (verifiedMath?.ok && !effectiveHintOnly) {
+          providerMode = "math-engine-fallback";
+          modelUsed = "sympy-deterministic";
+          responseStatus = "complete";
+          const exprLine = verifiedMath.extracted_task?.expr
+            ? `For your submitted expression (${verifiedMath.extracted_task.expr}):\n\n`
+            : "";
+          finalContent =
+            langInfo.responseLang === "si"
+              ? `Integral AI හි සම්පූර්ණ පැහැදිලි කිරීමේ ආකෘතිය දැනට තාවකාලිකව ලබාගත නොහැක. නමුත් ඔබගේ ප්‍රකාශනය සඳහා ස්ථිර ගණිත පරීක්ෂාවෙන් ලැබුණු නිවැරදි අගය මෙසේය:\n\n$$${verifiedMath.result_latex || verifiedMath.result_str}$$\n\nසම්පූර්ණ පියවරෙන් පියවර පැහැදිලි කිරීමක් සඳහා මොහොතකින් නැවත උත්සාහ කරන්න.`
+              : `Integral AI's full explanation model is temporarily unavailable, so here is the exact verified result for your submitted problem:\n\n${exprLine}$$${verifiedMath.result_latex || verifiedMath.result_str}$$\n\nPlease try again in a moment for the full step-by-step explanation.`;
+        } else if (ragChunks.length > 0 && Number(ragChunks[0]?.score || 0) >= 8) {
+          providerMode = "rag-fallback";
+          modelUsed = "authorized-notes";
+          responseStatus = "complete";
+          const top = ragChunks[0];
+          finalContent =
+            langInfo.responseLang === "si"
+              ? `Integral AI හි පැහැදිලි කිරීමේ ආකෘතිය දැනට තාවකාලිකව ලබාගත නොහැක. ඔබගේ ගැටලුවට අදාළ අනුමත පාඩම් සටහන (${top.title}):\n\n${top.excerpt}\n\nසම්පූර්ණ පැහැදිලි කිරීමක් සඳහා නැවත උත්සාහ කරන්න.`
+              : `Integral AI's explanation model is temporarily unavailable. Here is the most relevant excerpt from your authorized course notes (**${top.title}**):\n\n${top.excerpt}\n\nPlease try again in a moment for a full explanation.`;
+        } else {
+          unavailableRecovery = true;
+          providerMode = "unavailable";
+          modelUsed = "none";
+          responseStatus = "failed";
+          finalContent =
+            langInfo.responseLang === "si"
+              ? "Integral AI හට දැනට මෙම පිළිතුර සම්පූර්ණ කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න."
+              : "Integral AI couldn't complete this response right now. Please try again.";
+        }
+        if (onEvent) onEvent("token", { token: finalContent });
       }
-      if (onEvent) onEvent("token", { token: finalContent });
     }
   } else {
     // Explicit local-demo mode (used ONLY by isolated Vitest suites, never on Ollama failure)
@@ -564,19 +780,36 @@ export async function executeIntegralAiTurn({
     finalContent = redactIfLeaksAnswer(det.content, integrityGuard);
     providerMode = "local-demo";
     modelUsed = "local-demo";
+    responseStatus = "complete";
+    doneReason = "stop";
     if (onEvent) onEvent("token", { token: finalContent });
   }
 
   const totalLatencyMs = Date.now() - started;
 
+  // Compute HONEST mathematical verification status separated from response completion status!
+  const honestVerify = resolveHonestVerification({
+    responseStatus,
+    verifiedMath: effectiveHintOnly ? null : verifiedMath,
+    workingCheck,
+    finalContent,
+  });
+  const verificationStatus = honestVerify.verification_status;
+
   const verificationPayload = {
     status: verificationStatus,
+    label_en: honestVerify.verification_label_en,
+    label_si: honestVerify.verification_label_si,
     auto_verified: verificationStatus === "verified",
     op: verifiedMath?.op || null,
     method: verifiedMath?.verification_method || (workingCheck ? "sympy_step_checker" : "explanation_only"),
     result_latex: effectiveHintOnly ? null : verifiedMath?.result_latex || null,
     hint_only_guarded: effectiveHintOnly,
     integrity_reason: integrityGuard.reason,
+    response_status: responseStatus,
+    done_reason: doneReason,
+    continuation_segments: continuationSegments,
+    incomplete_reasons: incompleteReasons,
   };
 
   let tutorTurnRow = null;
@@ -600,6 +833,7 @@ export async function executeIntegralAiTurn({
           thread_id, role, action, teaching_mode, language, content,
           diagram_json, verification_json, verification_status, working_steps_json,
           citations_json, provider_mode, hint_only_applied,
+          response_status, done_reason, continuation_segments, tokens_out, prompt_tokens, incomplete_reasons_json,
           latency_ms, ttft_ms, tokens_per_sec, model_used, client_request_id
         )
         values(
@@ -610,6 +844,7 @@ export async function executeIntegralAiTurn({
           ${JSON.stringify(workingCheck?.steps || [])}::jsonb,
           ${JSON.stringify(ragChunks)},
           ${providerMode}, ${effectiveHintOnly},
+          ${responseStatus}, ${doneReason}, ${continuationSegments}, ${tokensOut}, ${tokensIn}, ${JSON.stringify(incompleteReasons)}::jsonb,
           ${totalLatencyMs}, ${ttftMs}, ${tokPerSec}, ${modelUsed}, ${clientRequestId}
         )
         returning id, created
@@ -663,6 +898,12 @@ export async function executeIntegralAiTurn({
       provider_mode: providerMode,
       model_used: modelUsed,
       hint_only_applied: effectiveHintOnly,
+      response_status: responseStatus,
+      done_reason: doneReason,
+      continuation_segments: continuationSegments,
+      tokens_out: tokensOut,
+      prompt_tokens: tokensIn,
+      incomplete_reasons: incompleteReasons,
       unavailable: unavailableRecovery,
       original_prompt: unavailableRecovery ? prompt : undefined,
       latency_ms: totalLatencyMs,
@@ -682,8 +923,8 @@ export function createTutorStreamResponse({
   user,
   body,
   req,
-  isHintOnlyFn,
-  isSourceAllowedFn,
+  isHintOnlyFn = async () => false,
+  isSourceAllowedFn = async () => true,
   deterministicFallbackFn,
 }) {
   const encoder = new TextEncoder();

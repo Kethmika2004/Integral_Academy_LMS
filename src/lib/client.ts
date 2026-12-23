@@ -1107,6 +1107,12 @@ export type TutorVerification = {
   auto_verified?: boolean;
   op?: string | null;
   method?: string;
+  label_en?: string;
+  label_si?: string;
+  response_status?: "preparing" | "generating" | "continuing" | "complete" | "interrupted" | "cancelled" | "failed";
+  done_reason?: string;
+  continuation_segments?: number;
+  incomplete_reasons?: string[];
   result_latex?: string | null;
   domain?: string;
   units?: Record<string, string>;
@@ -1141,6 +1147,12 @@ export type TutorTurn = {
   citations: TutorCitation[];
   provider_mode: string;
   hint_only_applied: boolean;
+  response_status?: "preparing" | "generating" | "continuing" | "complete" | "interrupted" | "cancelled" | "failed";
+  done_reason?: string;
+  continuation_segments?: number;
+  tokens_out?: number;
+  prompt_tokens?: number;
+  incomplete_reasons?: string[];
   unavailable?: boolean;
   original_prompt?: string;
   created: string;

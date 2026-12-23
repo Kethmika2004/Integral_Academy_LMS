@@ -736,6 +736,12 @@ export async function tutorAction(sql, action, b, user) {
         citations: allowedCitations,
         provider_mode: t.provider_mode,
         hint_only_applied: Boolean(t.hint_only_applied),
+        response_status: t.response_status || "complete",
+        done_reason: t.done_reason || "",
+        continuation_segments: Number(t.continuation_segments || 0),
+        tokens_out: Number(t.tokens_out || 0),
+        prompt_tokens: Number(t.prompt_tokens || 0),
+        incomplete_reasons: Array.isArray(t.incomplete_reasons_json) ? t.incomplete_reasons_json : [],
         created: t.created,
       });
     }
