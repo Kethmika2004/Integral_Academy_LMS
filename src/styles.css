@@ -416,6 +416,16 @@
 .ia-ai-root .ia-ai-msg-body .katex {
   max-width: 100%;
 }
+/* Ensure KaTeX fraction bars stay high-contrast (never overridden by Tailwind base * border-color) */
+.katex .mfrac .frac-line,
+.katex .sqrt .sqrt-line,
+.katex .overline .overline-line,
+.katex .underline .underline-line {
+  border-color: currentColor !important;
+}
+.katex .mfrac .frac-line {
+  border-bottom-width: max(0.055em, 1px);
+}
 
 @keyframes ia-panel-in {
   from {
