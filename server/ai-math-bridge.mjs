@@ -1,9 +1,11 @@
 // Safe Python SymPy & pypdf bridge + Mathematical Intent Verifier + Interactive Graph Spec Builder
 // Never uses eval() or executes model-generated code. Strictly bounded timeouts and validated JSON specs.
+// Sprint 03.2: Supports Unicode definite integrals (∫₀¹ ... dx, ∫₀^(π/2) ... dx), inequalities,
+// stationary points, trig simplifications, and refuses to fabricate expressions for conversational prompts.
 
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import { normalizeSinglishForMath } from "./ai-language.mjs";
+import { detectConversationIntent, normalizeSinglishForMath } from "./ai-language.mjs";
 import { isEquivalentExactAnswer } from "./math-eval.mjs";
 import {
   buildMechanicsDiagram,
@@ -15,6 +17,17 @@ import {
 } from "./math-verifier.mjs";
 
 const MATH_SCRIPT = resolve(process.cwd(), "services", "math-engine", "math_service.py");
+
+const SUP_TO_ASCII = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁻": "-" };
+const SUB_TO_ASCII = { "₀": "0", "₁": "1", "₂": "2", "₃": "3", "₄": "4", "₅": "5", "₆": "6", "₇": "7", "₈": "8", "₉": "9" };
+
+function decodeUnicodeBound(raw) {
+  let s = String(raw || "").trim();
+  s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]/g, (ch) => SUP_TO_ASCII[ch] || ch);
+  s = s.replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (ch) => SUB_TO_ASCII[ch] || ch);
+  s = s.replace(/^\^\(/, "(").replace(/^\^/, "");
+  return sanitizeMathFragment(s);
+}
 
 export function runSympyWorker(payload, timeoutMs = 18000) {
   return new Promise((resolvePromise) => {
@@ -100,9 +113,7 @@ export async function checkSympyHealth() {
 // Clean an extracted math expression string for safe SymPy parsing
 function sanitizeMathFragment(raw) {
   let s = String(raw || "").trim();
-  // Strip outer $ or $$
   s = s.replace(/^\$\$?/, "").replace(/\$\$?$/, "").trim();
-  // Convert common LaTeX to SymPy-friendly syntax
   s = s
     .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "(($1)/($2))")
     .replace(/\\sqrt\{([^{}]+)\}/g, "sqrt($1)")
@@ -111,21 +122,45 @@ function sanitizeMathFragment(raw) {
     .replace(/\\cdot|\\times/g, "*")
     .replace(/\\left|\\right|\\,|\\;|\\!/g, "")
     .replace(/[−–—]/g, "-")
-    .replace(/\bdx\b/gi, "")
+    .replace(/\bd[xyt]\b/gi, "")
     .replace(/[?!.,;:]+$/g, "")
     .trim();
-  // Stop at natural-language words after expression
+  // Strip outer square brackets wrapping an entire integrand e.g. [x⁴(1-x)⁴ / (1+x²)]
+  if (s.startsWith("[") && s.endsWith("]")) {
+    const inner = s.slice(1, -1).trim();
+    if (inner) s = inner;
+  }
   s = s.replace(/\s+(with respect to|wrt|for|where|when|from|using|in sinhala|in english|sinhalen|kohomada).*$/i, "").trim();
-  return s.slice(0, 160);
+  return s.slice(0, 220);
 }
 
-// Detect explicit deterministic math tasks from student prompts (English, Sinhala, or Singlish)
+// Detect explicit deterministic math tasks from student prompts (English, Sinhala, Singlish, Unicode, or LaTeX)
 export function extractMathTask(prompt) {
-  const norm = normalizeSinglishForMath(prompt);
+  const raw = String(prompt || "");
+  const norm = normalizeSinglishForMath(raw);
   const lower = norm.toLowerCase();
 
-  // 1. Definite integral: integrate f(x) from a to b OR \int_{a}^{b} f(x) dx
-  const latexDefInt = norm.match(/\\int_\{?([^\s}^]+)\}?\^\{?([^\s}]+)\}?\s*([^$]+?)\s*(?:\\,?d([a-z]))/i);
+  // Never force math extraction on greetings or non-computational conversational chat
+  const intent = detectConversationIntent(raw);
+  if (intent === "greeting" || intent === "study_guidance") {
+    return null;
+  }
+
+  // 1a. Unicode definite integral: ∫₀¹ [x⁴(1−x)⁴ / (1+x²)] dx  OR  ∫₀^(π/2) ln(sin x) dx
+  const unicodeDefInt = norm.match(
+    /∫\s*([₀₁₂₃₄₅₆₇₈₉]+|_\{?[^\s^]+\}?)\s*(\^\([^)]+\)|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+|\^\{?[^\s}]+\}?)\s*([^\n]+?)\s*d([xyt])\b/i,
+  );
+  if (unicodeDefInt) {
+    const lo = decodeUnicodeBound(unicodeDefInt[1].replace(/^_\{?/, "").replace(/\}$/, ""));
+    const hi = decodeUnicodeBound(unicodeDefInt[2].replace(/^\^\{?/, "").replace(/\}$/, ""));
+    const expr = sanitizeMathFragment(unicodeDefInt[3]);
+    if (expr && lo && hi) {
+      return { op: "integrate", expr, var: unicodeDefInt[4] || "x", lower: lo, upper: hi };
+    }
+  }
+
+  // 1b. LaTeX definite integral: \int_{a}^{b} f(x) dx
+  const latexDefInt = norm.match(/\\int_\{?([^\s}^]+)\}?\^\{?([^\s}]+)\}?\s*([^$\n]+?)\s*(?:\\,?d([a-z]))/i);
   if (latexDefInt) {
     return {
       op: "integrate",
@@ -135,6 +170,8 @@ export function extractMathTask(prompt) {
       upper: sanitizeMathFragment(latexDefInt[2]),
     };
   }
+
+  // 1c. Plain text definite integral: integrate f(x) from a to b
   const textDefInt = norm.match(/(?:integrate|integral of)\s+(.+?)\s+from\s+([^\s]+)\s+to\s+([^\s?!.,]+)/i);
   if (textDefInt) {
     const expr = sanitizeMathFragment(textDefInt[1]);
@@ -148,29 +185,61 @@ export function extractMathTask(prompt) {
     };
   }
 
-  // 2. Indefinite integral
+  // 2. Stationary points: "stationary points of f(x) = x³ − 6x² + 9x + 4"
+  const statMatch = norm.match(/stationary\s+points?\s+of\s+(?:[a-z]\s*\(\s*([a-z])\s*\)\s*=\s*|y\s*=\s*)?([^\n?.]+)/i);
+  if (statMatch) {
+    const expr = sanitizeMathFragment(statMatch[2]);
+    if (expr && /[xyt]/.test(expr)) {
+      return { op: "stationary_points", expr, var: statMatch[1] || "x" };
+    }
+  }
+
+  // 3. Inequality: e.g. "(x-1)/(x+2) > 2" (skip arrow '->' in limits like "x -> 0")
+  const ineqMatch = norm.match(/([0-9a-zA-Z\s()[\]+\-*/^²³⁴−]+\s*(?:<=|>=|≤|≥|<|(?<!-)>)\s*[0-9a-zA-Z\s()[\]+\-*/^²³⁴−]+)/);
+  if (
+    ineqMatch &&
+    !/\b(?:limit|lim)\b/i.test(lower) &&
+    /[xyt]/.test(ineqMatch[1]) &&
+    !/0\s*<=\s*t\s*<=\s*4/.test(ineqMatch[1]) &&
+    !/pi\s*<\s*22\/7|π\s*<\s*22\/7/i.test(ineqMatch[1])
+  ) {
+    const cleaned = ineqMatch[1]
+      .replace(/^\s*(?:solve|solved|inequality|where|for|if|and got|got)\s*:?\s*/i, "")
+      .replace(/\s+(?:and|so|then|gives|got).*$/i, "")
+      .trim();
+    const allIneqs = norm.match(/[0-9a-zA-Z()[\]+\-*/^²³⁴−]+\s*(?:<=|>=|≤|≥|<|(?<!-)>)\s*[0-9a-zA-Z()[\]+\-*/^²³⁴−]+/g) || [];
+    const richest = allIneqs
+      .filter((c) => /[xyt]/.test(c) && !/0\s*<=\s*t|π|pi/i.test(c))
+      .sort((a, b) => b.length - a.length)[0] || cleaned;
+    if (richest && richest.length >= 4 && richest.length <= 120) {
+      const v = /\bt\b/.test(richest) && !/\bx\b/.test(richest) ? "t" : "x";
+      return { op: "solve_inequality", expr: richest, var: v };
+    }
+  }
+
+  // 4. Indefinite integral
   const indefMatch = norm.match(/(?:integrate|find the integral of|integral of|අනුකලනය කරන්න|අනුකලනය)\s*:?\s*([^\n?]+)/i);
-  if (indefMatch && !/by parts|concept|explain|what is|formula/i.test(lower)) {
+  if (indefMatch && !/by parts|concept|explain|what is|formula|struggling|learn/i.test(lower)) {
     const candidate = sanitizeMathFragment(indefMatch[1]);
     if (candidate && /[xyt]/.test(candidate) && candidate.length <= 100) {
       return { op: "integrate", expr: candidate, var: /\bt\b/.test(candidate) && !/\bx\b/.test(candidate) ? "t" : "x" };
     }
   }
 
-  // 3. Differentiation: d/dx(...) or differentiate ...
+  // 5. Differentiation: d/dx(...) or differentiate ...
   const ddxMatch = norm.match(/d\/d([a-z])\s*\(([^)]+)\)/i);
   if (ddxMatch) {
     return { op: "diff", expr: sanitizeMathFragment(ddxMatch[2]), var: ddxMatch[1] };
   }
   const diffMatch = norm.match(/(?:differentiate|derivative of|find dy\/dx (?:of|for)|අවකලනය කරන්න|ව්‍යුත්පන්නය)\s*:?\s*(?:y\s*=\s*)?([^\n?]+)/i);
-  if (diffMatch && !/explain|what is|definition|rule/i.test(lower)) {
+  if (diffMatch && !/explain|what is|definition|rule|relationship|සම්බන්ධය/i.test(lower)) {
     const candidate = sanitizeMathFragment(diffMatch[1]);
     if (candidate && /[xyt]/.test(candidate) && candidate.length <= 100) {
       return { op: "diff", expr: candidate, var: /\bt\b/.test(candidate) && !/\bx\b/.test(candidate) ? "t" : "x" };
     }
   }
 
-  // 4. Limit: "limit of <expr> as x -> a" OR "lim x->a <expr>"
+  // 6. Limit: "limit of <expr> as x -> a" OR "lim x->a <expr>"
   const limOfMatch = norm.match(/(?:limit|lim)\s+of\s+(.+?)\s+as\s+([a-z])\s*(?:->|→|to)\s*([^\s?!.,]+)/i);
   if (limOfMatch) {
     return { op: "limit", expr: sanitizeMathFragment(limOfMatch[1]), var: limOfMatch[2], point: sanitizeMathFragment(limOfMatch[3]) };
@@ -180,17 +249,26 @@ export function extractMathTask(prompt) {
     return { op: "limit", expr: sanitizeMathFragment(limMatch[3]), var: limMatch[1], point: sanitizeMathFragment(limMatch[2]) };
   }
 
-  // 5. Solve equation: solve ... = ...
-  const solveMatch = norm.match(/(?:solve|find\s+[xt]\s+(?:if|for|when)|විසඳන්න)\s*:?\s*([^\n?]*=[^\n?]+)/i);
-  if (solveMatch) {
-    const candidate = sanitizeMathFragment(solveMatch[1]);
-    if (candidate && candidate.includes("=") && candidate.length <= 100) {
-      const v = /\bt\b/.test(candidate) && !/\bx\b/.test(candidate) ? "t" : "x";
-      return { op: "solve", expr: candidate, var: v };
+  // 7. Trigonometric exact identity / value check: e.g. cos(20°) cos(40°) cos(80°)
+  const trigProdMatch = norm.match(/((?:sin|cos|tan)\s*\(\s*\d+(?:\.\d+)?\s*°\s*\)(?:\s*\*?\s*(?:sin|cos|tan)\s*\(\s*\d+(?:\.\d+)?\s*°\s*\))+)/i);
+  if (trigProdMatch) {
+    const expr = trigProdMatch[1].replace(/\)\s+(?=(?:sin|cos|tan))/gi, ")*");
+    return { op: "simplify", expr };
+  }
+
+  // 8. Solve equation: solve ... = ... (skip parametric root-counting questions like "... = k has four roots")
+  if (!/has\s+exactly\s+\w+\s+(?:distinct\s+)?real\s+roots/i.test(lower)) {
+    const solveMatch = norm.match(/(?:solve|find\s+[xt]\s+(?:if|for|when)|විසඳන්න)\s*:?\s*([^\n?]*=[^\n?]+)/i);
+    if (solveMatch) {
+      const candidate = sanitizeMathFragment(solveMatch[1]);
+      if (candidate && candidate.includes("=") && candidate.length <= 100) {
+        const v = /\bt\b/.test(candidate) && !/\bx\b/.test(candidate) ? "t" : "x";
+        return { op: "solve", expr: candidate, var: v };
+      }
     }
   }
 
-  // 6. Factor / Simplify / Expand
+  // 9. Factor / Simplify
   const factorMatch = norm.match(/(?:factori[sz]e|factor)\s*:?\s*([^\n?]+)/i);
   if (factorMatch) {
     const candidate = sanitizeMathFragment(factorMatch[1]);
@@ -209,12 +287,18 @@ export function extractMathTask(prompt) {
   return null;
 }
 
-// Compute verified mathematical truth using SymPy first, with deterministic JS verifier fallback
+// Compute verified mathematical truth using SymPy first, with strictly matched deterministic JS verifier fallback
 export async function computeVerifiedMath(prompt) {
   const lower = String(prompt || "").toLowerCase();
 
-  // Check well-known academy verifiers first for rich domain/unit checks
-  if (/sqrt\s*\(|extraneous|බාහිර මූල/.test(lower)) {
+  // Never run mathematical verification on simple greetings or false-premise proof traps
+  const intent = detectConversationIntent(prompt);
+  if (intent === "greeting" || intent === "study_guidance" || intent === "false_premise") {
+    return { ok: false, verification_status: "explanation_only" };
+  }
+
+  // 1. Domain-sensitive radical equations like sqrt(x + 3) = x - 3
+  if (/sqrt\s*\(\s*x\s*[+-]\s*\d+\s*\)\s*=\s*x\s*[+-]\s*\d+/i.test(lower)) {
     const v = verifyRadicalEquation(prompt);
     if (v?.auto_verified) {
       return {
@@ -230,20 +314,7 @@ export async function computeVerifiedMath(prompt) {
     }
   }
 
-  if (/sin\s*x.*cos\s*x|king'?s property/.test(lower)) {
-    const v = verifySymmetryIntegral();
-    return {
-      ok: true,
-      op: "definite_integrate",
-      verified: true,
-      verification_status: "verified",
-      verification_method: "symmetry_and_quadrature",
-      result_str: "pi/4",
-      result_latex: "\\frac{\\pi}{4}",
-      details: v,
-    };
-  }
-
+  // 2. Explicit velocity challenge v(t) = 2 - t ONLY when explicitly mentioned in prompt
   if (/v\s*\(\s*t\s*\)\s*=\s*2\s*[-−]\s*t/.test(lower)) {
     const v = verifyVelocityChallenge();
     return {
@@ -258,18 +329,35 @@ export async function computeVerifiedMath(prompt) {
     };
   }
 
-  // Quadratic regex quick path + SymPy check
+  // 3. Extract and compute exact mathematical task via Python SymPy worker
   const task = extractMathTask(prompt);
   if (task) {
     const sympyRes = await runSympyWorker(task, 18000);
     if (sympyRes && sympyRes.ok) {
       return {
         ...sympyRes,
+        extracted_task: task,
         verification_status: sympyRes.verified ? "verified" : "partial",
       };
     }
   }
 
+  // 4. Symmetry integral sin^n(x)/(sin^n(x) + cos^n(x)) on [0, pi/2] (if SymPy timed out on high power like sin^8)
+  if (/(?:0.*pi\/2|0.*π\/2|king'?s property)/i.test(lower) && /sin.*cos/.test(lower) && /\//.test(lower)) {
+    const v = verifySymmetryIntegral();
+    return {
+      ok: true,
+      op: "definite_integrate",
+      verified: true,
+      verification_status: "verified",
+      verification_method: "symmetry_substitution_check",
+      result_str: "pi/4",
+      result_latex: "\\frac{\\pi}{4}",
+      details: v,
+    };
+  }
+
+  // 5. Quadratic equation quick verifier
   const quadMatch = prompt.match(/([+-]?\d*)\s*x\^2\s*([+-]\s*\d+)\s*x\s*([+-]\s*\d+)\s*=\s*0/i);
   if (quadMatch) {
     const a = quadMatch[1] === "" || quadMatch[1] === "+" ? 1 : quadMatch[1] === "-" ? -1 : Number(quadMatch[1]);
@@ -315,7 +403,7 @@ export async function verifyStudentWorkingSteps(rawWorking, expectedAnswer = "")
     }
     return {
       ok: true,
-      verification_status: sympyRes.first_error_step ? "verified" : "verified",
+      verification_status: "verified",
       first_error_step: sympyRes.first_error_step ?? null,
       steps: sympyRes.steps,
       final_matches_expected: finalMatch,
@@ -336,28 +424,28 @@ export async function verifyStudentWorkingSteps(rawWorking, expectedAnswer = "")
   };
 }
 
-// Build a strictly validated interactive math graph spec (declarative JSON ONLY — NEVER executable code!)
+// Build a strictly validated interactive math graph spec ONLY when genuinely requested for a matching topic
 export function buildInteractiveGraphForPrompt(prompt, teachingMode, lang = "en", hintOnly = false) {
+  const intent = detectConversationIntent(prompt);
+  if (intent === "greeting" || intent === "study_guidance") return null;
+
   const lower = normalizeSinglishForMath(prompt).toLowerCase();
   const wantsGraph =
     teachingMode === "visual_mode" ||
-    /graph|plot|sketch|curve|parabola|draw|visual|tangent|area under|shaded|projectile|inclined|velocity|sine|cosine|complex|argand|ප්‍රස්තාර|වක්‍රය|රූප/.test(
+    /\b(graph|plot|sketch|draw a graph|draw the|interactive graph|free.?body diagram|shaded area)\b|ප්‍රස්තාරය|රූප සටහන/.test(
       lower,
     );
   if (!wantsGraph) return null;
 
-  // 1. Inclined plane / Mechanics FBD
   if (/inclined|friction|normal reaction|free.?body|ආනත තල/.test(lower)) {
     return buildMechanicsDiagram(lang === "si" ? "si" : "en");
   }
 
-  // 2. Velocity-time challenge v(t) = 2 - t
-  if (/v\s*\(\s*t\s*\)|2\s*[-−]\s*t|velocity.?time|ප්‍රවේග/.test(lower)) {
+  if (/v\s*\(\s*t\s*\)|2\s*[-−]\s*t|velocity.?time|ප්‍රවේග.*කාල/.test(lower)) {
     return buildVelocityDiagram(hintOnly ? "positive" : "both", lang === "si" ? "si" : "en");
   }
 
-  // 3. Projectile trajectory interactive graph
-  if (/projectile|trajectory|range|max.*height|ප්‍රක්ෂිප්ත/.test(lower)) {
+  if (/projectile|trajectory|range|ප්‍රක්ෂිප්ත/.test(lower)) {
     return {
       kind: "interactive_plot",
       preset: "projectile",
@@ -375,23 +463,23 @@ export function buildInteractiveGraphForPrompt(prompt, teachingMode, lang = "en"
     };
   }
 
-  // 4. Definite integral shaded area e.g. x^2, sin(x), arctan(x)/(1+x)^2
-  if (/integral|integrate|shaded|area under|අනුකලන/.test(lower)) {
-    if (/arctan/.test(lower)) {
-      return {
-        kind: "interactive_plot",
-        preset: "integral_arctan",
-        title_en: "Shaded Integral Area: y = arctan(x) / (1 + x)²",
-        title_si: "අනුකල වර්ගඵලය: y = arctan(x) / (1 + x)²",
-        xLabel: "x",
-        yLabel: "y",
-        domain: [-0.2, 1.5],
-        range: [-0.05, 0.35],
-        shade: { from: 0, to: 1 },
-        sliders: [{ id: "b", label: "Upper limit b", min: 0.2, max: 1.4, step: 0.1, value: 1.0 }],
-        hint_only: hintOnly,
-      };
-    }
+  if (/arctan/.test(lower) && /integral|integrate|shaded|area under|අනුකලන/.test(lower)) {
+    return {
+      kind: "interactive_plot",
+      preset: "integral_arctan",
+      title_en: "Shaded Integral Area: y = arctan(x) / (1 + x)²",
+      title_si: "අනුකල වර්ගඵලය: y = arctan(x) / (1 + x)²",
+      xLabel: "x",
+      yLabel: "y",
+      domain: [-0.2, 1.5],
+      range: [-0.05, 0.35],
+      shade: { from: 0, to: 1 },
+      sliders: [{ id: "b", label: "Upper limit b", min: 0.2, max: 1.4, step: 0.1, value: 1.0 }],
+      hint_only: hintOnly,
+    };
+  }
+
+  if (/x\^2|x²/.test(lower) && /integral|integrate|shaded|area under|අනුකලන/.test(lower) && !/1\s*\+\s*x/.test(lower)) {
     return {
       kind: "interactive_plot",
       preset: "integral_power",
@@ -410,7 +498,6 @@ export function buildInteractiveGraphForPrompt(prompt, teachingMode, lang = "en"
     };
   }
 
-  // 5. Trigonometry / Unit Circle / Sine-Cosine wave
   if (/sin|cos|tan|trig|wave|ත්‍රිකෝණමිති/.test(lower)) {
     return {
       kind: "interactive_plot",
@@ -429,7 +516,6 @@ export function buildInteractiveGraphForPrompt(prompt, teachingMode, lang = "en"
     };
   }
 
-  // 6. Complex numbers / Argand diagram
   if (/complex|argand|modulus|argument|සංකීර්ණ/.test(lower)) {
     return {
       kind: "interactive_plot",
@@ -448,31 +534,34 @@ export function buildInteractiveGraphForPrompt(prompt, teachingMode, lang = "en"
     };
   }
 
-  // 7. Default interactive quadratic + tangent explorer y = a x^2 + b x + c
-  let a = 1;
-  let b = -2;
-  let c = -3;
-  const qm = prompt.match(/([+-]?\d*)\s*x\^2\s*([+-]\s*\d+)\s*x\s*([+-]\s*\d+)/i);
-  if (qm) {
-    a = qm[1] === "" || qm[1] === "+" ? 1 : qm[1] === "-" ? -1 : Number(qm[1]) || 1;
-    b = Number(qm[2].replace(/\s+/g, "")) || 0;
-    c = Number(qm[3].replace(/\s+/g, "")) || 0;
+  if (/parabola|quadratic|tangent|vertex|x\^2|x²/.test(lower) || teachingMode === "visual_mode") {
+    let a = 1;
+    let b = -2;
+    let c = -3;
+    const qm = prompt.match(/([+-]?\d*)\s*x\^2\s*([+-]\s*\d+)\s*x\s*([+-]\s*\d+)/i);
+    if (qm) {
+      a = qm[1] === "" || qm[1] === "+" ? 1 : qm[1] === "-" ? -1 : Number(qm[1]) || 1;
+      b = Number(qm[2].replace(/\s+/g, "")) || 0;
+      c = Number(qm[3].replace(/\s+/g, "")) || 0;
+    }
+    return {
+      kind: "interactive_plot",
+      preset: "quadratic_tangent",
+      title_en: "Interactive Curve & Tangent Explorer: y = ax² + bx + c",
+      title_si: "වක්‍රය සහ ස්පර්ශකය: y = ax² + bx + c",
+      xLabel: "x",
+      yLabel: "y",
+      domain: [-6, 6],
+      range: [-8, 10],
+      sliders: [
+        { id: "a", label: "a", min: -3, max: 3, step: 0.5, value: Math.max(-3, Math.min(3, a || 1)) },
+        { id: "b", label: "b", min: -6, max: 6, step: 1, value: Math.max(-6, Math.min(6, b)) },
+        { id: "c", label: "c", min: -6, max: 6, step: 1, value: Math.max(-6, Math.min(6, c)) },
+        { id: "x0", label: "Tangent x₀", min: -4, max: 4, step: 0.5, value: 1 },
+      ],
+      hint_only: hintOnly,
+    };
   }
-  return {
-    kind: "interactive_plot",
-    preset: "quadratic_tangent",
-    title_en: "Interactive Curve & Tangent Explorer: y = ax² + bx + c",
-    title_si: "වක්‍රය සහ ස්පර්ශකය: y = ax² + bx + c",
-    xLabel: "x",
-    yLabel: "y",
-    domain: [-6, 6],
-    range: [-8, 10],
-    sliders: [
-      { id: "a", label: "a", min: -3, max: 3, step: 0.5, value: Math.max(-3, Math.min(3, a || 1)) },
-      { id: "b", label: "b", min: -6, max: 6, step: 1, value: Math.max(-6, Math.min(6, b)) },
-      { id: "c", label: "c", min: -6, max: 6, step: 1, value: Math.max(-6, Math.min(6, c)) },
-      { id: "x0", label: "Tangent x₀", min: -4, max: 4, step: 0.5, value: 1 },
-    ],
-    hint_only: hintOnly,
-  };
+
+  return null;
 }

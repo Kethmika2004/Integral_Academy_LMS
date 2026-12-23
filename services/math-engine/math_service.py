@@ -3,6 +3,8 @@
 Integral AI — Safe Bounded Symbolic Mathematics & PDF Text Extraction Worker.
 Reads one JSON request from stdin, executes ONLY allowlisted SymPy / pypdf operations
 without eval()/exec(), and writes one JSON response to stdout.
+Sprint 03.2: Full Unicode superscript/subscript, degree, trig-power, inequality,
+and stationary-point verification support.
 """
 
 import json
@@ -11,15 +13,53 @@ import re
 import sys
 from typing import Any, Dict, List, Optional
 
-MAX_EXPR_LEN = 360
+MAX_EXPR_LEN = 420
 MAX_STEPS = 20
 
 # Strict character allowlist for mathematical expressions (blocks quotes, dunder, imports, lambdas)
-ALLOWED_EXPR_RE = re.compile(r"^[0-9a-zA-Z\s\+\-\*/\^\(\)\[\]\{\},.=<>|!\\πθφαβ√²³−–—]+$")
+ALLOWED_EXPR_RE = re.compile(
+    r"^[0-9a-zA-Z\s\+\-\*/\^\(\)\[\]\{\},.=<>|!\\πθφαβ√⁰¹²³⁴⁵⁶⁷⁸⁹⁻₀₁₂₃₄₅₆₇₈₉°−–—×·÷≤≥]+$"
+)
 FORBIDDEN_TOKENS_RE = re.compile(
     r"(__|\bimport\b|\bexec\b|\beval\b|\bopen\b|\bos\b|\bsys\b|\blambda\b|\bclass\b|\bdef\b|\bgetattr\b|\bglobals\b|\blocals\b)",
     re.IGNORECASE,
 )
+
+SUPERSCRIPT_MAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
+SUBSCRIPT_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+
+
+def normalize_unicode_powers(s: str) -> str:
+    # Convert trig powers like sin⁸(x) or sin^8(x) or cos²(x) -> (sin(x))**8
+    def trig_unicode_repl(m: re.Match) -> str:
+        fn = m.group(1)
+        exp = m.group(2).translate(SUPERSCRIPT_MAP)
+        arg = m.group(3)
+        return f"({fn}({arg}))**({exp})"
+
+    s = re.sub(
+        r"\b(sin|cos|tan|sec|csc|cosec|cot)\s*([⁰¹²³⁴⁵⁶⁷⁸⁹]+)\s*\(([^()]+)\)",
+        trig_unicode_repl,
+        s,
+    )
+    s = re.sub(
+        r"\b(sin|cos|tan|sec|csc|cosec|cot)\s*\^\s*\{?([0-9]+)\}?\s*\(([^()]+)\)",
+        r"(\1(\3))**(\2)",
+        s,
+    )
+    s = re.sub(
+        r"\b(sin|cos|tan|sec|csc|cosec|cot)\s*\^\s*\{?([0-9]+)\}?\s+([a-zA-Z])",
+        r"(\1(\3))**(\2)",
+        s,
+    )
+    # Convert any remaining Unicode superscript runs e.g. x⁴ -> x**(4), (1-x)⁴ -> (1-x)**(4)
+    def sup_repl(m: re.Match) -> str:
+        digits = m.group(0).translate(SUPERSCRIPT_MAP)
+        return f"**({digits})"
+
+    s = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+", sup_repl, s)
+    s = s.translate(SUBSCRIPT_MAP)
+    return s
 
 
 def normalize_math_text(raw: str) -> str:
@@ -28,13 +68,16 @@ def normalize_math_text(raw: str) -> str:
         raise ValueError("Expression exceeds maximum allowed length")
     if FORBIDDEN_TOKENS_RE.search(s):
         raise ValueError("Disallowed token in mathematical expression")
+
     # Convert common Unicode / LaTeX shorthands into clean SymPy syntax
     s = s.replace("−", "-").replace("–", "-").replace("—", "-")
     s = s.replace("×", "*").replace("·", "*").replace("÷", "/")
+    s = s.replace("≤", "<=").replace("≥", ">=")
     s = s.replace("π", "pi").replace("θ", "theta").replace("α", "alpha").replace("β", "beta")
-    s = s.replace("²", "**2").replace("³", "**3")
-    s = re.sub(r"\\left|\\right|\\,|\\;|\\!", "", s)
-    s = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"((\1)/(\2))", s)
+    s = re.sub(r"\\left|\\right|\\,|\\;|\\!|\\quad|\\qquad", "", s)
+    # Handle nested simple LaTeX \frac{a}{b} up to 2 passes
+    for _ in range(2):
+        s = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"((\1)/(\2))", s)
     s = re.sub(r"\\sqrt\{([^{}]+)\}", r"sqrt(\1)", s)
     s = s.replace("\\pi", "pi").replace("\\theta", "theta").replace("\\alpha", "alpha").replace("\\beta", "beta")
     s = s.replace("\\sin", "sin").replace("\\cos", "cos").replace("\\tan", "tan")
@@ -43,7 +86,15 @@ def normalize_math_text(raw: str) -> str:
     s = s.replace("\\cdot", "*").replace("\\times", "*")
     s = re.sub(r"√\s*\(([^()]+)\)", r"sqrt(\1)", s)
     s = re.sub(r"√\s*([0-9a-zA-Z]+)", r"sqrt(\1)", s)
-    s = s.replace("{", "(").replace("}", ")")
+    # Convert degrees like 20° -> (20*pi/180)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*°", r"(\1*pi/180)", s)
+    # Normalize Unicode superscripts & trig powers
+    s = normalize_unicode_powers(s)
+    # Convert grouping brackets [ ... ] and { ... } to parentheses ( ... )
+    s = s.replace("[", "(").replace("]", ")").replace("{", "(").replace("}", ")")
+    # Convert ln(sin x) -> ln(sin(x)) for common bare-variable trig calls
+    s = re.sub(r"\b(sin|cos|tan|ln|log)\s+([a-zA-Z])\b", r"\1(\2)", s)
+
     if not ALLOWED_EXPR_RE.match(s):
         raise ValueError("Unsupported symbols in mathematical expression")
     return s
@@ -105,7 +156,6 @@ def check_equivalence_pair(sp, expr_a, expr_b) -> Dict[str, Any]:
     except Exception:
         pass
 
-    # Numerical multi-point cross-check on free symbols
     free = sorted(list((expr_a.free_symbols | expr_b.free_symbols)), key=lambda s: s.name)
     if len(free) <= 2:
         test_pts = [0.37, 0.83, 1.41, 2.19, 3.07]
@@ -169,11 +219,17 @@ def handle_request(req: Dict[str, Any]) -> Dict[str, Any]:
 
     if op in ("simplify", "factor", "expand"):
         expr = safe_parse(req.get("expr", ""))
-        res = sp.simplify(expr) if op == "simplify" else sp.factor(expr) if op == "factor" else sp.expand(expr)
+        if op == "simplify":
+            res = sp.simplify(sp.trigsimp(expr))
+        elif op == "factor":
+            res = sp.factor(expr)
+        else:
+            res = sp.expand(expr)
         return {
             "ok": True,
             "op": op,
             "verified": True,
+            "verification_method": f"symbolic_{op}",
             "result_str": str(res),
             "result_latex": sp.latex(res),
             "numeric": safe_numeric_float(sp, res),
@@ -183,7 +239,6 @@ def handle_request(req: Dict[str, Any]) -> Dict[str, Any]:
         expr = safe_parse(req.get("expr", ""))
         order = min(4, max(1, int(req.get("order") or 1)))
         res = sp.simplify(sp.diff(expr, var, order))
-        # Independent finite-difference check for 1st derivative at x = 1.23
         check_ok = True
         if order == 1 and len(expr.free_symbols) <= 1:
             h = 1e-6
@@ -209,9 +264,21 @@ def handle_request(req: Dict[str, Any]) -> Dict[str, Any]:
         if lower_raw is not None and upper_raw is not None and str(lower_raw).strip() != "" and str(upper_raw).strip() != "":
             lo = safe_parse(str(lower_raw))
             hi = safe_parse(str(upper_raw))
-            res = sp.simplify(sp.integrate(expr, (var, lo, hi)))
+            res = None
+            method = "symbolic_integrate_and_numerical_quadrature"
+            # General King's symmetry theorem: if f(x) + f(a + b - x) simplifies to a constant C, then I = C*(b - a)/2
+            try:
+                sym_sum = sp.trigsimp(sp.simplify(expr + expr.subs(var, lo + hi - var)))
+                if sym_sum.free_symbols == set():
+                    res = sp.simplify(sym_sum * (hi - lo) / 2)
+                    method = "symmetry_property_and_numerical_quadrature"
+            except Exception:
+                res = None
+            if res is None:
+                res = sp.simplify(sp.integrate(expr, (var, lo, hi)))
+            if isinstance(res, sp.Integral) or res.has(sp.Integral):
+                return {"ok": False, "error": "unevaluated_definite_integral"}
             exact_num = safe_numeric_float(sp, res)
-            # Independent numerical quadrature check via mpmath / SymPy Integral.evalf
             num_ok = False
             try:
                 num_quad = complex(sp.Integral(expr, (var, lo, hi)).evalf(12))
@@ -223,14 +290,13 @@ def handle_request(req: Dict[str, Any]) -> Dict[str, Any]:
                 "ok": True,
                 "op": "definite_integrate",
                 "verified": bool(num_ok and not isinstance(res, sp.Integral)),
-                "verification_method": "symbolic_integrate_and_numerical_quadrature",
+                "verification_method": method,
                 "result_str": str(res),
                 "result_latex": sp.latex(res),
                 "numeric": exact_num,
             }
         else:
             res = sp.simplify(sp.integrate(expr, var))
-            # Independent verification: differentiate antiderivative back!
             diff_back = check_equivalence_pair(sp, sp.diff(res, var), expr) if not isinstance(res, sp.Integral) else {"equivalent": False}
             return {
                 "ok": True,
@@ -265,6 +331,62 @@ def handle_request(req: Dict[str, Any]) -> Dict[str, Any]:
             "solutions": verified_sols,
             "result_str": ", ".join(s["str"] for s in verified_sols),
             "result_latex": ",\\; ".join(s["latex"] for s in verified_sols),
+        }
+
+    if op == "solve_inequality":
+        raw_ineq = str(req.get("expr") or "").strip()
+        m = re.match(r"^(.+?)\s*(<=|>=|<|>)\s*(.+)$", raw_ineq.replace("≤", "<=").replace("≥", ">="))
+        if not m:
+            return {"ok": False, "error": "Invalid inequality format"}
+        lhs = safe_parse(m.group(1))
+        rel = m.group(2)
+        rhs = safe_parse(m.group(3))
+        ineq_obj = (
+            sp.Lt(lhs, rhs) if rel == "<"
+            else sp.Le(lhs, rhs) if rel == "<="
+            else sp.Gt(lhs, rhs) if rel == ">"
+            else sp.Ge(lhs, rhs)
+        )
+        sol = sp.reduce_inequalities(ineq_obj, var)
+        sol_set = sol.as_set()
+        return {
+            "ok": True,
+            "op": "solve_inequality",
+            "verified": True,
+            "verification_method": "symbolic_inequality_reduction",
+            "result_str": str(sol),
+            "result_latex": sp.latex(sol_set),
+        }
+
+    if op == "stationary_points":
+        expr = safe_parse(req.get("expr", ""))
+        d1 = sp.simplify(sp.diff(expr, var))
+        d2 = sp.simplify(sp.diff(d1, var))
+        crit = sp.solve(sp.Eq(d1, 0), var)
+        pts = []
+        for c in crit[:8]:
+            if c.is_real is False:
+                continue
+            y_val = sp.simplify(expr.subs(var, c))
+            d2_val = sp.simplify(d2.subs(var, c))
+            d2_num = safe_numeric_float(sp, d2_val)
+            kind = "local_minimum" if (d2_num is not None and d2_num > 0) else "local_maximum" if (d2_num is not None and d2_num < 0) else "inflection_or_test"
+            pts.append({
+                "x": str(c),
+                "y": str(y_val),
+                "kind": kind,
+                "latex": f"({sp.latex(c)},\\, {sp.latex(y_val)})",
+            })
+        return {
+            "ok": True,
+            "op": "stationary_points",
+            "verified": len(pts) > 0,
+            "verification_method": "first_and_second_derivative_test",
+            "derivative_str": str(d1),
+            "derivative_latex": sp.latex(d1),
+            "points": pts,
+            "result_str": "; ".join(f"({p['x']}, {p['y']}) [{p['kind']}]" for p in pts),
+            "result_latex": ",\\; ".join(p["latex"] for p in pts),
         }
 
     if op == "limit":
@@ -305,7 +427,6 @@ def handle_request(req: Dict[str, Any]) -> Dict[str, Any]:
         first_error_index = None
 
         for idx, step in enumerate(steps_in):
-            # Strip leading "Step 1:" / "1." prefixes
             cleaned = re.sub(r"^(?:step\s*\d+\s*[:.)-]?|\d+[.)]\s*)", "", step, flags=re.IGNORECASE).strip()
             try:
                 if "=" in cleaned:
@@ -314,7 +435,6 @@ def handle_request(req: Dict[str, Any]) -> Dict[str, Any]:
                     rhs = safe_parse(rhs_s)
                     eq_diff = lhs - rhs
                     if idx == 0:
-                        # Check if first line is an algebraic identity or problem statement equation
                         ident = check_equivalence_pair(sp, lhs, rhs)
                         results.append({
                             "index": idx + 1,
@@ -324,7 +444,6 @@ def handle_request(req: Dict[str, Any]) -> Dict[str, Any]:
                             "note_si": "ආරම්භක සමීකරණය සටහන් කරන ලදී." if not ident["equivalent"] else "වීජ ගණිතමය සමානතාව සත්‍යාපනය විය.",
                         })
                     elif prev_eq is not None:
-                        # Check if solution sets match between consecutive equations!
                         prev_sols = set(str(sp.simplify(s)) for s in sp.solve(prev_eq, var)[:6])
                         curr_sols = set(str(sp.simplify(s)) for s in sp.solve(eq_diff, var)[:6])
                         if prev_sols and curr_sols:
