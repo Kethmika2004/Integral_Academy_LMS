@@ -1877,6 +1877,28 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(23)`;
       }
+      if (!(await tx`select version from academy_migration where version=24`).length) {
+        await tx.unsafe(`
+          -- Sprint 03.3: Persistent response completion metadata, 8192 context & 4096 adaptive output defaults
+          ALTER TABLE tutor_turn
+            ADD COLUMN IF NOT EXISTS response_status text NOT NULL DEFAULT 'complete'
+              CHECK(response_status IN ('preparing','generating','continuing','complete','interrupted','cancelled','failed')),
+            ADD COLUMN IF NOT EXISTS done_reason text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS continuation_segments int NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS tokens_out int NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS prompt_tokens int NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS incomplete_reasons_json jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+          ALTER TABLE tutor_config ALTER COLUMN num_ctx SET DEFAULT 8192;
+          ALTER TABLE tutor_config ALTER COLUMN max_tokens SET DEFAULT 4096;
+
+          UPDATE tutor_config
+          SET num_ctx = CASE WHEN num_ctx < 8192 THEN 8192 ELSE num_ctx END,
+              max_tokens = CASE WHEN max_tokens < 4096 THEN 4096 ELSE max_tokens END
+          WHERE id = true;
+        `);
+        await tx`insert into academy_migration(version) values(24)`;
+      }
     });
   } finally {
     await sql.end();

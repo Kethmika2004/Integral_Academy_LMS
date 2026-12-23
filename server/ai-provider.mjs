@@ -31,7 +31,7 @@ export function getAiEnvConfig() {
   const textModel = (process.env.AI_TEXT_MODEL || "qwen3:4b-instruct-2507-q4_K_M").trim();
   const visionModel = (process.env.AI_VISION_MODEL || "gemma3:4b").trim();
   const maxConcurrency = Math.min(4, Math.max(1, Number(process.env.AI_MAX_CONCURRENCY || 1) || 1));
-  const numCtx = Math.min(16384, Math.max(2048, Number(process.env.AI_NUM_CTX || 4096) || 4096));
+  const numCtx = Math.min(16384, Math.max(2048, Number(process.env.AI_NUM_CTX || 8192) || 8192));
   const keepAlive = (process.env.OLLAMA_KEEP_ALIVE || "10m").trim();
 
   // Configurable, measured stage timeouts (ms)
@@ -361,7 +361,7 @@ export async function unloadOllamaModel(modelName) {
 }
 
 // Non-blocking warm-up helper: loads the preferred model into GPU VRAM so the first student question is instant
-export async function warmUpOllamaModel(modelName, { numCtx = 4096, keepAlive = "10m" } = {}) {
+export async function warmUpOllamaModel(modelName, { numCtx = 8192, keepAlive = "10m" } = {}) {
   if (!modelName || inferenceQueue.warmingModels.has(modelName) || inferenceQueue.active > 0) {
     return { ok: false, skipped: true };
   }
@@ -459,9 +459,13 @@ async function runSingleOllamaAttempt({
   let evalDurationNs = 0;
   let loadDurationMs = 0;
   let promptEvalDurationMs = 0;
+  let totalDurationMs = 0;
+  let doneFlag = false;
+  let doneReason = "";
   let thinkingChars = 0;
   let emittedVisibleChars = 0;
   let announcedGenerating = false;
+  let filter = null;
 
   try {
     if (onStage) {
@@ -486,7 +490,8 @@ async function runSingleOllamaAttempt({
         num_predict: maxTokens,
         temperature,
         top_p: 0.9,
-        repeat_penalty: 1.06,
+        repeat_penalty: 1.12,
+        repeat_last_n: 128,
       },
     };
 
@@ -518,13 +523,43 @@ async function runSingleOllamaAttempt({
     firstTokenTimer = setTimeout(() => abortWith("first_token_timeout"), timeouts.firstTokenTimeoutMs);
     resetInactivity();
 
-    const filter = createThinkStreamFilter((visibleChunk) => {
+    let visibleTailBuf = "";
+    let repetitionTriggered = false;
+    let cleanPrefixBeforeLoop = "";
+
+    function detectTrailingRepetitionLoop(str) {
+      if (str.length < 180) return null;
+      const tail = str.slice(-420);
+      // Detect any 16..90 char phrase repeated 4+ times consecutively at the tail (catches Sinhala & English token loops)
+      const m = tail.match(/(.{16,90}?)\1{3,}/s);
+      if (!m) return null;
+      const idxInTail = tail.indexOf(m[0]);
+      const cutPos = str.length - tail.length + idxInTail;
+      return str.slice(0, cutPos).trimEnd();
+    }
+
+    filter = createThinkStreamFilter((visibleChunk) => {
+      if (repetitionTriggered) return;
       if (!ttftMs) ttftMs = Date.now() - startedInfer;
       if (!announcedGenerating) {
         announcedGenerating = true;
         if (onStage) onStage("generating");
       }
       emittedVisibleChars += visibleChunk.length;
+      visibleTailBuf += visibleChunk;
+      if (visibleTailBuf.length > 600) {
+        visibleTailBuf = visibleTailBuf.slice(-500);
+      }
+      if (emittedVisibleChars >= 220 && emittedVisibleChars % 40 < visibleChunk.length) {
+        const cleanCut = detectTrailingRepetitionLoop(filter ? filter.getText() : visibleTailBuf);
+        if (cleanCut !== null) {
+          repetitionTriggered = true;
+          cleanPrefixBeforeLoop = cleanCut;
+          doneReason = "repetition_guard";
+          combinedCtrl.abort();
+          return;
+        }
+      }
       if (onToken) onToken(visibleChunk);
     });
 
@@ -532,61 +567,72 @@ async function runSingleOllamaAttempt({
     const decoder = new TextDecoder();
     let buf = "";
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      resetInactivity();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || repetitionTriggered) break;
+        resetInactivity();
 
-      buf += decoder.decode(value, { stream: true });
-      let nl;
-      while ((nl = buf.indexOf("\n")) !== -1) {
-        const line = buf.slice(0, nl).trim();
-        buf = buf.slice(nl + 1);
-        if (!line) continue;
-        try {
-          const parsed = JSON.parse(line);
-          if (parsed?.error) {
-            throw Object.assign(new Error(String(parsed.error)), { code: "OLLAMA_STREAM_ERROR" });
-          }
-          // Track hidden thinking tokens separately (never emit to students!)
-          const thinkDelta = parsed?.message?.thinking || "";
-          if (thinkDelta) {
-            if (!firstChunkMs) {
-              firstChunkMs = Date.now() - startedInfer;
-              if (firstTokenTimer) {
-                clearTimeout(firstTokenTimer);
-                firstTokenTimer = null;
-              }
-              if (onStage) onStage("reasoning");
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) !== -1) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          try {
+            const parsed = JSON.parse(line);
+            if (parsed?.error) {
+              throw Object.assign(new Error(String(parsed.error)), { code: "OLLAMA_STREAM_ERROR" });
             }
-            thinkingChars += thinkDelta.length;
-          }
-          const delta = parsed?.message?.content || "";
-          if (delta) {
-            if (!firstChunkMs) {
-              firstChunkMs = Date.now() - startedInfer;
-              if (firstTokenTimer) {
-                clearTimeout(firstTokenTimer);
-                firstTokenTimer = null;
+            // Track hidden thinking tokens separately (never emit to students!)
+            const thinkDelta = parsed?.message?.thinking || "";
+            if (thinkDelta) {
+              if (!firstChunkMs) {
+                firstChunkMs = Date.now() - startedInfer;
+                if (firstTokenTimer) {
+                  clearTimeout(firstTokenTimer);
+                  firstTokenTimer = null;
+                }
+                if (onStage) onStage("reasoning");
               }
+              thinkingChars += thinkDelta.length;
             }
-            filter.push(delta);
+            const delta = parsed?.message?.content || "";
+            if (delta) {
+              if (!firstChunkMs) {
+                firstChunkMs = Date.now() - startedInfer;
+                if (firstTokenTimer) {
+                  clearTimeout(firstTokenTimer);
+                  firstTokenTimer = null;
+                }
+              }
+              filter.push(delta);
+              if (repetitionTriggered) break;
+            }
+            if (parsed.done) {
+              doneFlag = true;
+              doneReason = String(parsed.done_reason || "stop");
+              outputTokens = Number(parsed.eval_count || 0);
+              inputTokens = Number(parsed.prompt_eval_count || 0);
+              evalDurationNs = Number(parsed.eval_duration || 0);
+              loadDurationMs = Math.round(Number(parsed.load_duration || 0) / 1e6);
+              promptEvalDurationMs = Math.round(Number(parsed.prompt_eval_duration || 0) / 1e6);
+              totalDurationMs = Math.round(Number(parsed.total_duration || 0) / 1e6);
+            }
+          } catch (parseErr) {
+            if (parseErr?.code === "OLLAMA_STREAM_ERROR") throw parseErr;
+            // ignore partial JSON chunk
           }
-          if (parsed.done) {
-            outputTokens = Number(parsed.eval_count || 0);
-            inputTokens = Number(parsed.prompt_eval_count || 0);
-            evalDurationNs = Number(parsed.eval_duration || 0);
-            loadDurationMs = Math.round(Number(parsed.load_duration || 0) / 1e6);
-            promptEvalDurationMs = Math.round(Number(parsed.prompt_eval_duration || 0) / 1e6);
-          }
-        } catch (parseErr) {
-          if (parseErr?.code === "OLLAMA_STREAM_ERROR") throw parseErr;
-          // ignore partial JSON chunk
         }
+        if (repetitionTriggered) break;
       }
+    } catch (readErr) {
+      if (!repetitionTriggered) throw readErr;
     }
 
-    const finalText = stripThinkBlocks(filter.flush());
+    const finalText = repetitionTriggered
+      ? stripThinkBlocks(cleanPrefixBeforeLoop || filter.getText())
+      : stripThinkBlocks(filter.flush());
     const totalMs = Date.now() - startedInfer;
     const tokPerSec =
       evalDurationNs > 0
@@ -600,11 +646,16 @@ async function runSingleOllamaAttempt({
       provider: "ollama",
       model,
       text: finalText,
+      done: doneFlag,
+      doneReason: doneReason || (outputTokens >= maxTokens ? "length" : "stop"),
       inputTokens,
       outputTokens,
+      numCtx,
+      numPredict: maxTokens,
       thinkingChars,
       loadDurationMs,
       promptEvalDurationMs,
+      totalDurationMs: totalDurationMs || totalMs,
       ttftMs: ttftMs || firstChunkMs || totalMs,
       latencyMs: totalMs,
       tokensPerSec: tokPerSec,
@@ -612,14 +663,16 @@ async function runSingleOllamaAttempt({
       emittedVisibleChars,
     };
   } catch (err) {
+    const partialSnapshot = filter ? stripThinkBlocks(filter.getText()) : "";
     if (abortReason === "cancelled" || err?.code === "CANCELLED") {
-      throw Object.assign(new Error("Generation stopped"), { code: "CANCELLED", emittedVisibleChars });
+      throw Object.assign(new Error("Generation stopped"), { code: "CANCELLED", emittedVisibleChars, partialText: partialSnapshot });
     }
     if (abortReason === "connect_timeout") {
       throw Object.assign(new Error("Local AI connection timed out while initializing"), {
         code: "CONNECT_TIMEOUT",
         retryable: emittedVisibleChars === 0,
         emittedVisibleChars,
+        partialText: partialSnapshot,
       });
     }
     if (abortReason === "first_token_timeout") {
@@ -627,6 +680,7 @@ async function runSingleOllamaAttempt({
         code: "FIRST_TOKEN_TIMEOUT",
         retryable: emittedVisibleChars === 0,
         emittedVisibleChars,
+        partialText: partialSnapshot,
       });
     }
     if (abortReason === "stream_inactivity_timeout") {
@@ -634,6 +688,7 @@ async function runSingleOllamaAttempt({
         code: "STREAM_INACTIVITY_TIMEOUT",
         retryable: emittedVisibleChars === 0,
         emittedVisibleChars,
+        partialText: partialSnapshot,
       });
     }
     if (abortReason === "total_timeout") {
@@ -641,15 +696,17 @@ async function runSingleOllamaAttempt({
         code: "TOTAL_TIMEOUT",
         retryable: false,
         emittedVisibleChars,
+        partialText: partialSnapshot,
       });
     }
     if (err?.code) {
-      throw Object.assign(err, { emittedVisibleChars });
+      throw Object.assign(err, { emittedVisibleChars, partialText: partialSnapshot });
     }
     throw Object.assign(new Error(err?.message || "Local AI service unreachable"), {
       code: "OLLAMA_UNREACHABLE",
       retryable: emittedVisibleChars === 0,
       emittedVisibleChars,
+      partialText: partialSnapshot,
     });
   } finally {
     if (connectTimer) clearTimeout(connectTimer);
@@ -666,8 +723,8 @@ export async function generateWithOllama({
   model,
   messages,
   images,
-  numCtx = 4096,
-  maxTokens = 2048,
+  numCtx = 8192,
+  maxTokens = 4096,
   temperature = 0.25,
   timeoutMs = null,
   keepAlive = null,
