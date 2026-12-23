@@ -1,6 +1,8 @@
 // Hardware-aware Local AI Provider & Bounded Inference Queue for Integral AI
 // Strictly enforces $0.00 default spending cap (AI_MODE=local, AI_CLOUD_ENABLED=false).
 // Communicates ONLY with loopback Ollama (127.0.0.1:11434) — never exposed publicly.
+// Sprint 03.2: Stage-aware timeouts (connect / model-init / first-token / stream-inactivity / total),
+// separate hidden thinking-token handling, model warm-up, single pre-token retry, and real stage telemetry.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -26,10 +28,19 @@ export function getAiEnvConfig() {
   const aiProvider = (process.env.AI_PROVIDER || "").toLowerCase();
   const cloudEnabled = process.env.AI_CLOUD_ENABLED === "true";
   const spendingCapUsd = Math.max(0, Number(process.env.AI_SPENDING_CAP_USD || 0) || 0);
-  const textModel = (process.env.AI_TEXT_MODEL || "qwen3:4b").trim();
+  const textModel = (process.env.AI_TEXT_MODEL || "qwen3:4b-instruct-2507-q4_K_M").trim();
   const visionModel = (process.env.AI_VISION_MODEL || "gemma3:4b").trim();
   const maxConcurrency = Math.min(4, Math.max(1, Number(process.env.AI_MAX_CONCURRENCY || 1) || 1));
-  const numCtx = Math.min(16384, Math.max(1024, Number(process.env.AI_NUM_CTX || 4096) || 4096));
+  const numCtx = Math.min(16384, Math.max(2048, Number(process.env.AI_NUM_CTX || 4096) || 4096));
+  const keepAlive = (process.env.OLLAMA_KEEP_ALIVE || "10m").trim();
+
+  // Configurable, measured stage timeouts (ms)
+  const connectTimeoutMs = Math.max(3000, Number(process.env.AI_CONNECT_TIMEOUT_MS || 10000) || 10000);
+  const modelInitTimeoutMs = Math.max(15000, Number(process.env.AI_MODEL_INIT_TIMEOUT_MS || 120000) || 120000);
+  const firstTokenTimeoutMs = Math.max(15000, Number(process.env.AI_FIRST_TOKEN_TIMEOUT_MS || 120000) || 120000);
+  const streamInactivityTimeoutMs = Math.max(15000, Number(process.env.AI_STREAM_INACTIVITY_TIMEOUT_MS || 60000) || 60000);
+  const totalTimeoutMs = Math.max(60000, Number(process.env.AI_TOTAL_TIMEOUT_MS || 300000) || 300000);
+
   return {
     aiMode,
     aiProvider,
@@ -39,7 +50,15 @@ export function getAiEnvConfig() {
     visionModel,
     maxConcurrency,
     numCtx,
+    keepAlive,
     ollamaHost: OLLAMA_HOST,
+    timeouts: {
+      connectTimeoutMs,
+      modelInitTimeoutMs,
+      firstTokenTimeoutMs,
+      streamInactivityTimeoutMs,
+      totalTimeoutMs,
+    },
   };
 }
 
@@ -47,9 +66,7 @@ export function getAiEnvConfig() {
 export function stripThinkBlocks(text) {
   if (!text) return "";
   let out = String(text);
-  // Remove complete <think>...</think> blocks
   out = out.replace(/<think>[\s\S]*?<\/think>/gi, "");
-  // If an unclosed <think> started (e.g. truncated stream), drop from <think> onwards
   const openIdx = out.toLowerCase().indexOf("<think>");
   if (openIdx !== -1) {
     out = out.slice(0, openIdx);
@@ -79,10 +96,8 @@ export function createThinkStreamFilter(onVisibleToken) {
           if (closeIdx !== -1) {
             pending = pending.slice(closeIdx + "</think>".length);
             inThink = false;
-            // Trim leading newlines right after </think>
             pending = pending.replace(/^\s+/, "");
           } else {
-            // Keep last 8 chars in case </think> is split across chunks
             if (pending.length > 10) pending = pending.slice(-10);
             break;
           }
@@ -93,7 +108,6 @@ export function createThinkStreamFilter(onVisibleToken) {
             pending = pending.slice(openIdx + "<think>".length);
             inThink = true;
           } else {
-            // Hold back up to 7 trailing chars if they could be the start of "<think>"
             const ltIdx = pending.lastIndexOf("<");
             if (ltIdx !== -1 && pending.length - ltIdx < 8) {
               emit(pending.slice(0, ltIdx));
@@ -128,11 +142,13 @@ class InferenceQueue {
     this.queue = [];
     this.activeModel = null;
     this.activeControllers = new Map(); // requestId -> AbortController
+    this.warmingModels = new Set();
     this.stats = {
       completed: 0,
       failed: 0,
       cancelled: 0,
       timeouts: 0,
+      retries: 0,
       peakQueueDepth: 0,
     };
   }
@@ -200,7 +216,7 @@ class InferenceQueue {
         .catch((err) => {
           if (err?.code === "CANCELLED" || ctrl.signal.aborted) {
             this.stats.cancelled++;
-          } else if (err?.code === "TIMEOUT") {
+          } else if (String(err?.code || "").includes("TIMEOUT")) {
             this.stats.timeouts++;
           } else {
             this.stats.failed++;
@@ -247,9 +263,9 @@ export async function getGpuTelemetry() {
   return { available: false, name: "CPU / Unavailable", memory_total_mib: 0, memory_used_mib: 0, memory_free_mib: 0, utilization_pct: 0, temperature_c: 0 };
 }
 
-export async function checkOllamaHealth() {
+export async function checkOllamaHealth(timeoutMs = 3500) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const [tagsRes, psRes] = await Promise.all([
       fetch(`${OLLAMA_HOST}/api/tags`, { signal: controller.signal }),
@@ -275,6 +291,7 @@ export async function checkOllamaHealth() {
       running: (psJson.models || []).map((m) => ({
         name: m.name,
         size_vram_mb: Math.round((m.size_vram || 0) / (1024 ** 2)),
+        context_length: Number(m.context_length || 0),
         expires_at: m.expires_at || "",
       })),
     };
@@ -283,6 +300,42 @@ export async function checkOllamaHealth() {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Resolve the best installed Ollama text model matching the requested model (prefers exact match, then largest qwen3)
+export async function resolveInstalledOllamaModel(preferredModel) {
+  const health = await checkOllamaHealth(3500);
+  if (!health.reachable) {
+    return { reachable: false, model: preferredModel, loaded: false, health };
+  }
+  const installed = health.models.map((m) => m.name);
+  const runningNames = new Set(health.running.map((m) => m.name));
+  if (installed.includes(preferredModel)) {
+    return { reachable: true, model: preferredModel, loaded: runningNames.has(preferredModel), health };
+  }
+  // Check tag-insensitive match (prefer non-thinking instruct variants for responsive bilingual chat)
+  const prefPrefix = preferredModel.split(":")[0];
+  const sameFamily = health.models
+    .filter((m) => m.name.startsWith(`${prefPrefix}:`))
+    .sort((a, b) => {
+      const aInst = /instruct/i.test(a.name) ? 1 : 0;
+      const bInst = /instruct/i.test(b.name) ? 1 : 0;
+      if (aInst !== bInst) return bInst - aInst;
+      return (b.size_bytes || 0) - (a.size_bytes || 0);
+    });
+  if (sameFamily.length > 0) {
+    const picked = sameFamily[0].name;
+    return { reachable: true, model: picked, loaded: runningNames.has(picked), health };
+  }
+  // Fallback to largest installed non-embedding text model if preferred isn't pulled yet
+  const textCandidates = health.models
+    .filter((m) => !/embed/i.test(m.name))
+    .sort((a, b) => (b.size_bytes || 0) - (a.size_bytes || 0));
+  if (textCandidates.length > 0) {
+    const picked = textCandidates[0].name;
+    return { reachable: true, model: picked, loaded: runningNames.has(picked), health };
+  }
+  return { reachable: true, model: null, loaded: false, health };
 }
 
 // Unload a loaded model from GPU VRAM before loading another model (essential for 6 GB VRAM)
@@ -307,159 +360,413 @@ export async function unloadOllamaModel(modelName) {
   }
 }
 
+// Non-blocking warm-up helper: loads the preferred model into GPU VRAM so the first student question is instant
+export async function warmUpOllamaModel(modelName, { numCtx = 4096, keepAlive = "10m" } = {}) {
+  if (!modelName || inferenceQueue.warmingModels.has(modelName) || inferenceQueue.active > 0) {
+    return { ok: false, skipped: true };
+  }
+  const resolved = await resolveInstalledOllamaModel(modelName);
+  if (!resolved.reachable || !resolved.model) return { ok: false, reason: "unreachable_or_missing" };
+  if (resolved.loaded) {
+    inferenceQueue.activeModel = resolved.model;
+    return { ok: true, alreadyLoaded: true, model: resolved.model };
+  }
+
+  inferenceQueue.warmingModels.add(resolved.model);
+  const t0 = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90000);
+  try {
+    const res = await fetch(`${OLLAMA_HOST}/api/generate`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: resolved.model,
+        prompt: "",
+        keep_alive: keepAlive,
+        stream: false,
+        options: { num_ctx: numCtx },
+      }),
+    });
+    if (res.ok) {
+      inferenceQueue.activeModel = resolved.model;
+      return { ok: true, model: resolved.model, loadMs: Date.now() - t0 };
+    }
+    return { ok: false, status: res.status };
+  } catch (err) {
+    return { ok: false, error: err?.message || "warmup_failed" };
+  } finally {
+    clearTimeout(timer);
+    inferenceQueue.warmingModels.delete(resolved.model);
+  }
+}
+
+async function runSingleOllamaAttempt({
+  model,
+  messages,
+  images,
+  numCtx,
+  maxTokens,
+  temperature,
+  keepAlive,
+  think,
+  timeouts,
+  isModelLoaded,
+  queueCtrl,
+  externalSignal,
+  onToken,
+  onStage,
+}) {
+  const combinedCtrl = new AbortController();
+  let abortReason = "";
+  const abortWith = (reason) => {
+    if (!combinedCtrl.signal.aborted) {
+      abortReason = reason;
+      combinedCtrl.abort(reason);
+    }
+  };
+
+  const onQueueAbort = () => abortWith("cancelled");
+  const onExtAbort = () => abortWith("cancelled");
+  queueCtrl.signal.addEventListener("abort", onQueueAbort, { once: true });
+  if (externalSignal) {
+    if (externalSignal.aborted) abortWith("cancelled");
+    else externalSignal.addEventListener("abort", onExtAbort, { once: true });
+  }
+
+  // Stage-aware timers:
+  // 1. Total generation cap (default 300s)
+  // 2. Connection / response-headers cap (default 10s when warm, modelInitTimeoutMs when cold because Ollama loads before flushing headers on some versions)
+  // 3. First-token cap (default 120s — covers cold model load + prompt eval + optional initial thinking)
+  // 4. Stream inactivity cap (default 60s — reset on EVERY incoming chunk, including thinking or content!)
+  const totalTimer = setTimeout(() => abortWith("total_timeout"), timeouts.totalTimeoutMs);
+  const headerLimit = isModelLoaded ? Math.max(timeouts.connectTimeoutMs, 20000) : timeouts.modelInitTimeoutMs;
+  let connectTimer = setTimeout(() => abortWith("connect_timeout"), headerLimit);
+  let firstTokenTimer = null;
+  let inactivityTimer = null;
+
+  const resetInactivity = () => {
+    if (inactivityTimer) clearTimeout(inactivityTimer);
+    inactivityTimer = setTimeout(() => abortWith("stream_inactivity_timeout"), timeouts.streamInactivityTimeoutMs);
+  };
+
+  const startedInfer = Date.now();
+  let ttftMs = 0;
+  let firstChunkMs = 0;
+  let outputTokens = 0;
+  let inputTokens = 0;
+  let evalDurationNs = 0;
+  let loadDurationMs = 0;
+  let promptEvalDurationMs = 0;
+  let thinkingChars = 0;
+  let emittedVisibleChars = 0;
+  let announcedGenerating = false;
+
+  try {
+    if (onStage) {
+      onStage(isModelLoaded ? "connecting" : "preparing_model");
+    }
+
+    const formattedMessages = messages.map((m, idx) => {
+      if (images && images.length > 0 && idx === messages.length - 1 && m.role === "user") {
+        return { ...m, images };
+      }
+      return m;
+    });
+
+    const body = {
+      model,
+      messages: formattedMessages,
+      stream: true,
+      ...(think !== null && think !== undefined ? { think } : {}),
+      keep_alive: keepAlive,
+      options: {
+        num_ctx: numCtx,
+        num_predict: maxTokens,
+        temperature,
+        top_p: 0.9,
+        repeat_penalty: 1.06,
+      },
+    };
+
+    const res = await fetch(`${OLLAMA_HOST}/api/chat`, {
+      method: "POST",
+      signal: combinedCtrl.signal,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    clearTimeout(connectTimer);
+    connectTimer = null;
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      if (/out of memory|cuda|vram/i.test(errText)) {
+        await unloadOllamaModel(model);
+        throw Object.assign(new Error("GPU memory limit reached"), { code: "OOM", detail: errText.slice(0, 200) });
+      }
+      throw Object.assign(new Error(`Ollama HTTP ${res.status}: ${errText.slice(0, 160)}`), {
+        code: "OLLAMA_HTTP",
+        retryable: res.status >= 500,
+      });
+    }
+
+    inferenceQueue.activeModel = model;
+
+    // Now start first-token timer and stream inactivity timer
+    firstTokenTimer = setTimeout(() => abortWith("first_token_timeout"), timeouts.firstTokenTimeoutMs);
+    resetInactivity();
+
+    const filter = createThinkStreamFilter((visibleChunk) => {
+      if (!ttftMs) ttftMs = Date.now() - startedInfer;
+      if (!announcedGenerating) {
+        announcedGenerating = true;
+        if (onStage) onStage("generating");
+      }
+      emittedVisibleChars += visibleChunk.length;
+      if (onToken) onToken(visibleChunk);
+    });
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      resetInactivity();
+
+      buf += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed?.error) {
+            throw Object.assign(new Error(String(parsed.error)), { code: "OLLAMA_STREAM_ERROR" });
+          }
+          // Track hidden thinking tokens separately (never emit to students!)
+          const thinkDelta = parsed?.message?.thinking || "";
+          if (thinkDelta) {
+            if (!firstChunkMs) {
+              firstChunkMs = Date.now() - startedInfer;
+              if (firstTokenTimer) {
+                clearTimeout(firstTokenTimer);
+                firstTokenTimer = null;
+              }
+              if (onStage) onStage("reasoning");
+            }
+            thinkingChars += thinkDelta.length;
+          }
+          const delta = parsed?.message?.content || "";
+          if (delta) {
+            if (!firstChunkMs) {
+              firstChunkMs = Date.now() - startedInfer;
+              if (firstTokenTimer) {
+                clearTimeout(firstTokenTimer);
+                firstTokenTimer = null;
+              }
+            }
+            filter.push(delta);
+          }
+          if (parsed.done) {
+            outputTokens = Number(parsed.eval_count || 0);
+            inputTokens = Number(parsed.prompt_eval_count || 0);
+            evalDurationNs = Number(parsed.eval_duration || 0);
+            loadDurationMs = Math.round(Number(parsed.load_duration || 0) / 1e6);
+            promptEvalDurationMs = Math.round(Number(parsed.prompt_eval_duration || 0) / 1e6);
+          }
+        } catch (parseErr) {
+          if (parseErr?.code === "OLLAMA_STREAM_ERROR") throw parseErr;
+          // ignore partial JSON chunk
+        }
+      }
+    }
+
+    const finalText = stripThinkBlocks(filter.flush());
+    const totalMs = Date.now() - startedInfer;
+    const tokPerSec =
+      evalDurationNs > 0
+        ? Number(((outputTokens * 1e9) / evalDurationNs).toFixed(2))
+        : totalMs > 0 && outputTokens > 0
+          ? Number(((outputTokens * 1000) / totalMs).toFixed(2))
+          : 0;
+
+    return {
+      ok: true,
+      provider: "ollama",
+      model,
+      text: finalText,
+      inputTokens,
+      outputTokens,
+      thinkingChars,
+      loadDurationMs,
+      promptEvalDurationMs,
+      ttftMs: ttftMs || firstChunkMs || totalMs,
+      latencyMs: totalMs,
+      tokensPerSec: tokPerSec,
+      costUsd: 0,
+      emittedVisibleChars,
+    };
+  } catch (err) {
+    if (abortReason === "cancelled" || err?.code === "CANCELLED") {
+      throw Object.assign(new Error("Generation stopped"), { code: "CANCELLED", emittedVisibleChars });
+    }
+    if (abortReason === "connect_timeout") {
+      throw Object.assign(new Error("Local AI connection timed out while initializing"), {
+        code: "CONNECT_TIMEOUT",
+        retryable: emittedVisibleChars === 0,
+        emittedVisibleChars,
+      });
+    }
+    if (abortReason === "first_token_timeout") {
+      throw Object.assign(new Error("Local AI model took too long to produce the first token"), {
+        code: "FIRST_TOKEN_TIMEOUT",
+        retryable: emittedVisibleChars === 0,
+        emittedVisibleChars,
+      });
+    }
+    if (abortReason === "stream_inactivity_timeout") {
+      throw Object.assign(new Error("Local AI stream paused unexpectedly"), {
+        code: "STREAM_INACTIVITY_TIMEOUT",
+        retryable: emittedVisibleChars === 0,
+        emittedVisibleChars,
+      });
+    }
+    if (abortReason === "total_timeout") {
+      throw Object.assign(new Error("Local AI exceeded maximum generation time"), {
+        code: "TOTAL_TIMEOUT",
+        retryable: false,
+        emittedVisibleChars,
+      });
+    }
+    if (err?.code) {
+      throw Object.assign(err, { emittedVisibleChars });
+    }
+    throw Object.assign(new Error(err?.message || "Local AI service unreachable"), {
+      code: "OLLAMA_UNREACHABLE",
+      retryable: emittedVisibleChars === 0,
+      emittedVisibleChars,
+    });
+  } finally {
+    if (connectTimer) clearTimeout(connectTimer);
+    if (firstTokenTimer) clearTimeout(firstTokenTimer);
+    if (inactivityTimer) clearTimeout(inactivityTimer);
+    clearTimeout(totalTimer);
+    queueCtrl.signal.removeEventListener("abort", onQueueAbort);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExtAbort);
+  }
+}
+
 export async function generateWithOllama({
   requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   model,
   messages,
   images,
   numCtx = 4096,
-  maxTokens = 1024,
+  maxTokens = 2048,
   temperature = 0.25,
-  timeoutMs = 90000,
-  keepAlive = "5m",
+  timeoutMs = null,
+  keepAlive = null,
   onToken = null,
+  onStage = null,
   externalSignal = null,
-  think = false,
+  think = "auto",
+  maxRetries = 1,
 }) {
+  const env = getAiEnvConfig();
+  const effectiveKeepAlive = keepAlive || env.keepAlive;
+  const timeouts = {
+    connectTimeoutMs: env.timeouts.connectTimeoutMs,
+    modelInitTimeoutMs: env.timeouts.modelInitTimeoutMs,
+    firstTokenTimeoutMs: env.timeouts.firstTokenTimeoutMs,
+    streamInactivityTimeoutMs: env.timeouts.streamInactivityTimeoutMs,
+    totalTimeoutMs: timeoutMs ? Math.max(60000, Number(timeoutMs)) : env.timeouts.totalTimeoutMs,
+  };
+
   const startedQueue = Date.now();
 
   return inferenceQueue.enqueue(requestId, async (queueCtrl) => {
+    // Resolve installed model & live VRAM state before running
+    const resolved = await resolveInstalledOllamaModel(model);
+    if (!resolved.reachable) {
+      throw Object.assign(new Error("Local Ollama service is not reachable at 127.0.0.1:11434"), {
+        code: "OLLAMA_UNREACHABLE",
+      });
+    }
+    if (!resolved.model) {
+      throw Object.assign(new Error("No local Ollama language model is installed yet."), {
+        code: "MODEL_NOT_INSTALLED",
+      });
+    }
+
+    const activeTargetModel = resolved.model;
+    const isModelLoaded = resolved.loaded;
+    // qwen3:4b (non-instruct tag) uses Thinking-2507 weights whose template requires think:true to avoid leaking raw monologue.
+    // Dedicated -instruct tags (qwen3:4b-instruct-2507-q4_K_M) and qwen3:0.6b run cleanly without thinking overhead.
+    const isThinkingOnlyQwen = /^qwen3:4b$/i.test(activeTargetModel) || /thinking/i.test(activeTargetModel);
+    const effectiveThink =
+      think === "auto"
+        ? isThinkingOnlyQwen
+          ? true
+          : /instruct/i.test(activeTargetModel)
+            ? undefined
+            : false
+        : think;
+    const effectiveMaxTokens = isThinkingOnlyQwen ? Math.max(maxTokens, 3600) : maxTokens;
+
     // Sequential VRAM protection: if switching models (e.g. text <-> vision), unload previous first!
-    if (inferenceQueue.activeModel && inferenceQueue.activeModel !== model) {
+    if (inferenceQueue.activeModel && inferenceQueue.activeModel !== activeTargetModel) {
+      if (onStage) onStage("preparing_model");
       await unloadOllamaModel(inferenceQueue.activeModel);
     }
 
-    const combinedCtrl = new AbortController();
-    const abortWith = (reason) => {
-      if (!combinedCtrl.signal.aborted) combinedCtrl.abort(reason);
-    };
-    const onQueueAbort = () => abortWith("cancelled");
-    const onExtAbort = () => abortWith("cancelled");
-    queueCtrl.signal.addEventListener("abort", onQueueAbort, { once: true });
-    if (externalSignal) {
-      if (externalSignal.aborted) abortWith("cancelled");
-      else externalSignal.addEventListener("abort", onExtAbort, { once: true });
-    }
-    const timer = setTimeout(() => abortWith("timeout"), timeoutMs);
-
-    const startedInfer = Date.now();
-    let ttftMs = 0;
-    let outputTokens = 0;
-    let inputTokens = 0;
-    let evalDurationNs = 0;
-
-    try {
-      const formattedMessages = messages.map((m, idx) => {
-        if (images && images.length > 0 && idx === messages.length - 1 && m.role === "user") {
-          return { ...m, images };
-        }
-        return m;
-      });
-
-      const body = {
-        model,
-        messages: formattedMessages,
-        stream: true,
-        think,
-        keep_alive: keepAlive,
-        options: {
-          num_ctx: numCtx,
-          num_predict: maxTokens,
+    let attempt = 0;
+    let lastErr = null;
+    while (attempt <= maxRetries) {
+      try {
+        const res = await runSingleOllamaAttempt({
+          model: activeTargetModel,
+          messages,
+          images,
+          numCtx,
+          maxTokens: effectiveMaxTokens,
           temperature,
-          top_p: 0.9,
-          repeat_penalty: 1.08,
-        },
-      };
-
-      const res = await fetch(`${OLLAMA_HOST}/api/chat`, {
-        method: "POST",
-        signal: combinedCtrl.signal,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      if (!res.ok) {
-        const errText = await res.text().catch(() => "");
-        if (/out of memory|cuda|vram/i.test(errText)) {
-          // Graceful OOM retry on CPU-only with smaller context
-          await unloadOllamaModel(model);
-          throw Object.assign(new Error("GPU memory limit reached"), { code: "OOM", detail: errText.slice(0, 200) });
+          keepAlive: effectiveKeepAlive,
+          think: effectiveThink,
+          timeouts,
+          isModelLoaded: attempt === 0 ? isModelLoaded : false,
+          queueCtrl,
+          externalSignal,
+          onToken,
+          onStage,
+        });
+        return {
+          ...res,
+          queueWaitMs: Math.max(0, Date.now() - startedQueue - res.latencyMs),
+          retries: attempt,
+        };
+      } catch (err) {
+        lastErr = err;
+        // Never retry cancellations, OOMs, or failures after visible tokens already streamed
+        if (
+          err?.code === "CANCELLED" ||
+          err?.code === "OOM" ||
+          !err?.retryable ||
+          (err?.emittedVisibleChars || 0) > 0 ||
+          attempt >= maxRetries
+        ) {
+          throw err;
         }
-        throw Object.assign(new Error(`Ollama HTTP ${res.status}: ${errText.slice(0, 160)}`), { code: "OLLAMA_HTTP" });
+        attempt++;
+        inferenceQueue.stats.retries++;
+        await new Promise((r) => setTimeout(r, 800));
       }
-
-      inferenceQueue.activeModel = model;
-      const filter = createThinkStreamFilter((visibleChunk) => {
-        if (!ttftMs) ttftMs = Date.now() - startedInfer;
-        if (onToken) onToken(visibleChunk);
-      });
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf("\n")) !== -1) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!line) continue;
-          try {
-            const parsed = JSON.parse(line);
-            const delta = parsed?.message?.content || "";
-            if (delta) {
-              filter.push(delta);
-            }
-            if (parsed.done) {
-              outputTokens = Number(parsed.eval_count || 0);
-              inputTokens = Number(parsed.prompt_eval_count || 0);
-              evalDurationNs = Number(parsed.eval_duration || 0);
-            }
-          } catch {
-            // ignore partial JSON chunk
-          }
-        }
-      }
-
-      const finalText = stripThinkBlocks(filter.flush());
-      const totalMs = Date.now() - startedInfer;
-      const queueWaitMs = startedInfer - startedQueue;
-      const tokPerSec =
-        evalDurationNs > 0
-          ? Number(((outputTokens * 1e9) / evalDurationNs).toFixed(2))
-          : totalMs > 0 && outputTokens > 0
-            ? Number(((outputTokens * 1000) / totalMs).toFixed(2))
-            : 0;
-
-      return {
-        ok: true,
-        provider: "ollama",
-        model,
-        text: finalText,
-        inputTokens,
-        outputTokens,
-        ttftMs: ttftMs || totalMs,
-        latencyMs: totalMs,
-        queueWaitMs,
-        tokensPerSec: tokPerSec,
-        costUsd: 0,
-      };
-    } catch (err) {
-      if (combinedCtrl.signal.reason === "timeout") {
-        throw Object.assign(new Error("Local AI request timed out"), { code: "TIMEOUT" });
-      }
-      if (combinedCtrl.signal.aborted) {
-        throw Object.assign(new Error("Generation stopped"), { code: "CANCELLED" });
-      }
-      throw err;
-    } finally {
-      clearTimeout(timer);
-      queueCtrl.signal.removeEventListener("abort", onQueueAbort);
-      if (externalSignal) externalSignal.removeEventListener("abort", onExtAbort);
     }
+    throw lastErr;
   });
 }
 
@@ -479,7 +786,6 @@ export function resolveActiveProvider(dbConfig) {
     env.spendingCapUsd > 0;
 
   if (["openai", "anthropic", "gemini"].includes(configuredProvider) && !cloudAllowed) {
-    // Hard safety guard: never accidentally invoke paid cloud APIs!
     const fallbackProv = process.env.VITEST && env.aiProvider !== "ollama" ? "local-demo" : "ollama";
     return {
       mode: fallbackProv,

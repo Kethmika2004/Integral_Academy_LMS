@@ -244,6 +244,7 @@ const tutorGetActions = [
 ];
 const tutorPostActions = [
   "tutor-ask",
+  "tutor-warmup",
   "tutor-cancel",
   "tutor-thread-manage",
   "tutor-turn-feedback",

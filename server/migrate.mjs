@@ -1842,6 +1842,41 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(22)`;
       }
+      if (!(await tx`select version from academy_migration where version=23`).length) {
+        await tx.unsafe(`
+          -- Sprint 03.2: Stage-aware AI timeouts up to 300s, honest unavailable log status, qwen3:4b default & expanded A/L glossary
+          ALTER TABLE tutor_config DROP CONSTRAINT IF EXISTS tutor_config_timeout_ms_check;
+          ALTER TABLE tutor_config
+            ADD CONSTRAINT tutor_config_timeout_ms_check
+            CHECK (timeout_ms BETWEEN 1000 AND 300000);
+
+          ALTER TABLE tutor_config ALTER COLUMN timeout_ms SET DEFAULT 180000;
+          ALTER TABLE tutor_config ALTER COLUMN max_tokens SET DEFAULT 2048;
+
+          UPDATE tutor_config
+          SET timeout_ms = CASE WHEN timeout_ms < 60000 THEN 180000 ELSE timeout_ms END,
+              max_tokens = CASE WHEN max_tokens < 2048 THEN 2048 ELSE max_tokens END,
+              text_model = CASE WHEN text_model IN ('qwen3:0.6b','qwen3:4b') THEN 'qwen3:4b-instruct-2507-q4_K_M' ELSE text_model END
+          WHERE id = true;
+
+          ALTER TABLE ai_request_log DROP CONSTRAINT IF EXISTS ai_request_log_status_check;
+          ALTER TABLE ai_request_log
+            ADD CONSTRAINT ai_request_log_status_check
+            CHECK (status IN ('ok','fallback','unavailable','cancelled','timeout','error','blocked'));
+
+          INSERT INTO ai_glossary(category, term_en, term_si, singlish_aliases, symbol, explanation_en, explanation_si) VALUES
+            ('calculus', 'Continuity', 'සන්තතිකතාව', 'santhathikathawa,continuous,continuity', 'lim_{x→a} f(x) = f(a)', 'Unbroken behaviour of a function at a point where limit equals value.', 'ලක්ෂ්‍යයකදී සීමාව ශ්‍රිත අගයට සමාන වීමෙන් ලැබෙන නොකැඩුණු ස්වභාවය.'),
+            ('calculus', 'Differentiability', 'අවකල්‍යතාව', 'awakalyathawa,differentiable', 'f''(a)', 'Existence of a unique finite tangent gradient at a point.', 'ලක්ෂ්‍යයකදී අනන්‍ය ස්පර්ශක අනුක්‍රමණයක් පැවතීම.'),
+            ('algebra', 'Inequality', 'අසමානතාව', 'asamanathawa,inequality,interval', 'a < x < b', 'Order relation between expressions; multiplying by a negative reverses direction.', 'ප්‍රකාශන දෙකක් අතර විශාල-කුඩා සම්බන්ධතාව; ඍණ සංඛ්‍යාවකින් ගුණ කිරීමේදී ලකුණ මාරු වේ.'),
+            ('calculus', 'Symmetry Substitution', 'සමමිතික ආදේශය', 'samamithika adeshaya,kings property,symmetry', 'u = a + b - x', 'Definite integral substitution exploiting symmetry of limits.', 'නිශ්චිත අනුකලයක සීමාවන්ගේ සමමිතිය භාවිත කරන ආදේශය.'),
+            ('algebra', 'Polynomial Division', 'බහුපද බෙදීම', 'bahupada bedima,polynomial division', 'P(x) = Q(x)D(x) + R(x)', 'Expressing an improper rational function as quotient plus remainder.', 'අනුචිත පරිමේය ශ්‍රිතයක් ලබ්ධිය සහ ශේෂය ලෙස ප්‍රකාශ කිරීම.'),
+            ('mechanics', 'Vertical Circle', 'සිරස් වෘත්ත චලිතය', 'siras wruththa chalithaya,vertical circle,slack', 'T + mg cosθ = mv²/a', 'Circular motion under gravity where string slackens when tension T = 0.', 'ගුරුත්වය යටතේ සිරස් වෘත්තයක චලිතය; ආතතිය T = 0 විට තන්තුව ලිහිල් වේ.'),
+            ('algebra', 'Counterexample', 'ප්‍රතිඋදාහරණය', 'prathiudaharanaya,counterexample', 'f(x) = |x|', 'Single valid example disproving a false universal mathematical claim.', 'වැරදි සාධාරණ ගණිත ප්‍රකාශයක් බිඳ දැමීමට භාවිත කරන වලංගු උදාහරණය.'),
+            ('trigonometry', 'Double-Angle Identity', 'ද්විගුණ කෝණ සර්වසාම්‍යය', 'dwiguna kona,double angle', 'sin(2θ) = 2 sinθ cosθ', 'Identity relating trigonometric functions of 2θ to those of θ.', '2θ කෝණයේ ත්‍රිකෝණමිතික ශ්‍රිත θ හි ශ්‍රිතවලට සම්බන්ධ කරන සර්වසාම්‍යය.')
+          ON CONFLICT (term_en) DO NOTHING;
+        `);
+        await tx`insert into academy_migration(version) values(23)`;
+      }
     });
   } finally {
     await sql.end();
