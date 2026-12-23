@@ -6,6 +6,7 @@ import { Problem, requireValue, text } from "./accounts.mjs";
 import {
   TEACHING_MODES,
   buildIntegralAiSystemPrompt,
+  detectConversationIntent,
   detectPromptLanguage,
   findRelevantGlossaryTerms,
   normalizeTeachingMode,
@@ -24,6 +25,7 @@ import {
   inferenceQueue,
   resolveActiveProvider,
   unloadOllamaModel,
+  warmUpOllamaModel,
 } from "./ai-provider.mjs";
 import {
   extractPdfPages,
@@ -231,6 +233,10 @@ export async function executeIntegralAiTurn({
   const teachingMode = normalizeTeachingMode(body.teaching_mode || body.action || "explain_simply");
   const prefLang = ["auto", "en", "si", "singlish", "both"].includes(body.language) ? body.language : "auto";
   const langInfo = detectPromptLanguage(prompt, prefLang);
+  const intent = detectConversationIntent(prompt);
+  const emitStage = (stage, labelEn, labelSi) => {
+    if (onEvent) onEvent("stage", { stage, label_en: labelEn, label_si: labelSi });
+  };
   const postId = body.post_id ? posId(body.post_id) : null;
   const dailyQuestionId = body.daily_question_id ? posId(body.daily_question_id) : null;
   const attachmentId = body.attachment_id ? posId(body.attachment_id) : null;
@@ -363,6 +369,7 @@ export async function executeIntegralAiTurn({
   }
 
   // Parallel pre-inference pipeline: RAG (strictly access-controlled), SymPy verification, Glossary, Memory, History
+  emitStage("understanding", "Understanding your question...", "ඔබගේ ගැටලුව හඳුනා ගනිමින්...");
   const combinedQuery = [
     prompt,
     attachmentContext?.confirmed_text || attachmentContext?.ocr_latex || "",
@@ -372,11 +379,22 @@ export async function executeIntegralAiTurn({
     .filter(Boolean)
     .join(" ");
 
+  const shouldCheckMath =
+    cfg?.math_verify_enabled !== false &&
+    teachingMode !== "check_working" &&
+    intent !== "greeting" &&
+    intent !== "study_guidance" &&
+    intent !== "false_premise";
+
+  if (shouldCheckMath || teachingMode === "check_working") {
+    emitStage("checking_math", "Checking the mathematics...", "ගණිතමය පියවර පරීක්ෂා කරමින්...");
+  }
+
   const [ragChunks, verifiedMath, workingCheck, glossaryTerms, studentMemory, historyMsgs] = await Promise.all([
-    cfg?.rag_enabled !== false
+    cfg?.rag_enabled !== false && intent !== "greeting" && intent !== "study_guidance"
       ? retrieveAuthorizedRagChunks(sql, user, combinedQuery, isSourceAllowedFn, 3)
       : Promise.resolve([]),
-    cfg?.math_verify_enabled !== false && teachingMode !== "check_working"
+    shouldCheckMath
       ? computeVerifiedMath(combinedQuery)
       : Promise.resolve({ ok: false, verification_status: "explanation_only" }),
     teachingMode === "check_working"
@@ -384,7 +402,7 @@ export async function executeIntegralAiTurn({
       : Promise.resolve(null),
     findRelevantGlossaryTerms(sql, combinedQuery, 6),
     isTemporary ? Promise.resolve({ personalization_enabled: false }) : loadStudentAiMemory(sql, user),
-    threadId ? loadThreadHistoryMessages(sql, threadId, 10) : Promise.resolve([]),
+    threadId ? loadThreadHistoryMessages(sql, threadId, 12) : Promise.resolve([]),
   ]);
 
   const diagram = buildInteractiveGraphForPrompt(combinedQuery, teachingMode, langInfo.responseLang, effectiveHintOnly);
@@ -419,6 +437,7 @@ export async function executeIntegralAiTurn({
   const systemPrompt = buildIntegralAiSystemPrompt({
     teachingMode,
     responseLang: langInfo.responseLang,
+    intent,
     hintOnly: effectiveHintOnly,
     dailyChallengeGuard: integrityGuard.guarded,
     verifiedMath: effectiveHintOnly ? null : verifiedMath,
@@ -449,25 +468,41 @@ export async function executeIntegralAiTurn({
     { role: "user", content: userTurnContent },
   ];
 
-  // Attempt REAL local Ollama inference when configured (never fakes conversational AI silently!)
+  // LEVEL 1 — Genuine local Ollama inference (never substitutes unrelated hardcoded demo answers!)
+  let unavailableRecovery = false;
   if (activeProv.provider === "ollama") {
     try {
+      const stageLabels = {
+        connecting: ["Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."],
+        preparing_model: ["Preparing the AI model...", "AI ආකෘතිය සූදානම් කරමින්..."],
+        reasoning: ["Checking the mathematics...", "ගණිතමය පියවර සකස් කරමින්..."],
+        generating: ["Generating your explanation...", "ඔබගේ පැහැදිලි කිරීම සකස් කරමින්..."],
+      };
+      const configuredMaxTokens = Math.min(4096, Math.max(2560, Number(cfg?.max_tokens || 3072)));
+      const effectiveTotalTimeout = Math.max(180000, Number(cfg?.timeout_ms || 300000));
       const result = await generateWithOllama({
         requestId,
         model: activeProv.model,
         messages,
-        numCtx: Number(cfg?.num_ctx || 4096),
-        maxTokens: Number(cfg?.max_tokens || 1024),
-        temperature: teachingMode === "step_by_step" || teachingMode === "exam_mode" ? 0.15 : 0.3,
-        timeoutMs: Math.max(30000, Number(cfg?.timeout_ms || 90000)),
+        numCtx: Math.max(4096, Number(cfg?.num_ctx || 4096)),
+        maxTokens: intent === "greeting" ? 320 : configuredMaxTokens,
+        temperature: teachingMode === "step_by_step" || teachingMode === "exam_mode" ? 0.15 : 0.28,
+        timeoutMs: effectiveTotalTimeout,
+        onStage: (st) => {
+          const pair = stageLabels[st];
+          if (pair) emitStage(st, pair[0], pair[1]);
+        },
         onToken: (chunk) => {
           if (onEvent) onEvent("token", { token: chunk });
         },
         externalSignal: signal,
-        think: false,
+        think: "auto",
       });
 
       finalContent = redactIfLeaksAnswer(result.text, integrityGuard);
+      if (!finalContent.trim()) {
+        throw Object.assign(new Error("Empty model response"), { code: "EMPTY_RESPONSE" });
+      }
       providerMode = "ollama-local";
       modelUsed = result.model;
       ttftMs = result.ttftMs;
@@ -480,34 +515,43 @@ export async function executeIntegralAiTurn({
         logStatus = "cancelled";
         throw err;
       }
-      logStatus = err?.code === "TIMEOUT" ? "timeout" : "fallback";
-      providerMode = "math-engine-fallback";
-      modelUsed = "sympy-deterministic";
+      logStatus = String(errorCode).includes("TIMEOUT") ? "timeout" : "unavailable";
 
-      // Honest, transparent availability notice + verified math fallback if available
-      const fallbackNotice =
-        langInfo.responseLang === "si"
-          ? `> **සටහන:** දේශීය Ollama AI සේවාව දැනට ලබාගත නොහැක (${errorCode}). පහත දැක්වෙන්නේ ස්ථිර ගණිත සත්‍යාපන පද්ධතියේ පිළිතුරයි.\n\n`
-          : `> **Notice:** Local Ollama model (${activeProv.model}) is temporarily unavailable (${errorCode}). Showing deterministic mathematical verification fallback.\n\n`;
-
+      // Strict 4-Level Recovery Hierarchy (NEVER returns unrelated velocity-time or static demos!)
+      // LEVEL 2: Verified deterministic calculation on the student's ACTUAL submitted expression
       if (verifiedMath?.ok && !effectiveHintOnly) {
-        finalContent = `${fallbackNotice}**Verified Mathematical Result (${verifiedMath.op}):**\n$$${verifiedMath.result_latex || verifiedMath.result_str}$$\n\nMethod: \`${verifiedMath.verification_method || "SymPy symbolic engine"}\`.`;
+        providerMode = "math-engine-fallback";
+        modelUsed = "sympy-deterministic";
+        const exprLine = verifiedMath.extracted_task?.expr
+          ? `For your submitted expression (${verifiedMath.extracted_task.expr}):\n\n`
+          : "";
+        finalContent =
+          langInfo.responseLang === "si"
+            ? `Integral AI හි සම්පූර්ණ පැහැදිලි කිරීමේ ආකෘතිය දැනට තාවකාලිකව ලබාගත නොහැක. නමුත් ඔබගේ ප්‍රකාශනය සඳහා ස්ථිර ගණිත පරීක්ෂාවෙන් ලැබුණු නිවැරදි අගය මෙසේය:\n\n$$${verifiedMath.result_latex || verifiedMath.result_str}$$\n\nසම්පූර්ණ පියවරෙන් පියවර පැහැදිලි කිරීමක් සඳහා මොහොතකින් නැවත උත්සාහ කරන්න.`
+            : `Integral AI's full explanation model is temporarily unavailable, so here is the exact verified result for your submitted problem:\n\n${exprLine}$$${verifiedMath.result_latex || verifiedMath.result_str}$$\n\nPlease try again in a moment for the full step-by-step explanation.`;
+      } else if (ragChunks.length > 0 && Number(ragChunks[0]?.score || 0) >= 8) {
+        // LEVEL 3: Directly relevant authorized Academy course material
+        providerMode = "rag-fallback";
+        modelUsed = "authorized-notes";
+        const top = ragChunks[0];
+        finalContent =
+          langInfo.responseLang === "si"
+            ? `Integral AI හි පැහැදිලි කිරීමේ ආකෘතිය දැනට තාවකාලිකව ලබාගත නොහැක. ඔබගේ ගැටලුවට අදාළ අනුමත පාඩම් සටහන (${top.title}):\n\n${top.excerpt}\n\nසම්පූර්ණ පැහැදිලි කිරීමක් සඳහා නැවත උත්සාහ කරන්න.`
+            : `Integral AI's explanation model is temporarily unavailable. Here is the most relevant excerpt from your authorized course notes (**${top.title}**):\n\n${top.excerpt}\n\nPlease try again in a moment for a full explanation.`;
       } else {
-        const det = deterministicFallbackFn({
-          action: teachingMode,
-          prompt,
-          language: langInfo.responseLang === "singlish" ? "en" : langInfo.responseLang,
-          contextKey,
-          postContext,
-          hintOnly: effectiveHintOnly,
-          citations: ragChunks,
-        });
-        finalContent = `${fallbackNotice}${det.content}`;
+        // LEVEL 4: Honest temporary-unavailability response with Retry / Copy / Edit recovery
+        unavailableRecovery = true;
+        providerMode = "unavailable";
+        modelUsed = "none";
+        finalContent =
+          langInfo.responseLang === "si"
+            ? "Integral AI හට දැනට මෙම පිළිතුර සම්පූර්ණ කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න."
+            : "Integral AI couldn't complete this response right now. Please try again.";
       }
       if (onEvent) onEvent("token", { token: finalContent });
     }
   } else {
-    // Explicit local-demo mode (used by legacy Vitest suites)
+    // Explicit local-demo mode (used ONLY by isolated Vitest suites, never on Ollama failure)
     const det = deterministicFallbackFn({
       action: body.action || teachingMode,
       prompt,
@@ -619,6 +663,8 @@ export async function executeIntegralAiTurn({
       provider_mode: providerMode,
       model_used: modelUsed,
       hint_only_applied: effectiveHintOnly,
+      unavailable: unavailableRecovery,
+      original_prompt: unavailableRecovery ? prompt : undefined,
       latency_ms: totalLatencyMs,
       ttft_ms: ttftMs,
       tokens_per_sec: tokPerSec,
@@ -708,6 +754,17 @@ export async function serveTutorAttachment(sql, idRaw, user, cacheHeaders) {
 // Extended Sprint 03 Integral AI actions (student + 10-tab Admin Control Centre)
 export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn }) {
   const isAdmin = ["owner", "admin"].includes(user.role);
+
+  // 1b. Non-blocking model warm-up when student opens Integral AI
+  if (action === "tutor-warmup") {
+    const [cfg] = await sql`select provider, text_model, num_ctx from tutor_config where id = true`;
+    const activeProv = resolveActiveProvider(cfg);
+    if (activeProv.provider === "ollama" && !process.env.VITEST) {
+      void warmUpOllamaModel(activeProv.model, { numCtx: Number(cfg?.num_ctx || 4096) });
+      return { ok: true, warming: true, model: activeProv.model };
+    }
+    return { ok: true, warming: false };
+  }
 
   // 1. Cancel active inference request (Stop Generating)
   if (action === "tutor-cancel") {
@@ -1179,9 +1236,9 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
     const visionModel = typeof b.vision_model === "string" && b.vision_model.trim() ? b.vision_model.trim().slice(0, 80) : "gemma3:4b";
     const maxConcurrency = Math.min(4, Math.max(1, Number(b.max_concurrency || 1) || 1));
     const numCtx = Math.min(16384, Math.max(1024, Number(b.num_ctx || 4096) || 4096));
-    const maxTokens = Math.min(4096, Math.max(128, Number(b.max_tokens || 1024) || 1024));
+    const maxTokens = Math.min(4096, Math.max(256, Number(b.max_tokens || 2048) || 2048));
     const dailyLimit = Math.min(500, Math.max(1, Number(b.per_student_daily_limit || 60) || 60));
-    const timeoutMs = Math.min(180000, Math.max(5000, Number(b.timeout_ms || 90000) || 90000));
+    const timeoutMs = Math.min(300000, Math.max(30000, Number(b.timeout_ms || 180000) || 180000));
     const hintOnlyGlobal = Boolean(b.hint_only_global);
     const maintenanceMode = Boolean(b.maintenance_mode);
     const mathVerifyEnabled = b.math_verify_enabled !== false;

@@ -1141,6 +1141,8 @@ export type TutorTurn = {
   citations: TutorCitation[];
   provider_mode: string;
   hint_only_applied: boolean;
+  unavailable?: boolean;
+  original_prompt?: string;
   created: string;
 };
 
@@ -1340,6 +1342,7 @@ export async function streamTutor(
   body: Record<string, unknown>,
   handlers: {
     onMeta?: (data: Record<string, unknown>) => void;
+    onStage?: (stage: { stage: string; label_en: string; label_si: string }) => void;
     onCitations?: (citations: TutorCitation[]) => void;
     onDiagram?: (diagram: TutorDiagramData) => void;
     onVerification?: (data: Record<string, unknown>) => void;
@@ -1383,6 +1386,7 @@ export async function streamTutor(
       try {
         const parsed = JSON.parse(dataStr);
         if (evt === "meta") handlers.onMeta?.(parsed);
+        else if (evt === "stage") handlers.onStage?.(parsed);
         else if (evt === "citations") handlers.onCitations?.(parsed.citations || []);
         else if (evt === "diagram") handlers.onDiagram?.(parsed.diagram);
         else if (evt === "verification") handlers.onVerification?.(parsed);

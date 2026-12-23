@@ -494,7 +494,25 @@ export function buildDeterministicTutorReply({
     }
   }
 
-  // 8. Core Velocity–Time Challenge: v(t) = 2 - t on 0 <= t <= 4 (and general fallback for velocity challenge)
+  // 8. Core Velocity–Time Challenge: v(t) = 2 - t on 0 <= t <= 4
+  // STRICT RELEVANCE GUARD: NEVER return this velocity-time demo answer for unrelated questions!
+  const isVelocityContext =
+    String(contextKey || "") === "velocity-challenge" ||
+    /v\s*\(\s*t\s*\)|2\s*[-−]\s*t|velocity|displacement|signed area|total distance|kinematics|ප්‍රවේග|විස්ථාපන|වර්ගඵල|why.*2\s*s|2\s*seconds|show me on the graph|show full solution|shortest valid exam method|කෙටි සටහනක්|generate practice questions|අවසාන පිළිතුර කියන්න/i.test(
+      `${lower} ${postContext?.title || ""} ${postContext?.body || ""}`,
+    );
+
+  if (!isVelocityContext) {
+    return {
+      content: si
+        ? "Integral AI හට දැනට මෙම පිළිතුර සම්පූර්ණ කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න."
+        : "Integral AI couldn't complete this response right now. Please try again.",
+      diagram: null,
+      verification: { auto_verified: false, unavailable: true },
+      hint_only_applied: hintOnly,
+    };
+  }
+
   const velCheck = verifyVelocityChallenge();
 
   // "Why isn't it 2 seconds?" / misconception check (allowed even in hint-only mode; does NOT spoil 4 seconds!)
@@ -931,6 +949,7 @@ export async function tutorAction(sql, action, b, user) {
 
   if (
     [
+      "tutor-warmup",
       "tutor-cancel",
       "tutor-thread-manage",
       "tutor-turn-feedback",

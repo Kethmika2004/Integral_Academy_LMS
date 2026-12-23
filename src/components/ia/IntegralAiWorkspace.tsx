@@ -241,9 +241,14 @@ function WorkingStepsCard({ steps, lang }: { steps: WorkingStepVerdict[]; lang: 
   );
 }
 
-function ThinkingIndicator({ lang }: { lang: "en" | "si" }) {
+function ThinkingIndicator({ lang, stageLabel }: { lang: "en" | "si"; stageLabel?: string }) {
   return (
-    <div className="inline-flex items-center gap-2.5 text-xs font-medium text-muted-foreground">
+    <div
+      className="inline-flex items-center gap-2.5 text-xs font-medium text-muted-foreground"
+      role="status"
+      aria-live="polite"
+      data-testid="integral-ai-stage"
+    >
       <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/12 font-serif text-sm font-bold text-primary">
         ∫
       </span>
@@ -252,7 +257,7 @@ function ThinkingIndicator({ lang }: { lang: "en" | "si" }) {
         <span className="ia-dot-2 h-1.5 w-1.5 rounded-full bg-sky-500" />
         <span className="ia-dot-3 h-1.5 w-1.5 rounded-full bg-amber-500" />
       </span>
-      <span>{lang === "si" ? "පිළිතුර සකසමින්..." : "Thinking..."}</span>
+      <span>{stageLabel || (lang === "si" ? "පිළිතුර සකසමින්..." : "Connecting to Integral AI...")}</span>
     </div>
   );
 }
@@ -280,6 +285,8 @@ export function IntegralAiWorkspace({
 }: IntegralAiWorkspaceProps) {
   const w = useWords();
   const explain = useError();
+  const explainRef = useRef(explain);
+  explainRef.current = explain;
   const { lang } = usePrefs();
 
   const [threadsData, setThreadsData] = useState<TutorThreadsData | null>(null);
@@ -296,6 +303,7 @@ export function IntegralAiWorkspace({
 
   const [input, setInput] = useState(() => initialPrompt || loadAiDraft());
   const [busy, setBusy] = useState(false);
+  const [stageLabel, setStageLabel] = useState("");
   const [streamingText, setStreamingText] = useState("");
   const [streamingDiagram, setStreamingDiagram] = useState<TutorDiagramData | null>(null);
   const [streamingCitations, setStreamingCitations] = useState<TutorCitation[]>([]);
@@ -425,13 +433,13 @@ export function IntegralAiWorkspace({
           pendingScrollTopRef.current = restoreScrollTop;
         }
       } catch (e) {
-        setError(explain(e));
+        setError(explainRef.current(e));
       }
     },
-    [explain],
+    [],
   );
 
-  // Restore seamless handoff state when switching between Compact Floating <-> Expanded /integral-ai
+  // Restore seamless handoff state and load initial workspace data ONCE on mount (never loop on re-renders)
   useEffect(() => {
     if (!handoffAppliedRef.current) {
       handoffAppliedRef.current = true;
@@ -459,9 +467,11 @@ export function IntegralAiWorkspace({
       } else if (initialThreadId) {
         void openThread(initialThreadId);
       }
+      void loadThreads();
+      void loadMemory();
+      // Non-blocking warm-up so local Ollama model is loaded in VRAM before the first question is sent
+      void call("tutor-warmup", {}).catch(() => {});
     }
-    void loadThreads();
-    void loadMemory();
   }, [initialThreadId, loadThreads, loadMemory, openThread]);
 
   useEffect(() => {
@@ -583,6 +593,7 @@ export function IntegralAiWorkspace({
     setPlusMenuOpen(false);
     setSettingsOpen(false);
     setBusy(true);
+    setStageLabel(w("Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."));
     setStreamingText("");
     setStreamingDiagram(null);
     setStreamingCitations([]);
@@ -642,6 +653,9 @@ export function IntegralAiWorkspace({
               setIntegrityBanner(lang === "si" ? guard.message_si || guard.message_en || "" : guard.message_en || "");
             }
           },
+          onStage: (st) => {
+            setStageLabel(lang === "si" ? st.label_si || st.label_en : st.label_en);
+          },
           onCitations: (c) => setStreamingCitations(c),
           onDiagram: (d) => setStreamingDiagram(d),
           onVerification: (v) => {
@@ -677,6 +691,7 @@ export function IntegralAiWorkspace({
     } finally {
       abortRef.current = null;
       setActiveRequestId(null);
+      setStageLabel("");
       setBusy(false);
     }
   };
@@ -1592,6 +1607,64 @@ export function IntegralAiWorkspace({
                           <RichTex text={cleanStudentResponseText(turn.content)} />
                         </div>
 
+                        {(turn.unavailable || turn.provider_mode === "unavailable") && (
+                          <div
+                            data-testid="integral-ai-recovery-actions"
+                            className="mt-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/8 px-3 py-2 text-xs"
+                          >
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                const prevStudent = turns
+                                  .slice(0, idx)
+                                  .reverse()
+                                  .find((t) => t.role === "student");
+                                const retryPrompt = turn.original_prompt || prevStudent?.content || "";
+                                if (retryPrompt) void sendPrompt(retryPrompt, turn.teaching_mode || teachingMode);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              {w("Retry", "නැවත උත්සාහ කරන්න")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const prevStudent = turns
+                                  .slice(0, idx)
+                                  .reverse()
+                                  .find((t) => t.role === "student");
+                                const q = turn.original_prompt || prevStudent?.content || "";
+                                if (q) void handleCopy(turn.id, q);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 font-medium text-foreground hover:bg-muted"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                              {w("Copy question", "ගැටලුව පිටපත්")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const prevStudent = turns
+                                  .slice(0, idx)
+                                  .reverse()
+                                  .find((t) => t.role === "student");
+                                const q = turn.original_prompt || prevStudent?.content || "";
+                                if (q) {
+                                  setInput(q);
+                                  saveAiDraft(q);
+                                  inputRef.current?.focus({ preventScroll: true });
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 font-medium text-foreground hover:bg-muted"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              {w("Edit question", "ගැටලුව සංස්කරණය")}
+                            </button>
+                          </div>
+                        )}
+
                         {turn.diagram && <TutorDiagram diagram={turn.diagram} />}
 
                         {turn.citations && turn.citations.length > 0 && (
@@ -1693,13 +1766,13 @@ export function IntegralAiWorkspace({
                   </div>
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-center gap-2">
-                      <ThinkingIndicator lang={lang} />
+                      <ThinkingIndicator lang={lang} stageLabel={stageLabel} />
                       <VerificationBadge status={streamingVerification} lang={lang} />
                     </div>
                     {streamingSteps.length > 0 && <WorkingStepsCard steps={streamingSteps} lang={lang} />}
                     {streamingText && (
-                      <div className="ia-ai-msg-body whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">
-                        {cleanStudentResponseText(streamingText)}
+                      <div className="ia-ai-msg-body prose prose-sm max-w-none text-[14px] leading-relaxed text-foreground dark:prose-invert">
+                        <RichTex text={cleanStudentResponseText(streamingText)} />
                       </div>
                     )}
                     {streamingDiagram && <TutorDiagram diagram={streamingDiagram} />}
