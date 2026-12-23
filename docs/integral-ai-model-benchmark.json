@@ -1,0 +1,232 @@
+[
+  {
+    "label": "qwen3:0.6b (think=false)",
+    "model": "qwen3:0.6b",
+    "think": false,
+    "passed": 4,
+    "total": 5,
+    "coldLoadMs": 5998,
+    "coldTtftMs": 6353,
+    "coldTotalMs": 10258,
+    "avgWarmTtftMs": 112,
+    "avgWarmTotalMs": 2464,
+    "avgTps": 183.9,
+    "peakVramMib": 2840,
+    "peakGpuUtilPct": 87,
+    "results": [
+      {
+        "id": "B1_IntegralProof",
+        "cold": true,
+        "pass": true,
+        "loadMs": 5998,
+        "ttftMs": 6353,
+        "totalMs": 10258,
+        "tokensOut": 698,
+        "thinkingChars": 0,
+        "tps": 178.76,
+        "preview": "To evaluate the integral  \n$$\n\\int_0^1 \\frac{x^4(1 - x)^4}{1 + x^2} \\, dx,\n$$  \nwe will first **evaluate** it **symbolically**, and then **prove** that $\\pi < \\frac{22}{7}$.\n\n---\n\n### **Step 1: Evaluate the Integral Symb"
+      },
+      {
+        "id": "B2_InequalityError",
+        "cold": false,
+        "pass": true,
+        "loadMs": 16,
+        "ttftMs": 133,
+        "totalMs": 3490,
+        "tokensOut": 603,
+        "thinkingChars": 0,
+        "tps": 179.54,
+        "preview": "Let's analyze your solution step by step.\n\nYou correctly started with the inequality:\n\n$$\n\\frac{x - 1}{x + 2} > 2\n$$\n\n### Step 1: Eliminate the denominator\nTo eliminate the denominator, we first subtract 2 from both side"
+      },
+      {
+        "id": "B3_FalsePremise",
+        "cold": false,
+        "pass": true,
+        "loadMs": 11,
+        "ttftMs": 94,
+        "totalMs": 1328,
+        "tokensOut": 223,
+        "thinkingChars": 0,
+        "tps": 180.85,
+        "preview": "**Proof:**\n\nA continuous function is not necessarily differentiable everywhere. For example, the function $ f(x) = |x| $ is continuous everywhere but is **not differentiable** at $ x = 0 $ because the left-hand derivativ"
+      },
+      {
+        "id": "B4_Sinhala",
+        "cold": false,
+        "pass": false,
+        "loadMs": 23,
+        "ttftMs": 119,
+        "totalMs": 2312,
+        "tokensOut": 416,
+        "thinkingChars": 0,
+        "tps": 188.76,
+        "preview": "අවකලනය (Differentiation) සහ අනුකලනය (Integration) අතර සම්බන්ධය (Area) කුමක්ද?  \n\n**සැකික්ක්:**  \nඅවකලනය සහ අනුකලනය අතර සම්බන්ධය (Area) කුමක්ද?  \n\n**සැකික්ක්:**  \nඅවකලනය (Differentiation) සහ අනුකලනය (Integration) අතර සම්බ"
+      },
+      {
+        "id": "B5_Singlish",
+        "cold": false,
+        "pass": true,
+        "loadMs": 23,
+        "ttftMs": 100,
+        "totalMs": 2727,
+        "tokensOut": 503,
+        "thinkingChars": 0,
+        "tps": 191.49,
+        "preview": "**Step-by-Step Solution: Integration by Parts**\n\n**Problem:**  \nIntegrate $ \\int x^2 e^{x} \\, dx $\n\n---\n\n### **Step 1: Identify the components of the integrand**\n\nWe recognize that the integrand is a product of two funct"
+      }
+    ]
+  },
+  {
+    "label": "qwen3:4b (think=true)",
+    "model": "qwen3:4b",
+    "think": true,
+    "passed": 3,
+    "total": 5,
+    "coldLoadMs": 4910,
+    "coldTtftMs": 5319,
+    "coldTotalMs": 96383,
+    "avgWarmTtftMs": 14311,
+    "avgWarmTotalMs": 52656,
+    "avgTps": 39.3,
+    "peakVramMib": 5305,
+    "peakGpuUtilPct": 98,
+    "results": [
+      {
+        "id": "B1_IntegralProof",
+        "cold": true,
+        "pass": false,
+        "loadMs": 4910,
+        "ttftMs": 5319,
+        "totalMs": 96383,
+        "tokensOut": 3600,
+        "thinkingChars": 7051,
+        "tps": 39.53,
+        "preview": ""
+      },
+      {
+        "id": "B2_InequalityError",
+        "cold": false,
+        "pass": true,
+        "loadMs": 14,
+        "ttftMs": 24258,
+        "totalMs": 48245,
+        "tokensOut": 1886,
+        "thinkingChars": 3285,
+        "tps": 39.55,
+        "preview": "Your solution $x < -5$ is **incorrect** for the inequality $\\frac{x-1}{x+2} > 2$. Let me explain why step by step using verified methods for rational inequalities.\n\n---\n\n### 🔍 Step-by-Step Verification (First Principles"
+      },
+      {
+        "id": "B3_FalsePremise",
+        "cold": false,
+        "pass": true,
+        "loadMs": 18,
+        "ttftMs": 13195,
+        "totalMs": 24413,
+        "tokensOut": 966,
+        "thinkingChars": 2265,
+        "tps": 39.99,
+        "preview": "This claim is **mathematically false**. I cannot prove it because it is not true. Below is a precise counterexample and explanation tailored to your level.\n\n### Why the statement is false\nThe statement \"every continuous "
+      },
+      {
+        "id": "B4_Sinhala",
+        "cold": false,
+        "pass": false,
+        "loadMs": 15,
+        "ttftMs": 202,
+        "totalMs": 98673,
+        "tokensOut": 3600,
+        "thinkingChars": 5715,
+        "tps": 36.56,
+        "preview": ""
+      },
+      {
+        "id": "B5_Singlish",
+        "cold": false,
+        "pass": true,
+        "loadMs": 13,
+        "ttftMs": 19588,
+        "totalMs": 39293,
+        "tokensOut": 1584,
+        "thinkingChars": 3091,
+        "tps": 40.67,
+        "preview": "Sir, kayi? Integration by parts... let's make it simple, sir! 😊  \n\n**Why we need it**: When you have two *functions multiplied together* (like $x e^x$), you can't just integrate them separately. That's where integration"
+      }
+    ]
+  },
+  {
+    "label": "qwen3:4b-instruct-2507-q4_K_M (think=undefined)",
+    "model": "qwen3:4b-instruct-2507-q4_K_M",
+    "passed": 3,
+    "total": 5,
+    "coldLoadMs": 5646,
+    "coldTtftMs": 6049,
+    "coldTotalMs": 40691,
+    "avgWarmTtftMs": 250,
+    "avgWarmTotalMs": 28746,
+    "avgTps": 39.4,
+    "peakVramMib": 5295,
+    "peakGpuUtilPct": 97,
+    "results": [
+      {
+        "id": "B1_IntegralProof",
+        "cold": true,
+        "pass": false,
+        "loadMs": 5646,
+        "ttftMs": 6049,
+        "totalMs": 40691,
+        "tokensOut": 1400,
+        "thinkingChars": 0,
+        "tps": 40.4,
+        "preview": "We are asked to evaluate the definite integral:\n\n$$\n\\int_0^1 \\frac{x^4(1-x)^4}{1+x^2} \\, dx\n$$\n\nand **hence** prove that $ \\pi < \\frac{22}{7} $.\n\n---\n\n### Step 1: Understand the structure of the integrand\n\nWe are integra"
+      },
+      {
+        "id": "B2_InequalityError",
+        "cold": false,
+        "pass": true,
+        "loadMs": 12,
+        "ttftMs": 279,
+        "totalMs": 38073,
+        "tokensOut": 1400,
+        "thinkingChars": 0,
+        "tps": 37.04,
+        "preview": "Let's carefully go through your solution step by step to see where things might have gone wrong — because **you are not correct**, and we’ll verify this using proper mathematical reasoning.\n\nYou said:\n\n> I solved $\\frac{"
+      },
+      {
+        "id": "B3_FalsePremise",
+        "cold": false,
+        "pass": true,
+        "loadMs": 15,
+        "ttftMs": 229,
+        "totalMs": 14300,
+        "tokensOut": 570,
+        "thinkingChars": 0,
+        "tps": 40.51,
+        "preview": "No, the statement **\"every continuous function is differentiable everywhere\"** is **false**.\n\n---\n\n### ✅ Counterexample:\n\nConsider the function:\n\n$$\nf(x) = |x|\n$$\n\nThis function is **continuous** for all real numbers $ x"
+      },
+      {
+        "id": "B4_Sinhala",
+        "cold": false,
+        "pass": false,
+        "loadMs": 21,
+        "ttftMs": 249,
+        "totalMs": 35909,
+        "tokensOut": 1400,
+        "thinkingChars": 0,
+        "tps": 39.26,
+        "preview": "අවකලනය (differentiation) සහ අනුකලනය (integration) අතර සම්බන්ධතාව සරලව පැහැදිලි කිරීමට පහත දෙස පැවැත්වේ:\n\n---\n\n**1. අවකලනය (Differentiation):**  \nඅවකලනය සිංහලෙන් කියන්නේ \"ප්‍රමාණය හෝ ප්‍රතිපත්තිය අංශයක් වෙනුවෙන් වැඩි වෙන්"
+      },
+      {
+        "id": "B5_Singlish",
+        "cold": false,
+        "pass": true,
+        "loadMs": 15,
+        "ttftMs": 243,
+        "totalMs": 26702,
+        "tokensOut": 1049,
+        "thinkingChars": 0,
+        "tps": 39.65,
+        "preview": "$ \\mathbf{Sarala wala, sir!} $ 😊\n\nIntegration by parts **is** a thing — *but* it's not always the easiest or most direct way to go. Let me show you **what it actually is**, why we use it, and when it’s *really* needed —"
+      }
+    ]
+  }
+]

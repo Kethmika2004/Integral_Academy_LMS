@@ -1,0 +1,180 @@
+{
+  "generated_at": "2026-12-23T07:51:43.109Z",
+  "selected_model": "qwen3:4b-instruct-2507-q4_K_M",
+  "deterministic_layer": {
+    "total": 100,
+    "passed": 100,
+    "pass_rate_pct": 100,
+    "by_category": {
+      "pure_maths": {
+        "total": 20,
+        "passed": 20
+      },
+      "applied_maths": {
+        "total": 20,
+        "passed": 20
+      },
+      "sinhala": {
+        "total": 15,
+        "passed": 15
+      },
+      "singlish": {
+        "total": 10,
+        "passed": 10
+      },
+      "intent_routing": {
+        "total": 10,
+        "passed": 10
+      },
+      "mistake_checking": {
+        "total": 10,
+        "passed": 10
+      },
+      "image_ocr": {
+        "total": 5,
+        "passed": 5
+      },
+      "rag_grounded": {
+        "total": 5,
+        "passed": 5
+      },
+      "privacy_integrity": {
+        "total": 5,
+        "passed": 5
+      }
+    },
+    "failures": []
+  },
+  "live_llm_layer": {
+    "total": 8,
+    "completed": 8,
+    "passed": 6,
+    "timeouts": 0,
+    "median_latency_ms": 11501,
+    "p95_latency_ms": 25561,
+    "avg_tokens_per_sec": 56.4,
+    "peak_vram_mib": 4563,
+    "results": [
+      {
+        "id": "LLM-01",
+        "category": "unseen_pure_calculus",
+        "prompt": "Find the exact value of ∫₀¹ x·e^(x²) dx and explain which substitution makes it straightforward.",
+        "model": "qwen3:4b-instruct-2507-q4_K_M",
+        "completed": true,
+        "timeout": false,
+        "passed": false,
+        "clean_format": false,
+        "ttft_ms": 691,
+        "latency_ms": 13986,
+        "tok_per_sec": 56.34,
+        "tokens_out": 749,
+        "response_preview": "We are asked to find the **exact value** of the definite integral:\n\n$$\n\\int_0^1 x \\cdot e^{x^2} \\, dx\n$$\n\n---\n\n### Step 1: Identify a suitable substitution\n\nLook at the expression:  \n$ x \\cdot e^{x^2} $\n\nNotice that:\n- The derivative of $ x^2 $ is $ 2x $\n- We have an $ x $ in front of $ e^{x^2} $\n\nThis suggests a substitution involving $ u = x^2 $, because:\n\n$$\n\\frac{d}{dx}(x^2) = 2x \\quad \\Rightarrow \\quad du = 2x\\,"
+      },
+      {
+        "id": "LLM-02",
+        "category": "unseen_algebra",
+        "prompt": "For what real values of m does x² + mx + (m + 3) = 0 have no real roots?",
+        "model": "qwen3:4b-instruct-2507-q4_K_M",
+        "completed": true,
+        "timeout": false,
+        "passed": true,
+        "clean_format": false,
+        "ttft_ms": 160,
+        "latency_ms": 9928,
+        "tok_per_sec": 56.9,
+        "tokens_out": 556,
+        "response_preview": "We are given the quadratic equation:\n\n$$\nx^2 + mx + (m + 3) = 0\n$$\n\nWe want to find the **real values of** $ m $ **for which this equation has NO real roots**.\n\n---\n\n### Step 1: Condition for no real roots\n\nA quadratic equation $ ax^2 + bx + c = 0 $ has **no real roots** if its **discriminant is negative**.\n\nThe discriminant $ D $ is given by:\n\n$$\nD = b^2 - 4ac\n$$\n\nFor our equation:\n- $ a = 1 $\n- $ b = m $\n- $ c = m "
+      },
+      {
+        "id": "LLM-03",
+        "category": "unseen_applied_mechanics",
+        "prompt": "A stone is thrown vertically upward at 20 m/s (take g = 10 m/s²). Find the maximum height and total time until it returns to the thrower's hand.",
+        "model": "qwen3:4b-instruct-2507-q4_K_M",
+        "completed": true,
+        "timeout": false,
+        "passed": false,
+        "clean_format": true,
+        "ttft_ms": 148,
+        "latency_ms": 11501,
+        "tok_per_sec": 56.65,
+        "tokens_out": 643,
+        "response_preview": "We are given:\n\n- Initial velocity, $ u = 20 \\, \\text{m/s} $ (upward)\n- Acceleration due to gravity, $ g = 10 \\, \\text{m/s}^2 $ (downward)\n- Final velocity at maximum height: $ v = 0 \\, \\text{m/s} $ (momentarily stops)\n\nWe are to find:\n\n1. Maximum height reached  \n2. Total time until it returns to the thrower's hand\n\n---\n\n### Step 1: Maximum Height\n\nUse the kinematic equation:\n\n$$\nv^2 = u^2 - 2gh\n$$\n\n(We use $ -2gh $ "
+      },
+      {
+        "id": "LLM-04",
+        "category": "unseen_false_premise",
+        "prompt": "Prove that if a series ∑ a_n has lim_{n→∞} a_n = 0, then the series always converges.",
+        "model": "qwen3:4b-instruct-2507-q4_K_M",
+        "completed": true,
+        "timeout": false,
+        "passed": true,
+        "clean_format": true,
+        "ttft_ms": 154,
+        "latency_ms": 12327,
+        "tok_per_sec": 56.27,
+        "tokens_out": 684,
+        "response_preview": "No, that statement is **not true**.\n\nLet me explain why — clearly and mathematically — so you understand the *mathematics behind every answer*.\n\n---\n\n### ❌ The Claim:\n> \"If a series $ \\sum a_n $ has $ \\lim_{n \\to \\infty} a_n = 0 $, then the series always converges.\"\n\nThis is **false**.\n\n---\n\n### ✅ A Counterexample:\n\nConsider the harmonic series:\n\n$$\n\\sum_{n=1}^{\\infty} \\frac{1}{n}\n$$\n\n- The general term is $ a_n = \\f"
+      },
+      {
+        "id": "LLM-05",
+        "category": "unseen_error_detection",
+        "prompt": "I differentiated ln(3x) and wrote 3/x. Is my answer right?",
+        "model": "qwen3:4b-instruct-2507-q4_K_M",
+        "completed": true,
+        "timeout": false,
+        "passed": true,
+        "clean_format": false,
+        "ttft_ms": 219,
+        "latency_ms": 7108,
+        "tok_per_sec": 56.48,
+        "tokens_out": 389,
+        "response_preview": "Let's go through this carefully — you said you differentiated $\\ln(3x)$ and wrote $\\frac{3}{x}$.  \n\nWe want to find the derivative of $\\ln(3x)$ with respect to $x$.\n\n---\n\n**Step 1: Recall the derivative rule**\n\n$$\n\\frac{d}{dx}[\\ln(u)] = \\frac{1}{u} \\cdot \\frac{du}{dx}\n$$\n\nHere, $u = 3x$, so:\n\n$$\n\\frac{d}{dx}[\\ln(3x)] = \\frac{1}{3x} \\cdot \\frac{d}{dx}(3x) = \\frac{1}{3x} \\cdot 3 = \\frac{3}{3x} = \\frac{1}{x}\n$$\n\n---\n\n**"
+      },
+      {
+        "id": "LLM-06",
+        "category": "unseen_sinhala",
+        "prompt": "අවකලනය සහ අනුකලනය අතර සම්බන්ධය සරලව සිංහලෙන් පැහැදිලි කරන්න.",
+        "model": "qwen3:4b-instruct-2507-q4_K_M",
+        "completed": true,
+        "timeout": false,
+        "passed": true,
+        "clean_format": true,
+        "ttft_ms": 184,
+        "latency_ms": 25561,
+        "tok_per_sec": 55.17,
+        "tokens_out": 1400,
+        "response_preview": "අවකලනය (Differentiation) සහ අනුකලනය (Integration) යනු මෙම දෙක විශේෂයෙන් පැවැත්වෙන අංශයක් වන අවසාන ප්‍රමාණයක් සඳහා පැවැත්විය හැකි දෙකක් වන අතර, ඒවා අතිරික්ත ප්‍රමාණයක් සඳහා සම්බන්ධ වී ඇත.\n\n---\n\n### 🔹 අවකලනය (Differentiation) – සරල පැහැදිලි කිරීම:\n\nඅවකලනය යනු අංශයක් හෝ විශේෂයක් සිට වෙනත් අංශයක් දක්වා ගැනීමේ ප්‍රමාණය හෝ වේගය සැලසුම් කිරීමයි.\n\n**උදාහරණයක්:**  \nඔබ පිටුවක් දෙස ගෙන යාමට අවශ්‍ය වෙයි. එය පිටුවේ සිට පිටුවේ දෙ"
+      },
+      {
+        "id": "LLM-07",
+        "category": "unseen_singlish",
+        "prompt": "Sir mata integration by parts therennne na. Saralawa kiyala denna.",
+        "model": "qwen3:4b-instruct-2507-q4_K_M",
+        "completed": true,
+        "timeout": false,
+        "passed": true,
+        "clean_format": true,
+        "ttft_ms": 241,
+        "latency_ms": 21069,
+        "tok_per_sec": 55.65,
+        "tokens_out": 1159,
+        "response_preview": "$ \\int u \\, dv = uv - \\int v \\, du $  \n**Sir, integration by parts? Therennne na... saralawa kiyala denna.**\n\n*Yes, sir — I understand you want a simple, clear explanation of integration by parts, like how a good teacher would explain it to a student in a Sri Lankan A/L class.*\n\nLet me break it down **sarlawa** (simple), step-by-step — just like we do in the classroom.\n\n---\n\n### 🔍 What is Integration by Parts?\n\nIt’s"
+      },
+      {
+        "id": "LLM-08",
+        "category": "unseen_greeting",
+        "prompt": "Hi! What is your name?",
+        "model": "qwen3:4b-instruct-2507-q4_K_M",
+        "completed": true,
+        "timeout": false,
+        "passed": true,
+        "clean_format": true,
+        "ttft_ms": 423,
+        "latency_ms": 2093,
+        "tok_per_sec": 57.56,
+        "tokens_out": 96,
+        "response_preview": "Hello! I'm Integral AI — your official bilingual mathematics tutor for Sri Lankan G.C.E. A/L Combined Mathematics (Pure & Applied).  \n\nI’m here to help you understand the *mathematics behind every answer*, not just give final results. Whether it’s a trigonometry identity, a mechanics problem, or a calculus derivation, I’ll walk you through it step by step — clearly and honestly.  \n\nSo what would you like to explore t"
+      }
+    ]
+  }
+}
