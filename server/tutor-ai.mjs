@@ -22,9 +22,9 @@ import {
   normalizeTeachingMode,
 } from "./ai-language.mjs";
 import {
-  buildInteractiveGraphForPrompt,
   checkSympyHealth,
-  computeVerifiedMath,
+  computeStructuredMathTools,
+  verifyGeneratedMathResponse,
   verifyStudentWorkingSteps,
 } from "./ai-math-bridge.mjs";
 import {
@@ -316,10 +316,12 @@ export async function executeIntegralAiTurn({
 
   // Resolve or create private student thread (unless temporary incognito chat)
   let threadId = body.thread_id ? posId(body.thread_id) : null;
+  let threadMathContext = null;
   if (threadId) {
     const [existing] = await sql`select * from tutor_thread where id = ${threadId} and deleted_at is null`;
     requireValue(existing, 404, "missing");
     requireValue(String(existing.student) === String(user.id), 403, "denied");
+    threadMathContext = existing.math_context_json || null;
 
     // Idempotency guard: if this exact client_request_id already produced a tutor turn, return it cleanly!
     if (clientRequestId) {
@@ -439,20 +441,29 @@ export async function executeIntegralAiTurn({
     cfg?.math_verify_enabled !== false &&
     teachingMode !== "check_working" &&
     intent !== "greeting" &&
-    intent !== "study_guidance" &&
-    intent !== "false_premise";
+    intent !== "study_guidance";
 
   if (shouldCheckMath || teachingMode === "check_working") {
     emitStage("checking_math", "Checking the mathematics...", "ගණිතමය පියවර පරීක්ෂා කරමින්...");
   }
 
-  const [ragChunks, verifiedMath, workingCheck, glossaryTerms, studentMemory] = await Promise.all([
+  const [ragChunks, toolBundle, workingCheck, glossaryTerms, studentMemory] = await Promise.all([
     cfg?.rag_enabled !== false && intent !== "greeting" && intent !== "study_guidance"
       ? retrieveAuthorizedRagChunks(sql, user, combinedQuery, isSourceAllowedFn, 3)
       : Promise.resolve([]),
     shouldCheckMath
-      ? computeVerifiedMath(combinedQuery)
-      : Promise.resolve({ ok: false, verification_status: "explanation_only" }),
+      ? computeStructuredMathTools(combinedQuery, {
+          threadMathContext,
+          historyMsgs,
+          teachingMode,
+          lang: langInfo.responseLang,
+          hintOnly: effectiveHintOnly,
+        })
+      : Promise.resolve({
+          verifiedMath: { ok: false, verification_status: "explanation_only" },
+          diagram: null,
+          updatedMathContext: threadMathContext,
+        }),
     teachingMode === "check_working"
       ? verifyStudentWorkingSteps(prompt)
       : Promise.resolve(null),
@@ -460,7 +471,9 @@ export async function executeIntegralAiTurn({
     isTemporary ? Promise.resolve({ personalization_enabled: false }) : loadStudentAiMemory(sql, user),
   ]);
 
-  const diagram = buildInteractiveGraphForPrompt(combinedQuery, teachingMode, langInfo.responseLang, effectiveHintOnly);
+  const verifiedMath = toolBundle?.verifiedMath || { ok: false, verification_status: "explanation_only" };
+  const diagram = toolBundle?.diagram || null;
+  const updatedMathContext = toolBundle?.updatedMathContext || threadMathContext;
   const solutionPlan = planMathRequirements(effectiveMathPrompt);
 
   if (onEvent) {
@@ -489,6 +502,7 @@ export async function executeIntegralAiTurn({
   let continuationSegments = 0;
   let responseStatus = "complete";
   let incompleteReasons = [];
+  let postVerify = null;
   let logStatus = "ok";
   let errorCode = "";
 
@@ -500,6 +514,7 @@ export async function executeIntegralAiTurn({
     hintOnly: effectiveHintOnly,
     dailyChallengeGuard: integrityGuard.guarded,
     verifiedMath: effectiveHintOnly ? null : verifiedMath,
+    diagram: effectiveHintOnly ? null : diagram,
     citations: ragChunks,
     glossaryTerms,
     studentMemory,
@@ -703,6 +718,60 @@ export async function executeIntegralAiTurn({
         }
       }
 
+      // Independent post-generation intermediate calculation & consistency gate (bounded to max 1 self-correction pass!)
+      if (
+        responseStatus === "complete" &&
+        !effectiveHintOnly &&
+        !signal?.aborted &&
+        intent !== "greeting" &&
+        intent !== "study_guidance" &&
+        body.skip_post_verify !== true
+      ) {
+        postVerify = await verifyGeneratedMathResponse(assembledText, {
+          prompt: effectiveMathPrompt,
+          verifiedMath,
+          diagram,
+          intent,
+        });
+        if (postVerify.needsCorrection && Date.now() - started < effectiveTotalTimeout - 30000) {
+          emitStage("verifying", "Verifying and refining calculations...", "ගණිතමය පියවර නැවත තහවුරු කරමින්...");
+          try {
+            const corrRes = await generateWithOllama({
+              requestId: `${requestId}-fix1`,
+              model: modelUsed,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userTurnContent },
+                { role: "assistant", content: assembledText },
+                { role: "user", content: postVerify.correctionPrompt },
+              ],
+              numCtx: effectiveNumCtx,
+              maxTokens: budget.numPredict,
+              temperature: 0.12,
+              timeoutMs: Math.max(60000, effectiveTotalTimeout - (Date.now() - started)),
+              onStage: () => {},
+              onToken: null,
+              externalSignal: signal,
+              think: "auto",
+              maxRetries: 0,
+            });
+            if (corrRes.text && corrRes.text.trim().length > 40) {
+              tokensOut += corrRes.outputTokens;
+              tokensIn += corrRes.inputTokens;
+              assembledText = corrRes.text.trim();
+              postVerify = await verifyGeneratedMathResponse(assembledText, {
+                prompt: effectiveMathPrompt,
+                verifiedMath,
+                diagram,
+                intent,
+              });
+            }
+          } catch {
+            // Keep original assembledText and honestly reflect postVerify findings in badge
+          }
+        }
+      }
+
       finalContent = redactIfLeaksAnswer(assembledText, integrityGuard);
     } catch (err) {
       errorCode = err?.code || "OLLAMA_ERROR";
@@ -793,6 +862,8 @@ export async function executeIntegralAiTurn({
     verifiedMath: effectiveHintOnly ? null : verifiedMath,
     workingCheck,
     finalContent,
+    postVerify,
+    diagram: effectiveHintOnly ? null : diagram,
   });
   const verificationStatus = honestVerify.verification_status;
 
@@ -810,6 +881,7 @@ export async function executeIntegralAiTurn({
     done_reason: doneReason,
     continuation_segments: continuationSegments,
     incomplete_reasons: incompleteReasons,
+    details: honestVerify.details || null,
   };
 
   let tutorTurnRow = null;
@@ -851,7 +923,11 @@ export async function executeIntegralAiTurn({
       `;
       await tx`
         update tutor_thread
-        set updated = now(), language = ${langInfo.responseLang}, teaching_mode = ${teachingMode}, response_lang = ${prefLang}
+        set updated = now(),
+            language = ${langInfo.responseLang},
+            teaching_mode = ${teachingMode},
+            response_lang = ${prefLang},
+            math_context_json = ${JSON.stringify(updatedMathContext || {})}::jsonb
         where id = ${threadId}
       `;
       return [sRow, tRow];

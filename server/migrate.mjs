@@ -1899,6 +1899,27 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(24)`;
       }
+      if (!(await tx`select version from academy_migration where version=25`).length) {
+        await tx.unsafe(`
+          -- Sprint 03.4A: Conversation-scoped mathematical context per thread,
+          -- clarified vertical-circle angle convention in glossary, and non-destructive
+          -- precision fix for toppling-vs-sliding daily challenge wording (preserves all attempts).
+          ALTER TABLE tutor_thread
+            ADD COLUMN IF NOT EXISTS math_context_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+          UPDATE ai_glossary
+          SET symbol = 'T - mg cosθ = mv²/a (θ from downward vertical)',
+              explanation_en = 'Circular motion under gravity where θ is measured from the downward vertical at the lowest point; string slackens when tension T = 0 (cosθ < 0 above the centre).'
+          WHERE term_en = 'Vertical Circle';
+
+          UPDATE daily_question
+          SET title_en = 'Critical Friction Threshold for Toppling vs. Sliding',
+              prompt_en = 'A uniform rectangular block of base width $6\\text{ cm}$ and height $10\\text{ cm}$ rests on a rough plane whose inclination $\\theta$ to the horizontal is gradually increased. Find the exact critical coefficient of friction $\\mu_{\\text{crit}}$ at which toppling and sliding begin simultaneously (so that toppling occurs strictly before sliding whenever $\\mu > \\mu_{\\text{crit}}$).',
+              equation_latex = 'b = 6\\text{ cm}, \\quad h = 10\\text{ cm}, \\quad \\mu_{\\text{crit}} = \\frac{b}{h}'
+          WHERE title_en = 'Critical Friction for Toppling Before Sliding' AND answer_key = '3/5';
+        `);
+        await tx`insert into academy_migration(version) values(25)`;
+      }
     });
   } finally {
     await sql.end();
