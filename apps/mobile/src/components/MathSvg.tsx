@@ -1,5 +1,5 @@
-import React from "react";
-import { View, Text, StyleSheet } from "react-native";
+import React, { useState } from "react";
+import { Modal, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
 import Svg, { Line, Path, Circle, Polygon, Rect, Text as SvgText, G } from "react-native-svg";
 import type { Palette } from "../theme";
 import type { ProfileMark, ProfileTopicAccuracy, TutorDiagramData } from "../types";
@@ -98,6 +98,142 @@ export function TutorDiagramView({
   diagram: TutorDiagramData;
   palette: Palette;
 }) {
+  const [enlarged, setEnlarged] = useState(false);
+
+  if (diagram.kind === "dynamic_graph") {
+    const W = 360;
+    const H = 225;
+    const PAD = 30;
+    const [xMin, xMax] = diagram.domain;
+    const [yMin, yMax] = diagram.range;
+    const toX = (x: number) => PAD + ((x - xMin) / Math.max(1e-6, xMax - xMin)) * (W - PAD * 2);
+    const toY = (y: number) => H - PAD - ((y - yMin) / Math.max(1e-6, yMax - yMin)) * (H - PAD * 2);
+    const xAxisY = Math.min(H - PAD, Math.max(PAD, toY(0)));
+    const yAxisX = Math.min(W - PAD, Math.max(PAD, toX(0)));
+
+    const renderSvg = (heightPx: number) => (
+      <Svg viewBox={`0 0 ${W} ${H}`} width="100%" height={heightPx}>
+        <Rect width={W} height={H} rx="12" fill={palette.bgSoft} />
+        <Line x1={PAD} y1={xAxisY} x2={W - PAD} y2={xAxisY} stroke={palette.muted} strokeWidth={1.3} />
+        <Line x1={yAxisX} y1={PAD} x2={yAxisX} y2={H - PAD} stroke={palette.muted} strokeWidth={1.3} />
+        {diagram.curves.map((c) => (
+          <G key={c.id}>
+            {(c.vertical_asymptotes || []).map((va, idx) => (
+              <Line
+                key={`va-${idx}`}
+                x1={toX(va.x)}
+                y1={PAD}
+                x2={toX(va.x)}
+                y2={H - PAD}
+                stroke="#ef4444"
+                strokeWidth={1.5}
+                strokeDasharray="5,4"
+              />
+            ))}
+            {(c.branches || []).map((br, bi) => {
+              if (!br || br.length < 2) return null;
+              const d = br
+                .map((pt, pi) => `${pi === 0 ? "M" : "L"}${toX(pt[0]).toFixed(1)} ${toY(pt[1]).toFixed(1)}`)
+                .join(" ");
+              return <Path key={`b-${bi}`} d={d} fill="none" stroke={c.color} strokeWidth={2.5} />;
+            })}
+            {(c.holes || []).map((h, hi) => (
+              <Circle key={`h-${hi}`} cx={toX(h.x)} cy={toY(h.y)} r={5} fill={palette.bgSoft} stroke={c.color} strokeWidth={2.2} />
+            ))}
+            {(c.markers || []).slice(0, 6).map((mk, mi) => (
+              <Circle key={`m-${mi}`} cx={toX(mk.x)} cy={toY(mk.y)} r={4} fill={c.color} stroke={palette.bg} strokeWidth={1.2} />
+            ))}
+          </G>
+        ))}
+        {(diagram.extra_markers || []).map((mk, ei) => (
+          <Circle key={`em-${ei}`} cx={toX(mk.x)} cy={toY(mk.y)} r={5} fill="#ef4444" stroke={palette.bg} strokeWidth={1.5} />
+        ))}
+      </Svg>
+    );
+
+    return (
+      <View style={[styles.box, { borderColor: palette.border, backgroundColor: palette.bg }]}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <Text style={[styles.title, { color: palette.text, flex: 1 }]}>{diagram.title_en}</Text>
+          <Pressable onPress={() => setEnlarged(true)} style={{ paddingHorizontal: 8, paddingVertical: 3 }}>
+            <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "700" }}>Enlarge ⤢</Text>
+          </Pressable>
+        </View>
+        {renderSvg(205)}
+        {diagram.summary_note ? <Text style={[styles.caption, { color: palette.muted }]}>{diagram.summary_note}</Text> : null}
+        <Modal visible={enlarged} animationType="fade" onRequestClose={() => setEnlarged(false)}>
+          <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg, padding: 16, justifyContent: "center" }}>
+            <Text style={[styles.title, { color: palette.text, marginBottom: 10 }]}>{diagram.title_en}</Text>
+            {renderSvg(320)}
+            <Pressable
+              onPress={() => setEnlarged(false)}
+              style={{ marginTop: 16, alignSelf: "center", backgroundColor: palette.primary, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 }}
+            >
+              <Text style={{ color: "#fff", fontWeight: "700" }}>Close</Text>
+            </Pressable>
+          </SafeAreaView>
+        </Modal>
+      </View>
+    );
+  }
+
+  if (diagram.kind === "vertical_circle_diagram") {
+    const cx = 180;
+    const cy = 135;
+    const R = 72;
+    const toX = (nx: number) => cx + nx * R;
+    const toY = (ny: number) => cy - ny * R;
+    const qx = toX(diagram.q_norm[0]);
+    const qy = toY(diagram.q_norm[1]);
+    const hx = toX(diagram.h_norm[0]);
+    const hy = toY(diagram.h_norm[1]);
+    const projD = (diagram.projectile_points || [])
+      .map((pt, i) => `${i === 0 ? "M" : "L"}${toX(pt[0]).toFixed(1)} ${toY(pt[1]).toFixed(1)}`)
+      .join(" ");
+
+    const renderVc = (heightPx: number) => (
+      <Svg viewBox="0 0 360 245" width="100%" height={heightPx}>
+        <Rect width={360} height={245} rx="12" fill={palette.bgSoft} />
+        <Circle cx={cx} cy={cy} r={R} fill="none" stroke={palette.muted} strokeWidth={1.5} strokeDasharray="4,4" />
+        <Line x1={cx} y1={cy} x2={qx} y2={qy} stroke={palette.primary} strokeWidth={1.8} />
+        {projD ? <Path d={projD} fill="none" stroke={palette.warm} strokeWidth={2.4} strokeDasharray="5,3" /> : null}
+        <Circle cx={cx} cy={cy} r={3.5} fill={palette.text} />
+        <Circle cx={toX(0)} cy={toY(-1)} r={4} fill={palette.primary} />
+        <Circle cx={qx} cy={qy} r={5} fill={palette.warm} />
+        <Circle cx={hx} cy={hy} r={5} fill="#10b981" />
+        <SvgText x={qx + 7} y={qy + 4} fill={palette.warm} fontSize={11} fontWeight="bold">Q</SvgText>
+        <SvgText x={hx - 10} y={hy - 8} fill="#10b981" fontSize={11} fontWeight="bold">H</SvgText>
+      </Svg>
+    );
+
+    return (
+      <View style={[styles.box, { borderColor: palette.border, backgroundColor: palette.bg }]}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <Text style={[styles.title, { color: palette.text, flex: 1 }]}>{diagram.title_en}</Text>
+          <Pressable onPress={() => setEnlarged(true)} style={{ paddingHorizontal: 8, paddingVertical: 3 }}>
+            <Text style={{ color: palette.primary, fontSize: 11, fontWeight: "700" }}>Enlarge ⤢</Text>
+          </Pressable>
+        </View>
+        {renderVc(205)}
+        <Text style={[styles.caption, { color: palette.muted }]}>
+          {diagram.cos_theta_label} · {diagram.h_max_label} · {diagram.delta_x_label}
+        </Text>
+        <Modal visible={enlarged} animationType="fade" onRequestClose={() => setEnlarged(false)}>
+          <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg, padding: 16, justifyContent: "center" }}>
+            <Text style={[styles.title, { color: palette.text, marginBottom: 10 }]}>{diagram.title_en}</Text>
+            {renderVc(310)}
+            <Pressable
+              onPress={() => setEnlarged(false)}
+              style={{ marginTop: 16, alignSelf: "center", backgroundColor: palette.primary, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 }}
+            >
+              <Text style={{ color: "#fff", fontWeight: "700" }}>Close</Text>
+            </Pressable>
+          </SafeAreaView>
+        </Modal>
+      </View>
+    );
+  }
+
   if (diagram.kind === "velocity-time") {
     return (
       <View style={[styles.box, { borderColor: palette.border, backgroundColor: palette.bg }]}>

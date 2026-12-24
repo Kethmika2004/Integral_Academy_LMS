@@ -412,7 +412,7 @@ export function TutorModal({
                   </View>
                 )}
 
-                {turn.diagram && turn.diagram.kind !== "interactive_plot" && (
+                {turn.diagram && (
                   <View style={{ marginTop: 8 }}>
                     <TutorDiagramView diagram={turn.diagram} palette={palette} />
                   </View>

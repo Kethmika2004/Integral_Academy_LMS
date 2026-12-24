@@ -517,6 +517,43 @@ export type TutorDiagramData =
       range: [number, number];
       sliders?: { id: string; label: string; min: number; max: number; step: number; value: number }[];
       hint_only?: boolean;
+    }
+  | {
+      kind: "dynamic_graph";
+      title_en: string;
+      title_si: string;
+      xLabel: string;
+      yLabel: string;
+      domain: [number, number];
+      range: [number, number];
+      curves: {
+        id: string;
+        label: string;
+        expr: string;
+        color: string;
+        branches: [number, number][][];
+        markers: { x: number; y: number; kind: string; label: string }[];
+        holes: { x: number; y: number; label: string }[];
+        vertical_asymptotes: { x: number; label: string }[];
+      }[];
+      extra_markers?: { x: number; y: number; kind: string; label: string }[];
+      summary_note?: string;
+    }
+  | {
+      kind: "vertical_circle_diagram";
+      title_en: string;
+      title_si: string;
+      u_label: string;
+      theta_deg: number;
+      cos_theta_label: string;
+      q_norm: [number, number];
+      h_norm: [number, number];
+      vx_norm: number;
+      vy_norm: number;
+      h_max_label: string;
+      delta_x_label: string;
+      v_q_label: string;
+      projectile_points: [number, number][];
     };
 
 export type TutorCitation = {

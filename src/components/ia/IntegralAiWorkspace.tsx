@@ -152,6 +152,8 @@ const SUGGESTION_CARDS = [
 function cleanStudentResponseText(raw: string): string {
   if (!raw) return "";
   return raw
+    // Remove fabricated external Markdown image placeholders (real interactive graphs render natively below)
+    .replace(/!\[[^\]]*\]\(https?:\/\/[^)]+\)/gi, "")
     // Remove decorative markdown horizontal rules standing alone on a line
     .replace(/^\s*(?:---+|___+|\*\*\*+)\s*$/gm, "")
     // Convert raw Markdown headings (### Heading) into clean bold section headings
@@ -192,39 +194,106 @@ function VerificationBadge({
   responseStatus,
   labelEn,
   labelSi,
+  details,
   lang,
 }: {
   status?: string | undefined;
   responseStatus?: string | undefined;
   labelEn?: string | undefined;
   labelSi?: string | undefined;
+  details?: {
+    checked_operations?: string[];
+    assumptions?: string[];
+    roots_checked?: boolean;
+    graph_matched?: boolean;
+    verified_claims_count?: number;
+    failed_claims_count?: number;
+    unverified_note_en?: string;
+    unverified_note_si?: string;
+  } | null | undefined;
   lang: "en" | "si";
 }) {
+  const [open, setOpen] = useState(false);
   // Never display a verified badge on incomplete, interrupted, cancelled, or failed responses
   if (responseStatus && responseStatus !== "complete") return null;
-  if (status === "verified") {
-    return (
-      <span
+  if (status !== "verified" && status !== "partial") return null;
+
+  const isFull = status === "verified";
+  const hasDetails = Boolean(
+    details &&
+      ((details.checked_operations && details.checked_operations.length > 0) ||
+        (details.assumptions && details.assumptions.length > 0) ||
+        details.roots_checked ||
+        details.graph_matched ||
+        Number(details.verified_claims_count || 0) > 0),
+  );
+
+  return (
+    <span className="relative inline-flex items-center">
+      <button
+        type="button"
         data-testid="integral-ai-verification-badge"
-        className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+        onClick={() => hasDetails && setOpen((o) => !o)}
+        aria-expanded={hasDetails ? open : undefined}
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition ${
+          isFull
+            ? "bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+            : "bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+        } ${hasDetails ? "cursor-pointer" : "cursor-default"}`}
       >
-        <ShieldCheck className="h-3 w-3 shrink-0" />
-        {lang === "si" ? labelSi || "අවසන් පිළිතුර තහවුරු කළා" : labelEn || "Final answer verified"}
-      </span>
-    );
-  }
-  if (status === "partial") {
-    return (
-      <span
-        data-testid="integral-ai-verification-badge"
-        className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
-      >
-        <AlertTriangle className="h-3 w-3 shrink-0" />
-        {lang === "si" ? labelSi || "තෝරාගත් ගණනය කිරීම් තහවුරු කළා" : labelEn || "Partially verified"}
-      </span>
-    );
-  }
-  return null;
+        {isFull ? <ShieldCheck className="h-3 w-3 shrink-0" /> : <AlertTriangle className="h-3 w-3 shrink-0" />}
+        <span>
+          {isFull
+            ? lang === "si"
+              ? labelSi || "ගණනය කිරීම් තහවුරු විය"
+              : labelEn || "Calculations verified"
+            : lang === "si"
+              ? labelSi || "සමහර පියවර තහවුරු විය"
+              : labelEn || "Some steps verified"}
+        </span>
+        {hasDetails && <ChevronDown className={`h-2.5 w-2.5 transition ${open ? "rotate-180" : ""}`} />}
+      </button>
+      {open && hasDetails && details && (
+        <div
+          data-testid="integral-ai-verification-panel"
+          className="absolute left-0 top-full z-30 mt-1.5 w-72 rounded-xl border border-border bg-card p-2.5 text-[11px] text-foreground shadow-lg"
+        >
+          <div className="font-semibold text-foreground">
+            {lang === "si" ? "ගණිතමය තහවුරු කිරීමේ විස්තර" : "Verification details"}
+          </div>
+          {details.checked_operations && details.checked_operations.length > 0 && (
+            <div className="mt-1 text-muted-foreground">
+              <span className="font-semibold text-foreground">{lang === "si" ? "පරීක්ෂා කළ ක්‍රියා:" : "Checked:"}</span>{" "}
+              {details.checked_operations.join(", ")}
+            </div>
+          )}
+          {details.assumptions && details.assumptions.length > 0 && (
+            <div className="mt-1 text-muted-foreground">
+              <span className="font-semibold text-foreground">{lang === "si" ? "උපකල්පන:" : "Assumptions:"}</span>{" "}
+              {details.assumptions.join("; ")}
+            </div>
+          )}
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {details.roots_checked && (
+              <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                {lang === "si" ? "✓ මූල ආදේශනයෙන් පරීක්ෂා විය" : "✓ Roots verified by substitution"}
+              </span>
+            )}
+            {details.graph_matched && (
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                {lang === "si" ? "✓ ප්‍රස්තාරය සමීකරණයට ගැළපේ" : "✓ Graph matches expression"}
+              </span>
+            )}
+          </div>
+          <p className="mt-1.5 border-t border-border/70 pt-1.5 text-[10px] leading-snug text-muted-foreground">
+            {lang === "si"
+              ? details.unverified_note_si || "ස්වභාවික භාෂා පැහැදිලි කිරීම් ස්වයංක්‍රීයව සාධනය නොවේ."
+              : details.unverified_note_en || "Explanatory prose is not formally proof-checked."}
+          </p>
+        </div>
+      )}
+    </span>
+  );
 }
 
 function ResponseStatusBadge({
@@ -1729,6 +1798,7 @@ export function IntegralAiWorkspace({
                             responseStatus={turn.response_status || turn.verification?.response_status}
                             labelEn={turn.verification?.label_en}
                             labelSi={turn.verification?.label_si}
+                            details={turn.verification?.details}
                             lang={lang}
                           />
                           {turn.hint_only_applied && (

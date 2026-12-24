@@ -1077,6 +1077,47 @@ export type TutorDiagramData =
       shade?: { from: number; to: number };
       sliders: InteractivePlotSlider[];
       hint_only?: boolean;
+    }
+  | {
+      kind: "dynamic_graph";
+      title_en: string;
+      title_si: string;
+      xLabel: string;
+      yLabel: string;
+      domain: [number, number];
+      range: [number, number];
+      curves: {
+        id: string;
+        label: string;
+        expr: string;
+        expr_latex?: string;
+        factored_str?: string;
+        color: string;
+        branches: [number, number][][];
+        markers: { x: number; y: number; kind: string; label: string }[];
+        holes: { x: number; y: number; x_str?: string; y_str?: string; label: string }[];
+        vertical_asymptotes: { x: number; x_str?: string; label: string }[];
+        horizontal_asymptotes?: { y: number; y_str?: string; label: string }[];
+        domain_str?: string;
+      }[];
+      extra_markers?: { x: number; y: number; kind: string; label: string }[];
+      summary_note?: string;
+    }
+  | {
+      kind: "vertical_circle_diagram";
+      title_en: string;
+      title_si: string;
+      u_label: string;
+      theta_deg: number;
+      cos_theta_label: string;
+      q_norm: [number, number];
+      h_norm: [number, number];
+      vx_norm: number;
+      vy_norm: number;
+      h_max_label: string;
+      delta_x_label: string;
+      v_q_label: string;
+      projectile_points: [number, number][];
     };
 
 export type WorkingStepVerdict = {
@@ -1113,6 +1154,16 @@ export type TutorVerification = {
   done_reason?: string;
   continuation_segments?: number;
   incomplete_reasons?: string[];
+  details?: {
+    checked_operations?: string[];
+    assumptions?: string[];
+    roots_checked?: boolean;
+    graph_matched?: boolean;
+    verified_claims_count?: number;
+    failed_claims_count?: number;
+    unverified_note_en?: string;
+    unverified_note_si?: string;
+  } | null;
   result_latex?: string | null;
   domain?: string;
   units?: Record<string, string>;
