@@ -308,35 +308,77 @@ export function mergeContinuationSegment(existingText, nextChunk) {
   return `${safePrev}\n\n${next.trimStart()}`;
 }
 
-// Separate honest mathematical verification label from completion status (never show unconditional "Verified" on incomplete text!)
+// Separate honest mathematical verification label from completion status (never show unconditional "Verified" on incomplete or failed steps!)
 export function resolveHonestVerification({
   responseStatus,
   verifiedMath,
   workingCheck,
   finalContent = "",
+  postVerify = null,
+  diagram = null,
 }) {
+  const checkedOperations = Array.isArray(verifiedMath?.checked_operations) ? [...verifiedMath.checked_operations] : [];
+  if (postVerify && postVerify.checkedClaimsCount > 0) {
+    checkedOperations.push(`intermediate_claims_checked:${postVerify.verifiedClaimsCount}/${postVerify.checkedClaimsCount}`);
+  }
+  const assumptions = Array.isArray(verifiedMath?.assumptions) ? verifiedMath.assumptions : [];
+  const rootsChecked = Boolean(Array.isArray(verifiedMath?.roots) && verifiedMath.roots.length > 0);
+  const graphMatched = Boolean(diagram && (diagram.kind === "dynamic_graph" || diagram.kind === "vertical_circle_diagram"));
+
+  const baseDetails = {
+    checked_operations: checkedOperations,
+    assumptions,
+    roots_checked: rootsChecked,
+    graph_matched: graphMatched,
+    verified_claims_count: Number(postVerify?.verifiedClaimsCount || 0),
+    failed_claims_count: Number(postVerify?.failedClaimsCount || 0),
+    unverified_note_en:
+      "Natural-language explanation prose and conceptual commentary are AI-written and not formally proof-checked.",
+    unverified_note_si:
+      "ස්වභාවික භාෂා පැහැදිලි කිරීම් සහ සංකල්පීය විස්තර ස්වයංක්‍රීයව සාධනය නොවන අතර ගණිතමය ප්‍රකාශන පමණක් පරීක්ෂා කෙරේ.",
+  };
+
   if (["interrupted", "cancelled", "failed"].includes(responseStatus)) {
     return {
       verification_status: "unverified",
       verification_label_en: responseStatus === "interrupted" ? "Incomplete response" : "Not completed",
       verification_label_si: responseStatus === "interrupted" ? "අසම්පූර්ණ පිළිතුර" : "සම්පූර්ණ නොවීය",
+      details: baseDetails,
+    };
+  }
+  if (postVerify && postVerify.failedClaimsCount > 0) {
+    return {
+      verification_status: "partial",
+      verification_label_en: "Some steps verified",
+      verification_label_si: "සමහර පියවර තහවුරු විය",
+      details: {
+        ...baseDetails,
+        unverified_note_en: "One or more intermediate expressions could not be confirmed automatically — review carefully.",
+      },
     };
   }
   if (workingCheck?.ok) {
     return {
       verification_status: "verified",
-      verification_label_en: "Selected calculations verified",
-      verification_label_si: "තෝරාගත් ගණනය කිරීම් තහවුරු විය",
+      verification_label_en: "Calculations verified",
+      verification_label_si: "ගණනය කිරීම් තහවුරු විය",
+      details: baseDetails,
     };
   }
   const hasFullVerify = Boolean(
     verifiedMath?.ok && (verifiedMath?.verified || verifiedMath?.verification_status === "verified"),
   );
   if (hasFullVerify) {
-    // If finalContent is provided and SymPy has a specific numeric/symbolic result, check if response actually includes it
+    // Check if symbolic result matches the student-facing response when SymPy produced a concrete final expression
     const textCheck = String(finalContent || "").toLowerCase();
     const resStr = String(verifiedMath?.result_str || "").toLowerCase().trim();
-    if (textCheck && resStr) {
+    if (
+      textCheck &&
+      resStr &&
+      !["false_premise_evaluation", "plot_functions", "compare_functions", "function_modification", "stationary_points", "analyze_function", "mechanics_vertical_circle", "mechanics_projectile_target", "mechanics_toppling_incline"].includes(
+        verifiedMath?.op || "",
+      )
+    ) {
       const tokens = resStr.match(/[a-z]+|\d+/g) || [];
       const keyTokens = tokens.filter((t) => t.length >= 2 || /^\d+$/.test(t)).slice(0, 4);
       const matchedCount = keyTokens.filter((t) => textCheck.includes(t)).length;
@@ -345,25 +387,37 @@ export function resolveHonestVerification({
           verification_status: "partial",
           verification_label_en: "Selected calculations verified",
           verification_label_si: "තෝරාගත් ගණනය කිරීම් තහවුරු විය",
+          details: baseDetails,
         };
       }
     }
+    const labelEn =
+      postVerify && postVerify.verifiedClaimsCount > 0
+        ? "Calculations verified"
+        : "Final answer verified";
+    const labelSi =
+      postVerify && postVerify.verifiedClaimsCount > 0
+        ? "ගණනය කිරීම් තහවුරු විය"
+        : "අවසාන පිළිතුර තහවුරු විය";
     return {
       verification_status: "verified",
-      verification_label_en: "Final answer verified",
-      verification_label_si: "අවසාන පිළිතුර තහවුරු විය",
+      verification_label_en: labelEn,
+      verification_label_si: labelSi,
+      details: baseDetails,
     };
   }
-  if (verifiedMath?.ok) {
+  if (verifiedMath?.ok || (postVerify && postVerify.verifiedClaimsCount > 0)) {
     return {
       verification_status: "partial",
-      verification_label_en: "Partially verified",
-      verification_label_si: "අර්ධ වශයෙන් තහවුරු විය",
+      verification_label_en: "Some steps verified",
+      verification_label_si: "සමහර පියවර තහවුරු විය",
+      details: baseDetails,
     };
   }
   return {
     verification_status: "explanation_only",
-    verification_label_en: "Explanation only",
-    verification_label_si: "පැහැදිලි කිරීම පමණි",
+    verification_label_en: "Unable to verify automatically",
+    verification_label_si: "ස්වයංක්‍රීයව තහවුරු කළ නොහැක",
+    details: baseDetails,
   };
 }
