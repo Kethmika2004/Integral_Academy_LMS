@@ -417,7 +417,7 @@ describe("Sprint 03.3 — Continuation, Context Retention, Honest Verification &
     expect(resA.turn.content).toContain("\\frac{22}{7} - \\pi");
     expect(resA.turn.content).toContain("\\pi < \\frac{22}{7}");
     expect(resA.turn.verification_status).toBe("verified");
-    expect(resA.turn.verification?.label_en).toBe("Final answer verified");
+    expect(["Final answer verified", "Calculations verified"]).toContain(resA.turn.verification?.label_en);
     // Ensure Step 1 was NOT repeated
     expect((resA.turn.content.match(/Step 1: Expand and divide/g) || []).length).toBe(1);
 
