@@ -1,11 +1,27 @@
-// Safe Python SymPy & pypdf bridge + Mathematical Intent Verifier + Interactive Graph Spec Builder
+// Safe Python SymPy & pypdf bridge + Structured Mathematical Tool Pipeline +
+// Intermediate Calculation Verification + Context-Aware Dynamic Graph Builder.
 // Never uses eval() or executes model-generated code. Strictly bounded timeouts and validated JSON specs.
-// Sprint 03.2: Supports Unicode definite integrals (∫₀¹ ... dx, ∫₀^(π/2) ... dx), inequalities,
-// stationary points, trig simplifications, and refuses to fabricate expressions for conversational prompts.
+// Sprint 03.4A: Removes all unrelated default sine/quadratic fallbacks, adds dynamic multi-curve plotting
+// with holes & vertical asymptotes, conversation-scoped math context, symbolic mechanics solvers,
+// and independent post-generation intermediate equation verification.
 
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { detectConversationIntent, normalizeSinglishForMath } from "./ai-language.mjs";
+import {
+  detectCompareBothFunctionsIntent,
+  detectConstantModificationIntent,
+  detectFalsePremiseClaims,
+  detectGraphRequest,
+  detectProjectileTargetTask,
+  detectTopplingInclineTask,
+  detectVerticalCircleTask,
+  extractNamedFunctionsFromText,
+  extractPositiveVars,
+  normalizeUnicodeExpression,
+  parseThreadMathContext,
+  replaceConstantTerm,
+} from "./ai-math-context.mjs";
 import { isEquivalentExactAnswer } from "./math-eval.mjs";
 import {
   buildMechanicsDiagram,
@@ -29,7 +45,7 @@ function decodeUnicodeBound(raw) {
   return sanitizeMathFragment(s);
 }
 
-export function runSympyWorker(payload, timeoutMs = 18000) {
+export function runSympyWorker(payload, timeoutMs = 20000) {
   return new Promise((resolvePromise) => {
     let settled = false;
     let stdout = "";
@@ -60,7 +76,7 @@ export function runSympyWorker(payload, timeoutMs = 18000) {
 
     child.stdout.on("data", (chunk) => {
       stdout += chunk.toString("utf8");
-      if (stdout.length > 512_000) {
+      if (stdout.length > 1_024_000) {
         try {
           child.kill();
         } catch {
@@ -122,16 +138,16 @@ function sanitizeMathFragment(raw) {
     .replace(/\\cdot|\\times/g, "*")
     .replace(/\\left|\\right|\\,|\\;|\\!/g, "")
     .replace(/[−–—]/g, "-")
+    .replace(/[×·]/g, "*")
     .replace(/\bd[xyt]\b/gi, "")
     .replace(/[?!.,;:]+$/g, "")
     .trim();
-  // Strip outer square brackets wrapping an entire integrand e.g. [x⁴(1-x)⁴ / (1+x²)]
   if (s.startsWith("[") && s.endsWith("]")) {
     const inner = s.slice(1, -1).trim();
     if (inner) s = inner;
   }
-  s = s.replace(/\s+(with respect to|wrt|for|where|when|from|using|in sinhala|in english|sinhalen|kohomada).*$/i, "").trim();
-  return s.slice(0, 220);
+  s = s.replace(/\s+(with respect to|wrt|for|where|when|from|using|assume|assuming|verify|in sinhala|in english|sinhalen|kohomada).*$/i, "").trim();
+  return s.slice(0, 240);
 }
 
 // Detect explicit deterministic math tasks from student prompts (English, Sinhala, Singlish, Unicode, or LaTeX)
@@ -139,6 +155,7 @@ export function extractMathTask(prompt) {
   const raw = String(prompt || "");
   const norm = normalizeSinglishForMath(raw);
   const lower = norm.toLowerCase();
+  const positiveVars = extractPositiveVars(raw);
 
   // Never force math extraction on greetings or non-computational conversational chat
   const intent = detectConversationIntent(raw);
@@ -146,7 +163,19 @@ export function extractMathTask(prompt) {
     return null;
   }
 
-  // 1a. Unicode definite integral: ∫₀¹ [x⁴(1−x)⁴ / (1+x²)] dx  OR  ∫₀^(π/2) ln(sin x) dx
+  // 0a. General vertical circular motion mechanics problem
+  const vcTask = detectVerticalCircleTask(raw);
+  if (vcTask) return vcTask;
+
+  // 0b. Projectile passing through target (x0, y0)
+  const projTargetTask = detectProjectileTargetTask(raw);
+  if (projTargetTask) return projTargetTask;
+
+  // 0c. Rectangular block toppling vs sliding on inclined plane
+  const toppleTask = detectTopplingInclineTask(raw);
+  if (toppleTask) return toppleTask;
+
+  // 1a. Unicode definite integral: ∫₀¹ [x⁴(1−x)⁴ / (1+x²)] dx  OR  ∫₀¹ ln(1+x)/(1+x²) dx  OR  ∫₀^(π/2) ln(sin x) dx
   const unicodeDefInt = norm.match(
     /∫\s*([₀₁₂₃₄₅₆₇₈₉]+|_\{?[^\s^]+\}?)\s*(\^\([^)]+\)|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+|\^\{?[^\s}]+\}?)\s*([^\n]+?)\s*d([xyt])\b/i,
   );
@@ -185,7 +214,20 @@ export function extractMathTask(prompt) {
     };
   }
 
-  // 2. Stationary points: "stationary points of f(x) = x³ − 6x² + 9x + 4"
+  // 2. Stationary points OR full function analysis (handles multi-line: "f(x) = x³ - 3x² - 9x + 5\nFind stationary points...")
+  const namedFns = extractNamedFunctionsFromText(raw);
+  if (
+    namedFns.length > 0 &&
+    /(?:stationary|turning|maximum|minimum|inflection|roots?|asymptote|discontinuit|hole|graph|plot|sketch|classify|analyse|analyze)/i.test(lower)
+  ) {
+    const fn = namedFns[0];
+    return {
+      op: /stationary|turning|classify/i.test(lower) ? "stationary_points" : "analyze_function",
+      expr: fn.expr,
+      var: fn.var || "x",
+      label: fn.label,
+    };
+  }
   const statMatch = norm.match(/stationary\s+points?\s+of\s+(?:[a-z]\s*\(\s*([a-z])\s*\)\s*=\s*|y\s*=\s*)?([^\n?.]+)/i);
   if (statMatch) {
     const expr = sanitizeMathFragment(statMatch[2]);
@@ -194,7 +236,7 @@ export function extractMathTask(prompt) {
     }
   }
 
-  // 3. Inequality: e.g. "(x-1)/(x+2) > 2" (skip arrow '->' in limits like "x -> 0")
+  // 3. Inequality: e.g. "(x-1)/(x+2) > 2" (skip arrow '->' in limits like "x -> 0" and positivity assumptions like "g > 0")
   const ineqMatch = norm.match(/([0-9a-zA-Z\s()[\]+\-*/^²³⁴−]+\s*(?:<=|>=|≤|≥|<|(?<!-)>)\s*[0-9a-zA-Z\s()[\]+\-*/^²³⁴−]+)/);
   if (
     ineqMatch &&
@@ -268,19 +310,24 @@ export function extractMathTask(prompt) {
     }
   }
 
-  // 9. Factor / Simplify
-  const factorMatch = norm.match(/(?:factori[sz]e|factor)\s*:?\s*([^\n?]+)/i);
-  if (factorMatch) {
+  // 9. Factor / Simplify (handles multi-line "Simplify:\nsqrt(2ga/3) × sqrt(5)/3\nAssume g and a are positive.")
+  const factorMatch = norm.match(/(?:factori[sz]e|factor)\s*:?\s*\n?\s*([^\n?]+)/i);
+  if (factorMatch && !/the\s+modified\s+function|it\b/i.test(factorMatch[1])) {
     const candidate = sanitizeMathFragment(factorMatch[1]);
-    if (candidate && /[a-z0-9]/.test(candidate) && candidate.length <= 90) {
-      return { op: "factor", expr: candidate };
+    if (candidate && /[a-z0-9]/.test(candidate) && candidate.length <= 120) {
+      return { op: "factor", expr: candidate, positive_vars: positiveVars };
     }
   }
-  const simplifyMatch = norm.match(/(?:simplify)\s*:?\s*([^\n?]+)/i);
+  const simplifyMatch = norm.match(/(?:simplify)\s*:?\s*\n+\s*([^\n?]+)|(?:simplify)\s*:?\s*([^\n?]+)/i);
   if (simplifyMatch) {
-    const candidate = sanitizeMathFragment(simplifyMatch[1]);
-    if (candidate && /[a-z0-9]/.test(candidate) && candidate.length <= 90) {
-      return { op: "simplify", expr: candidate };
+    const candidate = sanitizeMathFragment(simplifyMatch[1] || simplifyMatch[2]);
+    if (candidate && /[a-z0-9]/.test(candidate) && candidate.length <= 140) {
+      return {
+        op: "simplify",
+        expr: candidate,
+        positive_vars: positiveVars,
+        also_square: /square\s+of\s+the\s+result|verify\s+the\s+square/i.test(lower),
+      };
     }
   }
 
@@ -332,7 +379,7 @@ export async function computeVerifiedMath(prompt) {
   // 3. Extract and compute exact mathematical task via Python SymPy worker
   const task = extractMathTask(prompt);
   if (task) {
-    const sympyRes = await runSympyWorker(task, 18000);
+    const sympyRes = await runSympyWorker(task, 20000);
     if (sympyRes && sympyRes.ok) {
       return {
         ...sympyRes,
@@ -342,8 +389,8 @@ export async function computeVerifiedMath(prompt) {
     }
   }
 
-  // 4. Symmetry integral sin^n(x)/(sin^n(x) + cos^n(x)) on [0, pi/2] (if SymPy timed out on high power like sin^8)
-  if (/(?:0.*pi\/2|0.*π\/2|king'?s property)/i.test(lower) && /sin.*cos/.test(lower) && /\//.test(lower)) {
+  // 4. Symmetry integral sin^n(x)/(sin^n(x) + cos^n(x)) on [0, pi/2] (if SymPy timed out on high power)
+  if (/(?:0.*pi\/2|0.*π\/2|king'?s property)/i.test(lower) && /\bsin\b.*\bcos\b/.test(lower) && /\//.test(lower)) {
     const v = verifySymmetryIntegral();
     return {
       ok: true,
@@ -379,6 +426,484 @@ export async function computeVerifiedMath(prompt) {
   }
 
   return { ok: false, verification_status: "explanation_only" };
+}
+
+// =========================================================================
+// SPRINT 03.4A — CONTEXT-AWARE STRUCTURED MATH TOOLS & DYNAMIC GRAPH ENGINE
+// =========================================================================
+export async function computeStructuredMathTools(
+  prompt,
+  { threadMathContext = null, historyMsgs = [], teachingMode = "explain_simply", lang = "en", hintOnly = false } = {},
+) {
+  const ctx = parseThreadMathContext(threadMathContext);
+  const raw = String(prompt || "");
+  const lower = raw.toLowerCase();
+  const wantsGraph = detectGraphRequest(raw, teachingMode);
+  const falseClaims = detectFalsePremiseClaims(raw);
+
+  // Hydrate context from prior user turns if math_context_json was empty (backwards compatibility)
+  if (!ctx.currentFunction && Array.isArray(historyMsgs) && historyMsgs.length > 0) {
+    for (const msg of historyMsgs) {
+      if (msg.role === "user") {
+        const fns = extractNamedFunctionsFromText(msg.content);
+        if (fns.length > 0) {
+          ctx.originalFunction = ctx.originalFunction || fns[0];
+          ctx.currentFunction = fns[fns.length - 1];
+          ctx.functionsHistory = [...ctx.functionsHistory, ...fns].slice(-8);
+        }
+      }
+    }
+  }
+
+  // Extract any newly defined functions in the current prompt
+  const promptFns = extractNamedFunctionsFromText(raw);
+  if (promptFns.length > 0) {
+    if (!ctx.originalFunction) ctx.originalFunction = promptFns[0];
+    ctx.currentFunction = promptFns[promptFns.length - 1];
+    ctx.functionsHistory = [...ctx.functionsHistory, ...promptFns].slice(-8);
+  }
+
+  // 1. False-premise trap handling (with counterexample dynamic graphs for |x| and x³!)
+  if (falseClaims.length > 0) {
+    let diagram = null;
+    if (wantsGraph || /draw|graph|plot|sketch|counterexample/i.test(lower)) {
+      const plotRes = await runSympyWorker(
+        {
+          op: "plot_functions",
+          curves: falseClaims.map((c) => ({ label: c.counterexample_label, expr: c.counterexample_expr })),
+          domain: [-3, 3],
+          range: [-4, 4],
+          title_en: `Counterexample Graph: ${falseClaims.map((c) => c.counterexample_label).join(" and ")}`,
+          title_si: `ප්‍රතිඋදාහරණ ප්‍රස්තාරය: ${falseClaims.map((c) => c.counterexample_label).join(" සහ ")}`,
+        },
+        18000,
+      );
+      if (plotRes?.ok && plotRes.diagram) diagram = plotRes.diagram;
+    }
+    return {
+      verifiedMath: {
+        ok: true,
+        op: "false_premise_evaluation",
+        verified: true,
+        verification_status: "verified",
+        verification_method: "counterexample_analysis",
+        false_claims: falseClaims,
+        result_str: falseClaims.map((c) => `${c.claim} is FALSE (counterexample: ${c.counterexample_label})`).join("; "),
+        result_latex: falseClaims.map((c) => `\\text{Counterexample: } ${c.counterexample_label}`).join(",\\; "),
+        checked_operations: ["false_premise_counterexample_check"],
+      },
+      diagram,
+      updatedMathContext: ctx,
+    };
+  }
+
+  // 2. Multi-turn constant modification on active function (e.g. "Modify only the constant term so the local minimum lies on the x-axis" or "change the constant term to 27")
+  const modIntent = detectConstantModificationIntent(raw);
+  if (modIntent && (ctx.originalFunction || ctx.currentFunction)) {
+    const baseFn = ctx.originalFunction || ctx.currentFunction;
+    const baseAnalysis = await runSympyWorker({ op: "analyze_function", expr: baseFn.expr, var: baseFn.var || "x" }, 18000);
+    if (baseAnalysis?.ok) {
+      let modifiedExpr = null;
+      let verticalShift = 0;
+      let newConstVal = null;
+
+      if (modIntent.kind === "explicit_constant") {
+        newConstVal = modIntent.value;
+        modifiedExpr = replaceConstantTerm(baseFn.expr, newConstVal);
+        const origY0 = baseAnalysis.y_intercept?.y ?? 0;
+        verticalShift = newConstVal - origY0;
+      } else if (modIntent.kind === "align_local_min_x_axis") {
+        const minPt = (baseAnalysis.stationary_points || []).find((p) => p.kind === "local_minimum");
+        if (minPt) {
+          verticalShift = -minPt.y;
+          const origY0 = baseAnalysis.y_intercept?.y ?? 0;
+          newConstVal = origY0 + verticalShift;
+          modifiedExpr = replaceConstantTerm(baseFn.expr, newConstVal);
+        }
+      } else if (modIntent.kind === "align_local_max_x_axis") {
+        const maxPt = (baseAnalysis.stationary_points || []).find((p) => p.kind === "local_maximum");
+        if (maxPt) {
+          verticalShift = -maxPt.y;
+          const origY0 = baseAnalysis.y_intercept?.y ?? 0;
+          newConstVal = origY0 + verticalShift;
+          modifiedExpr = replaceConstantTerm(baseFn.expr, newConstVal);
+        }
+      }
+
+      if (modifiedExpr) {
+        const modAnalysis = await runSympyWorker({ op: "analyze_function", expr: modifiedExpr, var: baseFn.var || "x" }, 18000);
+        const modFnObj = {
+          name: "g(x)",
+          var: baseFn.var || "x",
+          expr: modifiedExpr,
+          label: `g(x) = ${modifiedExpr}`,
+        };
+        ctx.originalFunction = baseFn;
+        ctx.modifiedFunction = modFnObj;
+        ctx.currentFunction = modFnObj;
+
+        let diagram = null;
+        if (wantsGraph || detectCompareBothFunctionsIntent(raw)) {
+          const curves = detectCompareBothFunctionsIntent(raw)
+            ? [
+                { label: baseFn.label || `f(x) = ${baseFn.expr}`, expr: baseFn.expr },
+                { label: `g(x) = ${modifiedExpr}`, expr: modifiedExpr },
+              ]
+            : [{ label: `g(x) = ${modifiedExpr}`, expr: modifiedExpr }];
+          const plotRes = await runSympyWorker(
+            {
+              op: "plot_functions",
+              curves,
+              title_en: curves.length === 2 ? `Comparison: ${curves[0].label} & ${curves[1].label}` : curves[0].label,
+              title_si: curves.length === 2 ? `සංසන්දනය: ${curves[0].label} සහ ${curves[1].label}` : curves[0].label,
+            },
+            18000,
+          );
+          if (plotRes?.ok && plotRes.diagram) diagram = plotRes.diagram;
+        }
+
+        return {
+          verifiedMath: {
+            ok: true,
+            op: "function_modification",
+            verified: true,
+            verification_status: "verified",
+            verification_method: "symbolic_shift_factorization_and_extrema_check",
+            original_function: baseFn,
+            modified_function: modFnObj,
+            original_analysis: baseAnalysis,
+            modified_analysis: modAnalysis,
+            new_constant: newConstVal,
+            vertical_shift: verticalShift,
+            factored_str: modAnalysis?.factored_str || "",
+            factored_latex: modAnalysis?.factored_latex || "",
+            result_str: `New constant = ${newConstVal}, vertical translation = ${verticalShift > 0 ? `+${verticalShift}` : verticalShift} units, g(x) = ${modAnalysis?.factored_str || modifiedExpr}`,
+            result_latex: `c = ${newConstVal},\\; g(x) = ${modAnalysis?.factored_latex || modifiedExpr}`,
+            checked_operations: ["stationary_points", "vertical_translation", "symbolic_factorization", ...(diagram ? ["dynamic_graph_match"] : [])],
+          },
+          diagram,
+          updatedMathContext: ctx,
+        };
+      }
+    }
+  }
+
+  // 3. Follow-up comparison or graphing of BOTH functions in conversation context
+  if (detectCompareBothFunctionsIntent(raw) && ctx.originalFunction && ctx.modifiedFunction) {
+    const plotRes = await runSympyWorker(
+      {
+        op: "plot_functions",
+        curves: [
+          { label: ctx.originalFunction.label || `f(x) = ${ctx.originalFunction.expr}`, expr: ctx.originalFunction.expr },
+          { label: ctx.modifiedFunction.label || `g(x) = ${ctx.modifiedFunction.expr}`, expr: ctx.modifiedFunction.expr },
+        ],
+        title_en: `Comparison: ${ctx.originalFunction.label} & ${ctx.modifiedFunction.label}`,
+        title_si: `සංසන්දනය: ${ctx.originalFunction.label} සහ ${ctx.modifiedFunction.label}`,
+      },
+      18000,
+    );
+    if (plotRes?.ok) {
+      return {
+        verifiedMath: {
+          ok: true,
+          op: "compare_functions",
+          verified: true,
+          verification_status: "verified",
+          verification_method: "symbolic_multi_curve_analysis",
+          original_function: ctx.originalFunction,
+          modified_function: ctx.modifiedFunction,
+          diagram_curves: plotRes.diagram?.curves || [],
+          result_str: plotRes.diagram?.summary_note || "Compared original and modified functions.",
+          checked_operations: ["stationary_points", "dynamic_graph_match"],
+        },
+        diagram: plotRes.diagram,
+        updatedMathContext: ctx,
+      };
+    }
+  }
+
+  // 4. Primary deterministic computation (integrals, vertical circle, projectile target, toppling, surds, inequalities, stationary points, etc.)
+  let verifiedMath = await computeVerifiedMath(raw);
+  let diagram = verifiedMath?.diagram || null;
+
+  // 5. Context-aware follow-up on currentFunction when prompt doesn't repeat the formula (e.g. "Find its stationary points", "Draw its graph", "Calculate its roots")
+  if (!verifiedMath?.ok && ctx.currentFunction) {
+    const refersToActiveFn =
+      /\b(?:its|this\s+function|the\s+function|the\s+curve|the\s+cubic|the\s+polynomial|the\s+graph|draw\s+it|plot\s+it|sketch\s+it|factori[sz]e\s+it|turning\s+points?|stationary\s+points?|roots?|inflection)\b/i.test(
+        lower,
+      ) || wantsGraph;
+    if (refersToActiveFn) {
+      const an = await runSympyWorker(
+        { op: "analyze_function", expr: ctx.currentFunction.expr, var: ctx.currentFunction.var || "x" },
+        18000,
+      );
+      if (an?.ok) {
+        verifiedMath = {
+          ...an,
+          verification_status: "verified",
+          context_function: ctx.currentFunction,
+          checked_operations: ["symbolic_derivatives", "first_deriv_sign_test", "root_substitution_check"],
+        };
+      }
+    }
+  }
+
+  // 6. Dynamic Graph Generation (ONLY for genuine matching mathematical expressions — ZERO unrelated sine/quadratic fallbacks!)
+  if (!diagram && wantsGraph) {
+    if (/inclined\s+plane|free.?body\s+diagram|ආනත\s+තල/.test(lower) && !ctx.currentFunction && promptFns.length === 0) {
+      diagram = buildMechanicsDiagram(lang === "si" ? "si" : "en");
+    } else if (/v\s*\(\s*t\s*\)\s*=\s*2\s*[-−]\s*t|velocity.?time/.test(lower)) {
+      diagram = buildVelocityDiagram(hintOnly ? "positive" : "both", lang === "si" ? "si" : "en");
+    } else {
+      // Determine actual curve(s) to plot from current prompt OR conversation context
+      const curvesToPlot = [];
+      if (promptFns.length > 0) {
+        for (const fn of promptFns.slice(0, 3)) {
+          curvesToPlot.push({ label: fn.label, expr: fn.expr });
+        }
+      } else if (ctx.currentFunction) {
+        curvesToPlot.push({
+          label: ctx.currentFunction.label || `f(x) = ${ctx.currentFunction.expr}`,
+          expr: ctx.currentFunction.expr,
+        });
+      } else {
+        // Try extracting a standalone math expression after "draw/plot/sketch/graph"
+        const exprAfterDraw = raw.match(/(?:draw|plot|sketch|graph)(?:\s+the\s+graph\s+of|\s+the\s+curve)?\s*:?\s*([^\n?]+)/i);
+        if (exprAfterDraw) {
+          const cand = normalizeUnicodeExpression(exprAfterDraw[1])
+            .replace(/^(?:y|f\(x\)|g\(x\))\s*=\s*/i, "")
+            .replace(/\s+(?:using|with|and\s+explain|on\s+the\s+interval).*$/i, "")
+            .trim();
+          if (cand && /\bx\b|x[\^\d]|Abs\(x\)/i.test(cand) && cand.length <= 120 && !/\b(?:its|this|actual|graph|engine)\b/i.test(cand)) {
+            curvesToPlot.push({ label: `y = ${cand}`, expr: cand });
+          }
+        }
+      }
+
+      if (curvesToPlot.length > 0) {
+        const plotRes = await runSympyWorker(
+          {
+            op: "plot_functions",
+            curves: curvesToPlot,
+            title_en: curvesToPlot.map((c) => c.label).join(" & "),
+            title_si: curvesToPlot.map((c) => c.label).join(" සහ "),
+          },
+          18000,
+        );
+        if (plotRes?.ok && plotRes.diagram) {
+          diagram = plotRes.diagram;
+          if (verifiedMath?.ok) {
+            verifiedMath.checked_operations = [...(verifiedMath.checked_operations || []), "dynamic_graph_match"];
+          } else {
+            const c0 = plotRes.diagram.curves?.[0];
+            verifiedMath = {
+              ok: true,
+              op: "plot_functions",
+              verified: true,
+              verification_status: "verified",
+              verification_method: "symbolic_analysis_and_discontinuity_aware_sampling",
+              expr_str: c0?.expr || curvesToPlot[0].expr,
+              holes: c0?.holes || [],
+              vertical_asymptotes: c0?.vertical_asymptotes || [],
+              horizontal_asymptotes: c0?.horizontal_asymptotes || [],
+              roots: c0?.roots || [],
+              stationary_points: c0?.stationary_points || [],
+              inflection_points: c0?.inflection_points || [],
+              domain_str: c0?.domain_str || "",
+              result_str: plotRes.diagram.summary_note || `Plotted ${curvesToPlot[0].label}`,
+              checked_operations: ["domain_and_discontinuity_analysis", "dynamic_graph_match"],
+            };
+          }
+        }
+      }
+    }
+  }
+
+  // Record checked operations cleanly for expandable verification UI
+  if (verifiedMath?.ok && !Array.isArray(verifiedMath.checked_operations)) {
+    const ops = [];
+    if (verifiedMath.op) ops.push(verifiedMath.op);
+    if (Array.isArray(verifiedMath.roots) && verifiedMath.roots.length) ops.push("root_substitution_check");
+    if (Array.isArray(verifiedMath.stationary_points) && verifiedMath.stationary_points.length) ops.push("first_and_second_derivative_check");
+    if (diagram) ops.push("diagram_expression_match");
+    verifiedMath.checked_operations = ops;
+  }
+
+  return { verifiedMath, diagram, updatedMathContext: ctx };
+}
+
+// Legacy synchronous wrapper retained for backwards-compatible imports (ZERO unrelated sine fallback!)
+export function buildInteractiveGraphForPrompt(prompt, teachingMode, lang = "en", hintOnly = false) {
+  const intent = detectConversationIntent(prompt);
+  if (intent === "greeting" || intent === "study_guidance") return null;
+  const lower = normalizeSinglishForMath(prompt).toLowerCase();
+  if (!detectGraphRequest(prompt, teachingMode)) return null;
+  if (/inclined\s+plane|free.?body|ආනත\s+තල/.test(lower)) return buildMechanicsDiagram(lang === "si" ? "si" : "en");
+  if (/v\s*\(\s*t\s*\)\s*=\s*2\s*[-−]\s*t|velocity.?time/.test(lower)) return buildVelocityDiagram(hintOnly ? "positive" : "both", lang === "si" ? "si" : "en");
+  const qm = String(prompt || "").match(/([+-]?\d*)\s*x\^2\s*([+-]\s*\d+)\s*x\s*([+-]\s*\d+)/i);
+  if (qm) {
+    const a = qm[1] === "" || qm[1] === "+" ? 1 : qm[1] === "-" ? -1 : Number(qm[1]) || 1;
+    const b = Number(qm[2].replace(/\s+/g, "")) || 0;
+    const c = Number(qm[3].replace(/\s+/g, "")) || 0;
+    return {
+      kind: "interactive_plot",
+      preset: "quadratic_tangent",
+      title_en: `y = ${a}x² ${b >= 0 ? "+" : "−"} ${Math.abs(b)}x ${c >= 0 ? "+" : "−"} ${Math.abs(c)}`,
+      title_si: `y = ${a}x² ${b >= 0 ? "+" : "−"} ${Math.abs(b)}x ${c >= 0 ? "+" : "−"} ${Math.abs(c)}`,
+      xLabel: "x",
+      yLabel: "y",
+      domain: [-6, 6],
+      range: [-8, 10],
+      sliders: [
+        { id: "a", label: "a", min: -3, max: 3, step: 0.5, value: Math.max(-3, Math.min(3, a)) },
+        { id: "b", label: "b", min: -6, max: 6, step: 1, value: Math.max(-6, Math.min(6, b)) },
+        { id: "c", label: "c", min: -6, max: 6, step: 1, value: Math.max(-6, Math.min(6, c)) },
+        { id: "x0", label: "Tangent x₀", min: -4, max: 4, step: 0.5, value: 1 },
+      ],
+      hint_only: hintOnly,
+    };
+  }
+  return null;
+}
+
+// =========================================================================
+// INDEPENDENT POST-GENERATION INTERMEDIATE CALCULATION & CONSISTENCY CHECKER
+// =========================================================================
+export function extractVerifiableEqualities(text) {
+  const raw = String(text || "");
+  const claims = [];
+  const seen = new Set();
+
+  // Extract math spans ($...$ and $$...$$) containing chained equalities
+  const mathSpans = [];
+  for (const m of raw.matchAll(/\$\$([\s\S]*?)\$\$|\$([^$\n]+)\$/g)) {
+    const inner = (m[1] || m[2] || "").trim();
+    if (inner && inner.includes("=") && !/[<>≤≥]/.test(inner)) {
+      mathSpans.push(inner);
+    }
+  }
+  // Also catch simple plain arithmetic expressions like "6(3) - 6 = 18"
+  for (const m of raw.matchAll(/(?:^|[\s:;,(])(\d+\s*\(\s*-?\d+\s*\)\s*[+-]\s*\d+\s*=\s*-?\d+(?:\.\d+)?)/g)) {
+    mathSpans.push(m[1].trim());
+  }
+
+  for (const span of mathSpans) {
+    // Split chained equalities A = B = C -> check each adjacent pair
+    const parts = span
+      .split(/\s*=\s*/)
+      .map((p) => p.replace(/\\(?:text|mathbf|boxed)\{([^{}]*)\}/g, "$1").trim())
+      .filter(Boolean);
+    if (parts.length < 2) continue;
+
+    for (let i = 0; i < parts.length - 1; i++) {
+      let lhs = parts[i];
+      let rhs = parts[i + 1];
+      // Strip leading function-call label like f''(3) or v_y or h_{max} if there is a 3rd link (check the computation link 6(3)-6 = 18!)
+      if (/^[a-zA-Z][a-zA-Z0-9_'\\{}]*\s*(?:\([^)]+\))?$/.test(lhs) && i + 2 < parts.length) {
+        continue;
+      }
+      // Skip if either side contains derivatives/integrals/ellipsis/approx/words/trig identities or function notation like f'(x)
+      if (/\\int|\\sum|\\lim|d\/d|\.\.\.|\\approx|\\pm|\\text|for\s+|where\s+|if\s+|f''?\(|g''?\(|h''?\(|\\tan|\\sec|\\sin|\\cos/i.test(`${lhs} ${rhs}`)) continue;
+      if (lhs.length > 100 || rhs.length > 100) continue;
+      // Only check pairs where LHS has an operator (+, -, *, /, ^, sqrt, frac, paren multiplication) so variable assignments like "x = 3" are skipped
+      if (!/[+\-*/^]|\\frac|\\sqrt|\d\s*\(/.test(lhs)) continue;
+      const key = `${lhs}==${rhs}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      claims.push({ raw: `${lhs} = ${rhs}`, lhs, rhs });
+      if (claims.length >= 20) break;
+    }
+    if (claims.length >= 20) break;
+  }
+  return claims;
+}
+
+export async function verifyGeneratedMathResponse(
+  generatedText,
+  { prompt = "", verifiedMath = null, diagram = null, intent = "math_problem" } = {},
+) {
+  const text = String(generatedText || "");
+  const lower = text.toLowerCase();
+  const consistencyIssues = [];
+
+  // 1. Check graph refusal contradiction when a real interactive graph or diagram IS attached
+  if (diagram && /cannot\s+(?:draw|display|render|generate|plot)\s+(?:interactive\s+)?(?:graphs?|diagrams?|plots?)|unable\s+to\s+(?:draw|display|render)\s+(?:graphs?|diagrams?)/i.test(lower)) {
+    consistencyIssues.push("Model falsely claimed it cannot draw graphs even though an interactive mathematical graph/diagram is rendered below the response.");
+  }
+
+  // 2. Check ASCII art substitution when a real diagram exists
+  if (diagram && /(?:^\s*[|+\\/\-]{6,}\s*$|```[\s\S]*?[|+]{3,}[\s\S]*?```)/m.test(text)) {
+    consistencyIssues.push("Response includes raw ASCII art instead of referencing the deterministic interactive diagram.");
+  }
+
+  // 3. Check sycophantic agreement on false-premise questions
+  if (
+    (intent === "false_premise" || verifiedMath?.op === "false_premise_evaluation") &&
+    /^\s*(?:yes[,!.]|you(?:'re|\s+are)\s+(?:absolutely\s+)?right|that(?:'s|\s+is)\s+(?:completely\s+)?correct|great\s+observation|correct[,!])/i.test(text)
+  ) {
+    consistencyIssues.push("Response opened by agreeing with a false mathematical premise instead of clearly rejecting it first.");
+  }
+
+  // 4. Check stationary points include full (x, y) coordinates when stationary points were computed
+  if (verifiedMath?.stationary_points?.length > 0 && /stationary\s+points?/i.test(prompt)) {
+    const missingCoords = verifiedMath.stationary_points.filter(
+      (p) => !text.includes(`(${p.x_str}, ${p.y_str})`) && !text.includes(`(${p.x_str},${p.y_str})`) && !text.includes(`${p.y_str}`),
+    );
+    if (missingCoords.length > 0) {
+      consistencyIssues.push(
+        `Missing full (x, y) stationary point coordinates: ${missingCoords.map((p) => `(${p.x_str}, ${p.y_str})`).join(", ")}.`,
+      );
+    }
+  }
+
+  // 5. Run SymPy independent intermediate equation verification on extracted equalities
+  const positiveVars = extractPositiveVars(prompt);
+  const claims = extractVerifiableEqualities(text);
+  let claimRes = { ok: true, verified_count: 0, failed_count: 0, verified_items: [], discrepancies: [] };
+  if (claims.length > 0) {
+    const workerOut = await runSympyWorker({ op: "verify_claims", claims, positive_vars: positiveVars }, 14000);
+    if (workerOut?.ok) claimRes = workerOut;
+  }
+
+  // 6. Check critical vertical-circle physics sign consistency (never mix T - mg cos θ and T + mg cos θ without redefining θ)
+  if (verifiedMath?.op === "mechanics_vertical_circle") {
+    const hasMinus = /T\s*-\s*m\s*g\s*\\?cos/.test(text);
+    const hasPlus = /T\s*\+\s*m\s*g\s*\\?cos/.test(text);
+    if (hasMinus && hasPlus) {
+      consistencyIssues.push("Inconsistent vertical-circle radial equation sign (mixed T - mg cos θ and T + mg cos θ under the same angle θ).");
+    }
+    if (verifiedMath.h_max_str === "50*a/27" && !/(?:50\s*a?\s*\/\s*27|\\frac\{50\s*a\}\{27\}|\\frac\{50\}\{27\}\s*a)/.test(text)) {
+      consistencyIssues.push("Final maximum vertical height must match verified symbolic result 50a/27.");
+    }
+  }
+
+  const discrepancies = claimRes.discrepancies || [];
+  const needsCorrection = discrepancies.length > 0 || consistencyIssues.length > 0;
+
+  let correctionPrompt = "";
+  if (needsCorrection) {
+    const lines = [
+      "Revise your mathematical response to fix EVERY verified discrepancy below cleanly and concisely (do NOT mention this audit or apologize verbosely — just present the clean, corrected solution):",
+    ];
+    for (const d of discrepancies) {
+      lines.push(`- Incorrect intermediate calculation: "${d.raw}". Under active assumptions, "${d.lhs}" simplifies to: $${d.expected_latex}$ (plain: ${d.expected_str}). Recompute all dependent steps using this exact value.`);
+    }
+    for (const issue of consistencyIssues) {
+      lines.push(`- Consistency issue: ${issue}`);
+    }
+    correctionPrompt = lines.join("\n");
+  }
+
+  return {
+    ok: !needsCorrection,
+    needsCorrection,
+    checkedClaimsCount: claims.length,
+    verifiedClaimsCount: Number(claimRes.verified_count || 0),
+    failedClaimsCount: discrepancies.length,
+    discrepancies,
+    consistencyIssues,
+    correctionPrompt,
+  };
 }
 
 // Check student multi-step working using SymPy step-by-step equivalence checker
@@ -422,146 +947,4 @@ export async function verifyStudentWorkingSteps(rawWorking, expectedAnswer = "")
       note_si: "මෙම පියවර සංකේතාත්මකව පරීක්ෂා කළ නොහැකි විය — ගුරුවරයා සමඟ පරීක්ෂා කරන්න.",
     })),
   };
-}
-
-// Build a strictly validated interactive math graph spec ONLY when genuinely requested for a matching topic
-export function buildInteractiveGraphForPrompt(prompt, teachingMode, lang = "en", hintOnly = false) {
-  const intent = detectConversationIntent(prompt);
-  if (intent === "greeting" || intent === "study_guidance") return null;
-
-  const lower = normalizeSinglishForMath(prompt).toLowerCase();
-  const wantsGraph =
-    teachingMode === "visual_mode" ||
-    /\b(graph|plot|sketch|draw a graph|draw the|interactive graph|free.?body diagram|shaded area)\b|ප්‍රස්තාරය|රූප සටහන/.test(
-      lower,
-    );
-  if (!wantsGraph) return null;
-
-  if (/inclined|friction|normal reaction|free.?body|ආනත තල/.test(lower)) {
-    return buildMechanicsDiagram(lang === "si" ? "si" : "en");
-  }
-
-  if (/v\s*\(\s*t\s*\)|2\s*[-−]\s*t|velocity.?time|ප්‍රවේග.*කාල/.test(lower)) {
-    return buildVelocityDiagram(hintOnly ? "positive" : "both", lang === "si" ? "si" : "en");
-  }
-
-  if (/projectile|trajectory|range|ප්‍රක්ෂිප්ත/.test(lower)) {
-    return {
-      kind: "interactive_plot",
-      preset: "projectile",
-      title_en: "Interactive Projectile Trajectory",
-      title_si: "අන්තර්ක්‍රියාකාරී ප්‍රක්ෂිප්ත පථය",
-      xLabel: "x (m)",
-      yLabel: "y (m)",
-      domain: [0, 45],
-      range: [0, 18],
-      sliders: [
-        { id: "u", label: "Initial speed u (m/s)", min: 10, max: 30, step: 1, value: 20 },
-        { id: "deg", label: "Launch angle θ (°)", min: 15, max: 75, step: 5, value: 45 },
-      ],
-      hint_only: hintOnly,
-    };
-  }
-
-  if (/arctan/.test(lower) && /integral|integrate|shaded|area under|අනුකලන/.test(lower)) {
-    return {
-      kind: "interactive_plot",
-      preset: "integral_arctan",
-      title_en: "Shaded Integral Area: y = arctan(x) / (1 + x)²",
-      title_si: "අනුකල වර්ගඵලය: y = arctan(x) / (1 + x)²",
-      xLabel: "x",
-      yLabel: "y",
-      domain: [-0.2, 1.5],
-      range: [-0.05, 0.35],
-      shade: { from: 0, to: 1 },
-      sliders: [{ id: "b", label: "Upper limit b", min: 0.2, max: 1.4, step: 0.1, value: 1.0 }],
-      hint_only: hintOnly,
-    };
-  }
-
-  if (/x\^2|x²/.test(lower) && /integral|integrate|shaded|area under|අනුකලන/.test(lower) && !/1\s*\+\s*x/.test(lower)) {
-    return {
-      kind: "interactive_plot",
-      preset: "integral_power",
-      title_en: "Interactive Definite Integral: y = a·x²",
-      title_si: "අන්තර්ක්‍රියාකාරී නිශ්චිත අනුකලය: y = a·x²",
-      xLabel: "x",
-      yLabel: "y",
-      domain: [-1, 3],
-      range: [-0.5, 6],
-      shade: { from: 0, to: 1 },
-      sliders: [
-        { id: "a", label: "Coefficient a", min: 0.5, max: 3, step: 0.5, value: 1 },
-        { id: "b", label: "Upper limit b", min: 0.5, max: 2.5, step: 0.25, value: 1 },
-      ],
-      hint_only: hintOnly,
-    };
-  }
-
-  if (/sin|cos|tan|trig|wave|ත්‍රිකෝණමිති/.test(lower)) {
-    return {
-      kind: "interactive_plot",
-      preset: "trig_wave",
-      title_en: "Interactive Trigonometric Curve: y = A sin(Bx)",
-      title_si: "ත්‍රිකෝණමිතික වක්‍රය: y = A sin(Bx)",
-      xLabel: "x (rad)",
-      yLabel: "y",
-      domain: [-6.5, 6.5],
-      range: [-3.5, 3.5],
-      sliders: [
-        { id: "A", label: "Amplitude A", min: 0.5, max: 3, step: 0.5, value: 1 },
-        { id: "B", label: "Frequency B", min: 0.5, max: 3, step: 0.5, value: 1 },
-      ],
-      hint_only: hintOnly,
-    };
-  }
-
-  if (/complex|argand|modulus|argument|සංකීර්ණ/.test(lower)) {
-    return {
-      kind: "interactive_plot",
-      preset: "complex_plane",
-      title_en: "Interactive Argand Diagram: z = a + bi",
-      title_si: "අන්තර්ක්‍රියාකාරී ආගන්ඩ් සටහන: z = a + bi",
-      xLabel: "Re(z)",
-      yLabel: "Im(z)",
-      domain: [-5, 5],
-      range: [-5, 5],
-      sliders: [
-        { id: "a", label: "Real part a", min: -4, max: 4, step: 0.5, value: 3 },
-        { id: "b", label: "Imaginary part b", min: -4, max: 4, step: 0.5, value: 2 },
-      ],
-      hint_only: hintOnly,
-    };
-  }
-
-  if (/parabola|quadratic|tangent|vertex|x\^2|x²/.test(lower) || teachingMode === "visual_mode") {
-    let a = 1;
-    let b = -2;
-    let c = -3;
-    const qm = prompt.match(/([+-]?\d*)\s*x\^2\s*([+-]\s*\d+)\s*x\s*([+-]\s*\d+)/i);
-    if (qm) {
-      a = qm[1] === "" || qm[1] === "+" ? 1 : qm[1] === "-" ? -1 : Number(qm[1]) || 1;
-      b = Number(qm[2].replace(/\s+/g, "")) || 0;
-      c = Number(qm[3].replace(/\s+/g, "")) || 0;
-    }
-    return {
-      kind: "interactive_plot",
-      preset: "quadratic_tangent",
-      title_en: "Interactive Curve & Tangent Explorer: y = ax² + bx + c",
-      title_si: "වක්‍රය සහ ස්පර්ශකය: y = ax² + bx + c",
-      xLabel: "x",
-      yLabel: "y",
-      domain: [-6, 6],
-      range: [-8, 10],
-      sliders: [
-        { id: "a", label: "a", min: -3, max: 3, step: 0.5, value: Math.max(-3, Math.min(3, a || 1)) },
-        { id: "b", label: "b", min: -6, max: 6, step: 1, value: Math.max(-6, Math.min(6, b)) },
-        { id: "c", label: "c", min: -6, max: 6, step: 1, value: Math.max(-6, Math.min(6, c)) },
-        { id: "x0", label: "Tangent x₀", min: -4, max: 4, step: 0.5, value: 1 },
-      ],
-      hint_only: hintOnly,
-    };
-  }
-
-  return null;
 }
