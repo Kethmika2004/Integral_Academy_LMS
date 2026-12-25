@@ -5,6 +5,10 @@
 // - HARD-RESTRICTS Google Gemini Developer API Free Tier to verified 18+ owner/staff evaluation ONLY
 //   (per official Gemini API Additional Terms prohibiting apps directed to/likely accessed by under-18 users).
 
+import { loadServerEnv } from "./env-loader.mjs";
+
+loadServerEnv();
+
 export const PAID_BLOCKED_PROVIDERS = new Set([
   "openai",
   "anthropic",
@@ -54,9 +58,9 @@ export const FREE_PROVIDER_CATALOG = {
     requiresPaymentMethod: false,
     autoCharges: false,
     sriLankaAvailable: true,
-    allowUnder18: true, // 13+ with guardian consent & zero-data-retention default
+    allowUnder18: false, // Verified Dec 2026: Groq Services Agreement requires 18+; enabled for owner/admin benchmark & verified 18+ only (minors stay strictly local)
     trainsOnData: false,
-    dataRetention: "Zero inference data retention by default (max 30d abuse/error logs)",
+    dataRetention: "Zero inference data retention by default (no training; max 30d abuse/error logs). Groq ToS requires 18+ (minors stay strictly local).",
     docsUrl: "https://console.groq.com/docs/rate-limits",
     privacyUrl: "https://console.groq.com/docs/your-data",
     consoleUrl: "https://console.groq.com/keys",
@@ -184,7 +188,7 @@ export function assertZeroCostEndpoint({ providerId, modelId = "", requesterRole
     );
   }
   if (pid === "gemini_free_eval") {
-    const isAdultStaff = (requesterRole === "owner" || requesterRole === "staff") && verified18Plus === true;
+    const isAdultStaff = ["owner", "admin", "staff"].includes(requesterRole) && verified18Plus === true;
     if (!isAdultStaff) {
       throw Object.assign(
         new Error("Gemini Developer API Free Tier is strictly restricted to verified 18+ owner/staff evaluation per Google AI Studio Terms."),
@@ -192,10 +196,61 @@ export function assertZeroCostEndpoint({ providerId, modelId = "", requesterRole
       );
     }
   }
+  if (pid === "groq_free") {
+    const isEligible = ["owner", "admin", "staff"].includes(requesterRole) || verified18Plus === true;
+    if (!isEligible) {
+      throw Object.assign(
+        new Error("GroqCloud Free Tier requires 18+ eligibility per Groq Services Agreement; unverified or minor student accounts stay strictly local."),
+        { code: "AGE_RESTRICTED_18PLUS", status: 403 },
+      );
+    }
+  }
   return spec;
 }
 
+const lastProviderRateLimits = new Map();
+
+export function getLastProviderRateLimits(providerId) {
+  return lastProviderRateLimits.get(providerId) || null;
+}
+
+export function clearProviderRateLimitsCache() {
+  lastProviderRateLimits.clear();
+}
+
+function extractRateLimitHeaders(headers) {
+  if (!headers?.get) return null;
+  const limitRequests = headers.get("x-ratelimit-limit-requests");
+  const remainingRequests = headers.get("x-ratelimit-remaining-requests");
+  const resetRequests = headers.get("x-ratelimit-reset-requests");
+  const limitTokens = headers.get("x-ratelimit-limit-tokens");
+  const remainingTokens = headers.get("x-ratelimit-remaining-tokens");
+  const resetTokens = headers.get("x-ratelimit-reset-tokens");
+  if (!limitRequests && !remainingRequests && !limitTokens && !remainingTokens) return null;
+  return {
+    limit_requests: limitRequests ? Number(limitRequests) : null,
+    remaining_requests: remainingRequests ? Number(remainingRequests) : null,
+    reset_requests: resetRequests || null,
+    limit_tokens: limitTokens ? Number(limitTokens) : null,
+    remaining_tokens: remainingTokens ? Number(remainingTokens) : null,
+    reset_tokens: resetTokens || null,
+    observed_at: new Date().toISOString(),
+  };
+}
+
+function normalizeModelMathDelimiters(raw) {
+  let s = String(raw || "");
+  s = s.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  const openThink = s.toLowerCase().indexOf("<think>");
+  if (openThink !== -1) s = s.slice(0, openThink);
+  // Normalize \[ ... \] -> $$ ... $$ and \( ... \) -> $ ... $ cleanly for consistent rendering & copy/export
+  s = s.replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner) => `\n$$\n${String(inner || "").trim()}\n$$\n`);
+  s = s.replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner) => `$${String(inner || "").trim()}$`);
+  return s.trim();
+}
+
 export function isProviderConfigured(providerId) {
+  loadServerEnv();
   const spec = FREE_PROVIDER_CATALOG[providerId];
   if (!spec) return false;
   if (!spec.requiresApiKey) return true;
@@ -280,10 +335,12 @@ async function callOpenAiCompatibleFree({
   messages,
   maxTokens = 1600,
   temperature = 0.2,
+  reasoningEffort = null,
   timeoutMs = 60000,
   onToken = null,
   externalSignal = null,
   fetchImpl = fetch,
+  maxRetries = 1,
 }) {
   const started = Date.now();
   const ctrl = new AbortController();
@@ -297,24 +354,54 @@ async function callOpenAiCompatibleFree({
     externalSignal.addEventListener("abort", onAbort, { once: true });
   }
 
+  let streamedText = "";
+  let emittedAnyToken = false;
+
   try {
     const stream = Boolean(onToken);
-    const res = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-        ...extraHeaders,
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        max_tokens: Math.min(4096, Math.max(128, Number(maxTokens) || 1600)),
-        temperature,
-        stream,
-      }),
-      signal: ctrl.signal,
-    });
+    const effectiveMaxTokens = Math.min(4096, Math.max(128, Number(maxTokens) || 1600));
+    const reqBody = {
+      model,
+      messages,
+      temperature,
+      stream,
+    };
+    if (providerId === "groq_free") {
+      reqBody.max_completion_tokens = effectiveMaxTokens;
+      if (stream) reqBody.stream_options = { include_usage: true };
+      if (reasoningEffort && /^openai\/gpt-oss/i.test(model)) {
+        reqBody.reasoning_effort = reasoningEffort;
+      }
+    } else {
+      reqBody.max_tokens = effectiveMaxTokens;
+    }
+
+    let res = null;
+    let attempt = 0;
+    while (true) {
+      try {
+        res = await fetchImpl(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+            ...extraHeaders,
+          },
+          body: JSON.stringify(reqBody),
+          signal: ctrl.signal,
+        });
+        break;
+      } catch (netErr) {
+        if (ctrl.signal.aborted || attempt >= maxRetries || emittedAnyToken) throw netErr;
+        attempt += 1;
+        await new Promise((r) => setTimeout(r, 800 * attempt));
+      }
+    }
+
+    const rateLimits = extractRateLimitHeaders(res.headers);
+    if (rateLimits) {
+      lastProviderRateLimits.set(providerId, { ...rateLimits, model });
+    }
 
     if (res.status === 429) {
       const retryAfterMs = parseRetryAfterMs(res.headers);
@@ -322,6 +409,7 @@ async function callOpenAiCompatibleFree({
         code: "RATE_LIMITED_429",
         status: 429,
         retryAfterMs,
+        rateLimits,
         providerId,
       });
     }
@@ -341,80 +429,101 @@ async function callOpenAiCompatibleFree({
       });
     }
 
-    let text = "";
     let ttftMs = 0;
     let inputTokens = 0;
     let outputTokens = 0;
+    let reasoningTokens = 0;
     let doneReason = "stop";
 
     if (stream && res.body) {
       const reader = res.body.getReader();
       const decoder = new TextDecoder("utf-8");
       let buf = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split(/\r?\n/);
-        buf = lines.pop() || "";
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const payload = trimmed.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(payload);
-            const delta = parsed?.choices?.[0]?.delta?.content || "";
-            if (delta) {
-              if (!ttftMs) ttftMs = Date.now() - started;
-              text += delta;
-              onToken(delta);
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split(/\r?\n/);
+          buf = lines.pop() || "";
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith("data:")) continue;
+            const payload = trimmed.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(payload);
+              const delta = parsed?.choices?.[0]?.delta?.content || "";
+              if (delta) {
+                if (!ttftMs) ttftMs = Date.now() - started;
+                emittedAnyToken = true;
+                streamedText += delta;
+                onToken(delta);
+              }
+              const finish = parsed?.choices?.[0]?.finish_reason;
+              if (finish) doneReason = finish;
+              const u = parsed?.usage || parsed?.x_groq?.usage;
+              if (u) {
+                inputTokens = Number(u.prompt_tokens || inputTokens);
+                outputTokens = Number(u.completion_tokens || outputTokens);
+                reasoningTokens = Number(u.completion_tokens_details?.reasoning_tokens || reasoningTokens);
+              }
+            } catch {
+              // Skip partial chunk
             }
-            const finish = parsed?.choices?.[0]?.finish_reason;
-            if (finish) doneReason = finish;
-            if (parsed?.usage) {
-              inputTokens = Number(parsed.usage.prompt_tokens || inputTokens);
-              outputTokens = Number(parsed.usage.completion_tokens || outputTokens);
-            }
-          } catch {
-            // Skip partial chunk
           }
         }
+      } catch (streamErr) {
+        if (ctrl.signal.aborted) throw streamErr;
+        throw Object.assign(new Error(sanitizeErrorText(streamErr?.message || "Stream interrupted")), {
+          code: "STREAM_INTERRUPTED",
+          partialText: normalizeModelMathDelimiters(streamedText),
+          providerId,
+        });
       }
     } else {
       const data = await res.json();
       ttftMs = Date.now() - started;
-      text = String(data?.choices?.[0]?.message?.content || "").trim();
+      streamedText = String(data?.choices?.[0]?.message?.content || "").trim();
       doneReason = data?.choices?.[0]?.finish_reason || "stop";
       inputTokens = Number(data?.usage?.prompt_tokens || 0);
       outputTokens = Number(data?.usage?.completion_tokens || 0);
-      if (onToken && text) onToken(text);
+      reasoningTokens = Number(data?.usage?.completion_tokens_details?.reasoning_tokens || 0);
+      if (onToken && streamedText) onToken(streamedText);
     }
 
+    const cleanText = normalizeModelMathDelimiters(streamedText);
     const latencyMs = Math.max(1, Date.now() - started);
-    if (!outputTokens && text) outputTokens = Math.max(1, Math.round(text.length / 4));
+    if (!outputTokens && cleanText) outputTokens = Math.max(1, Math.round(cleanText.length / 4));
     const tokensPerSec = Number((outputTokens / Math.max(0.05, latencyMs / 1000)).toFixed(2));
     return {
       ok: true,
       providerId,
       model,
-      text: text.trim(),
+      text: cleanText,
       ttftMs: ttftMs || latencyMs,
       latencyMs,
       inputTokens,
       outputTokens,
+      reasoningTokens,
       tokensPerSec,
       doneReason,
+      rateLimits,
       costUsd: 0,
     };
   } catch (err) {
     if (err?.code) throw err;
     if (ctrl.signal.aborted) {
       const reason = ctrl.signal.reason === "CANCELLED" ? "CANCELLED" : "TIMEOUT";
-      throw Object.assign(new Error(`${providerId} request ${reason.toLowerCase()}`), { code: reason, providerId });
+      throw Object.assign(new Error(`${providerId} request ${reason.toLowerCase()}`), {
+        code: reason,
+        partialText: normalizeModelMathDelimiters(streamedText),
+        providerId,
+      });
     }
     throw Object.assign(new Error(sanitizeErrorText(err?.message || "Network error")), {
       code: "NETWORK_ERROR",
+      partialText: normalizeModelMathDelimiters(streamedText),
       providerId,
     });
   } finally {
@@ -429,12 +538,14 @@ export async function generateWithFreeProvider({
   messages = [],
   maxTokens = 1600,
   temperature = 0.2,
+  reasoningEffort = null,
   timeoutMs = 60000,
   onToken = null,
   externalSignal = null,
   requesterRole = "student",
   verified18Plus = false,
   fetchImpl = fetch,
+  maxRetries = 1,
 }) {
   const effectiveModel = getProviderModelId(providerId, "si", model);
   assertZeroCostEndpoint({ providerId, modelId: effectiveModel, requesterRole, verified18Plus });
@@ -455,10 +566,12 @@ export async function generateWithFreeProvider({
       messages,
       maxTokens,
       temperature,
+      reasoningEffort,
       timeoutMs,
       onToken,
       externalSignal,
       fetchImpl,
+      maxRetries,
     });
   }
 

@@ -2,7 +2,7 @@
 // Tracks daily requests, input/output tokens, HTTP 429 cooldowns, per-student daily/minute caps,
 // conservative global free caps, and student external-processing consent (strictly $0.00 expenditure).
 
-import { FREE_PROVIDER_CATALOG, getConfiguredFreeProvidersStatus } from "./ai-free-providers.mjs";
+import { FREE_PROVIDER_CATALOG, getConfiguredFreeProvidersStatus, getLastProviderRateLimits } from "./ai-free-providers.mjs";
 
 // In-memory rate-limit backoff & short-window per-student minute limiter (complemented by PostgreSQL daily persistence)
 const providerBackoffUntil = new Map(); // providerId -> epochMs
@@ -248,6 +248,7 @@ export async function getProviderUsageDashboard(sql, cfg = {}) {
       connectionStatus = backoffMs > 0 ? "rate_limited_backoff" : remaining <= 0 ? "daily_quota_exhausted" : "ready";
     }
 
+    const liveRateLimits = getLastProviderRateLimits(p.id);
     providers.push({
       ...p,
       connection_status: connectionStatus,
@@ -255,6 +256,7 @@ export async function getProviderUsageDashboard(sql, cfg = {}) {
       daily_requests: usage.requests,
       daily_cap_conservative: cap,
       remaining_daily_quota: remaining,
+      live_rate_limits: liveRateLimits,
       daily_input_tokens: usage.input_tokens,
       daily_output_tokens: usage.output_tokens,
       daily_rate_limit_hits: usage.rate_limit_hits,

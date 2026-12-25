@@ -1388,6 +1388,16 @@ export type AdminAiDashboard = {
       daily_requests: number;
       daily_cap_conservative: number;
       remaining_daily_quota: number;
+      live_rate_limits?: {
+        limit_requests: number | null;
+        remaining_requests: number | null;
+        reset_requests: string | null;
+        limit_tokens: number | null;
+        remaining_tokens: number | null;
+        reset_tokens: string | null;
+        observed_at: string;
+        model?: string;
+      } | null;
       daily_input_tokens: number;
       daily_output_tokens: number;
       daily_rate_limit_hits: number;

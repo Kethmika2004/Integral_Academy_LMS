@@ -499,6 +499,13 @@ export function AdminTutorDesk({
                     <div className="text-[10px] text-muted-foreground">
                       Tokens today: {p.daily_input_tokens} in / {p.daily_output_tokens} out · 429s: {p.daily_rate_limit_hits} · Errors: {p.daily_errors}
                     </div>
+                    {p.live_rate_limits && (
+                      <div className="rounded-lg border border-sky-500/25 bg-sky-500/8 px-2 py-1 text-[10px] text-sky-800 dark:text-sky-200">
+                        Live provider headers: {p.live_rate_limits.remaining_requests ?? "?"}/{p.live_rate_limits.limit_requests ?? "?"} req left ·{" "}
+                        {p.live_rate_limits.remaining_tokens ?? "?"}/{p.live_rate_limits.limit_tokens ?? "?"} TPM left
+                        {p.live_rate_limits.reset_requests ? ` (resets ${p.live_rate_limits.reset_requests})` : ""}
+                      </div>
+                    )}
                     <div className="text-[10px] text-muted-foreground">{p.data_retention}</div>
                   </div>
                 ))}

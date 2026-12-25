@@ -160,8 +160,8 @@ export async function selectZeroCostRoute(
     };
   }
 
-  // Hard rule 4: Student disclosure / consent required before external processing (owner/staff benchmarking exempt)
-  const isStaff = userRole === "owner" || userRole === "staff";
+  // Hard rule 4: Student disclosure / consent required before external processing (owner/admin/staff benchmarking exempt)
+  const isStaff = ["owner", "admin", "staff"].includes(userRole);
   if (!isStaff && !studentExternalConsent) {
     return {
       target: "ollama_local",
@@ -222,8 +222,14 @@ export async function selectZeroCostRoute(
   for (const pid of uniqueCandidates) {
     const spec = FREE_PROVIDER_CATALOG[pid];
     if (!spec) continue;
-    // Age check: NEVER allow under-18 / student traffic on 18+-restricted providers
-    if (!spec.allowUnder18 && !(isStaff && verified18Plus)) {
+    // Age & Terms check:
+    // - gemini_free_eval: strictly 18+ owner/staff evaluation ONLY
+    // - groq_free (allowUnder18=false per Groq 18+ Services Agreement): owner/admin/staff benchmark OR verified 18+ consented adult only; minors stay strictly local!
+    if (pid === "gemini_free_eval" && !(isStaff && verified18Plus)) {
+      skipped.push({ provider: pid, reason: "age_restricted_18plus" });
+      continue;
+    }
+    if (!spec.allowUnder18 && !(isStaff || verified18Plus)) {
       skipped.push({ provider: pid, reason: "age_restricted_18plus" });
       continue;
     }

@@ -557,8 +557,12 @@ export async function executeIntegralAiTurn({
     isTemporary ? Promise.resolve({ personalization_enabled: false }) : loadStudentAiMemory(sql, user),
   ]);
 
+  const strictNumberOnly =
+    /\b(?:give\s+only\s+the\s+numerical\s+answer|only\s+the\s+numerical\s+answer|just\s+give\s+(?:me\s+)?the\s+number|only\s+the\s+number)\b/i.test(
+      prompt,
+    );
   const verifiedMath = toolBundle?.verifiedMath || { ok: false, verification_status: "explanation_only" };
-  const diagram = toolBundle?.diagram || null;
+  const diagram = strictNumberOnly ? null : (toolBundle?.diagram || null);
   const updatedMathContext = toolBundle?.updatedMathContext || threadMathContext;
   const solutionPlan = planMathRequirements(effectiveMathPrompt);
 
@@ -686,6 +690,7 @@ export async function executeIntegralAiTurn({
     explicitPrivate: Boolean(body.private_only),
   });
   const consentState = await getStudentExternalConsent(sql, user.id);
+  const isOwnerOrAdmin = ["owner", "admin", "staff"].includes(user.role);
   const zeroCostRoute = await selectZeroCostRoute(sql, {
     cfg: cfg || {},
     providerModeOverride: body.provider_mode_override || null,
@@ -694,13 +699,13 @@ export async function executeIntegralAiTurn({
     intent,
     sensitivity,
     userRole: user.role,
-    verified18Plus: Boolean(body.verified_18_plus && ["owner", "staff", "admin"].includes(user.role)),
+    verified18Plus: Boolean((body.verified_18_plus && isOwnerOrAdmin) || (isOwnerOrAdmin && body.free_provider_override === "groq_free")),
     studentExternalConsent: consentState.consented,
     accountId: user.id,
     explicitProvider: body.free_provider_override || null,
   });
 
-  // LEVEL 0 — Zero-Cost Free Cloud Hybrid Route (ONLY when privacy-cleared, consented, configured & within free quota!)
+  // LEVEL 0 — Zero-Cost Free Cloud Hybrid Route (ONLY when privacy-cleared, age/terms-cleared, configured & within free quota!)
   let freeCloudSucceeded = false;
   let assembledText = "";
   let englishDraftForFallback = "";
@@ -711,6 +716,8 @@ export async function executeIntegralAiTurn({
     const externalCandidates = zeroCostRoute.candidates.filter((id) => id !== "ollama_local");
     const directTeacherSystem = buildDirectMultilingualTeacherPrompt({
       responseLang: langInfo.responseLang,
+      intent,
+      teachingMode,
       educationalIntent: eduIntent,
       verifiedMath: effectiveHintOnly ? null : verifiedMath,
       diagram: effectiveHintOnly ? null : diagram,
@@ -718,32 +725,51 @@ export async function executeIntegralAiTurn({
       verbosity: cfg?.response_verbosity || "balanced",
       hintOnly: effectiveHintOnly,
       dailyChallengeGuard: integrityGuard.guarded,
+      strictNumberOnly,
     });
+    const singlishNote =
+      !strictNumberOnly && langInfo.detected === "singlish"
+        ? `\n\n[Sri Lankan Singlish meaning cue: ${normalizeSinglishForMath(prompt)}]`
+        : "";
     // Strip ALL student PII before any permitted external free-tier request!
     const safeExternalMessages = sanitizeExternalMessages(
       [
         { role: "system", content: directTeacherSystem },
-        ...historyMsgs.slice(-6),
-        { role: "user", content: userTurnContent },
+        ...historyMsgs.slice(-10),
+        { role: "user", content: `${userTurnContent}${singlishNote}` },
       ],
       { name: user.name },
     );
+
+    const isDeepDerivation =
+      !strictNumberOnly &&
+      (/integral|integrate|prove|hence|substitution|factori[sz]e|stationary|vertical\s+circle|projectile|derive|derivation|ln\(|arctan/i.test(
+        effectiveMathPrompt,
+      ) ||
+        teachingMode === "step_by_step" ||
+        teachingMode === "exam_mode");
+    const reasoningEffort = strictNumberOnly ? "low" : isDeepDerivation ? "medium" : "low";
+    const freeMaxTokens = strictNumberOnly
+      ? 256
+      : Math.min(3600, Math.max(1800, Number(cfg?.max_tokens || 2800), budget.numPredict));
 
     for (const candidateId of externalCandidates) {
       try {
         emitStage("generating", "Generating clear explanation via zero-cost provider...", "පැහැදිලි සිංහල පැහැදිලි කිරීම සකස් කරමින්...");
         const freeRes = await generateWithFreeProvider({
           providerId: candidateId,
+          model: body.free_model_override || "",
           messages: safeExternalMessages,
-          maxTokens: Math.min(Number(cfg?.max_tokens || 2048), budget.numPredict),
-          temperature: 0.2,
-          timeoutMs: 45000,
+          maxTokens: freeMaxTokens,
+          temperature: strictNumberOnly ? 0 : 0.2,
+          reasoningEffort,
+          timeoutMs: 55000,
           onToken: (chunk) => {
             if (onEvent) onEvent("token", { token: chunk });
           },
           externalSignal: signal,
           requesterRole: user.role,
-          verified18Plus: Boolean(body.verified_18_plus && ["owner", "staff", "admin"].includes(user.role)),
+          verified18Plus: Boolean(body.verified_18_plus && isOwnerOrAdmin),
         });
 
         if (freeRes?.ok && freeRes.text) {
@@ -755,8 +781,105 @@ export async function executeIntegralAiTurn({
           tokensOut += freeRes.outputTokens;
           tokPerSec = freeRes.tokensPerSec;
           doneReason = freeRes.doneReason || "stop";
+
+          // Bounded single auto-continuation if free cloud hit length limit mid-derivation
+          if (
+            !strictNumberOnly &&
+            allowAutoContinuation &&
+            doneReason === "length" &&
+            !signal?.aborted
+          ) {
+            const checkFree = analyzeResponseCompleteness({
+              text: assembledText,
+              doneReason,
+              evalCount: freeRes.outputTokens,
+              numPredict: freeMaxTokens,
+              prompt: effectiveMathPrompt,
+              intent,
+              userCancelled: false,
+            });
+            if (checkFree.needsContinuation) {
+              continuationSegments = 1;
+              emitStage("continuing", "Continuing the derivation...", "ඉතිරි පියවර සම්පූර්ණ කරමින්...");
+              try {
+                const contPrompt = buildContinuationInstruction({
+                  originalQuestion: effectiveMathPrompt,
+                  previousResponse: assembledText,
+                  verifiedMath: effectiveHintOnly ? null : verifiedMath,
+                  missingReasons: checkFree.reasons,
+                  responseLang: langInfo.responseLang,
+                  isManual: false,
+                });
+                const contRes = await generateWithFreeProvider({
+                  providerId: candidateId,
+                  model: freeRes.model,
+                  messages: sanitizeExternalMessages(
+                    [
+                      { role: "system", content: directTeacherSystem },
+                      { role: "user", content: contPrompt },
+                    ],
+                    { name: user.name },
+                  ),
+                  maxTokens: 1600,
+                  temperature: 0.15,
+                  reasoningEffort: "low",
+                  timeoutMs: 45000,
+                  onToken: null,
+                  externalSignal: signal,
+                  requesterRole: user.role,
+                  verified18Plus: Boolean(body.verified_18_plus && isOwnerOrAdmin),
+                });
+                if (contRes?.ok && contRes.text && !detectRepetitiveContinuation(assembledText, contRes.text)) {
+                  const merged = mergeContinuationSegment(assembledText, contRes.text);
+                  const delta = merged.slice(assembledText.length);
+                  assembledText = merged;
+                  tokensIn += contRes.inputTokens;
+                  tokensOut += contRes.outputTokens;
+                  doneReason = contRes.doneReason || "stop";
+                  if (delta && onEvent) onEvent("token", { token: delta });
+                }
+              } catch {
+                // Keep completed prefix cleanly
+              }
+            }
+          }
+
+          // Independent SymPy post-verification of generated mathematical claims & consistency
+          if (
+            !strictNumberOnly &&
+            !effectiveHintOnly &&
+            !signal?.aborted &&
+            intent !== "greeting" &&
+            intent !== "study_guidance" &&
+            body.skip_post_verify !== true
+          ) {
+            postVerify = await verifyGeneratedMathResponse(assembledText, {
+              prompt: effectiveMathPrompt,
+              verifiedMath,
+              diagram,
+              intent,
+            });
+          }
+
+          // Record multilingual quality telemetry for Sinhala/Singlish answers
+          if (
+            !strictNumberOnly &&
+            ["si", "singlish", "both"].includes(langInfo.responseLang) &&
+            body.skip_language_quality !== true
+          ) {
+            languageQuality = validateMultilingualResponse({
+              text: assembledText,
+              targetLang: langInfo.responseLang,
+              verifiedMath: effectiveHintOnly ? null : verifiedMath,
+              prompt: effectiveMathPrompt,
+            });
+          }
+
           freeCloudSucceeded = true;
-          finalContent = redactIfLeaksAnswer(assembledText, integrityGuard);
+          responseStatus = "complete";
+          finalContent = strictNumberOnly
+            ? assembledText.replace(/^\$+|\$+$/g, "").trim()
+            : redactIfLeaksAnswer(assembledText, integrityGuard);
           await recordProviderExecution(sql, {
             providerId: candidateId,
             model: freeRes.model,
@@ -770,18 +893,25 @@ export async function executeIntegralAiTurn({
           break;
         }
       } catch (freeErr) {
+        if (freeErr?.code === "CANCELLED") {
+          throw freeErr;
+        }
         const statusKey =
           freeErr?.code === "RATE_LIMITED_429"
             ? "rate_limited"
             : freeErr?.code === "AUTH_ERROR"
               ? "auth_error"
-              : "network_error";
+              : freeErr?.code === "TIMEOUT"
+                ? "timeout"
+                : freeErr?.code === "STREAM_INTERRUPTED"
+                  ? "stream_interrupted"
+                  : "network_error";
         if (freeErr?.code === "RATE_LIMITED_429") {
           setProviderBackoff(candidateId, freeErr.retryAfterMs || 60000);
         }
         await recordProviderExecution(sql, {
           providerId: candidateId,
-          model: getProviderModelId(candidateId, langInfo.responseLang),
+          model: getProviderModelId(candidateId, langInfo.responseLang, body.free_model_override || ""),
           accountId: user.id,
           status: statusKey,
           errorCode: freeErr?.code || statusKey,
@@ -1427,8 +1557,8 @@ export async function executeIntegralAiTurn({
         if (onEvent) onEvent("token", { token: finalContent });
       }
     }
-  } else {
-    // Explicit local-demo mode (used ONLY by isolated Vitest suites, never on Ollama failure)
+  } else if (!freeCloudSucceeded) {
+    // Explicit local-demo mode (used ONLY by isolated Vitest suites, never on Ollama failure or after free cloud success!)
     const det = deterministicFallbackFn({
       action: body.action || teachingMode,
       prompt,

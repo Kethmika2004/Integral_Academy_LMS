@@ -1,3 +1,9 @@
+# Environment secrets (NEVER commit real API keys or local secrets)
+.env
+.env.local
+.env.*.local
+!.env.example
+
 # Logs
 logs
 *.log
