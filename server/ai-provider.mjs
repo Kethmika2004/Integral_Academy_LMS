@@ -29,6 +29,7 @@ export function getAiEnvConfig() {
   const cloudEnabled = process.env.AI_CLOUD_ENABLED === "true";
   const spendingCapUsd = Math.max(0, Number(process.env.AI_SPENDING_CAP_USD || 0) || 0);
   const textModel = (process.env.AI_TEXT_MODEL || "qwen3:4b-instruct-2507-q4_K_M").trim();
+  const sinhalaModel = (process.env.AI_SINHALA_MODEL || "gemma3:4b").trim();
   const visionModel = (process.env.AI_VISION_MODEL || "gemma3:4b").trim();
   const maxConcurrency = Math.min(4, Math.max(1, Number(process.env.AI_MAX_CONCURRENCY || 1) || 1));
   const numCtx = Math.min(16384, Math.max(2048, Number(process.env.AI_NUM_CTX || 8192) || 8192));
@@ -47,6 +48,7 @@ export function getAiEnvConfig() {
     cloudEnabled,
     spendingCapUsd,
     textModel,
+    sinhalaModel,
     visionModel,
     maxConcurrency,
     numCtx,
@@ -763,16 +765,21 @@ export async function generateWithOllama({
     const activeTargetModel = resolved.model;
     const isModelLoaded = resolved.loaded;
     // qwen3:4b (non-instruct tag) uses Thinking-2507 weights whose template requires think:true to avoid leaking raw monologue.
-    // Dedicated -instruct tags (qwen3:4b-instruct-2507-q4_K_M) and qwen3:0.6b run cleanly without thinking overhead.
-    const isThinkingOnlyQwen = /^qwen3:4b$/i.test(activeTargetModel) || /thinking/i.test(activeTargetModel);
+    // Dedicated -instruct tags (qwen3:4b-instruct-2507-q4_K_M) and non-Qwen models (gemma3:4b, translategemma:4b) should NOT send think:false/true.
+    const isGemmaOrNonThinking = /^gemma|^translategemma|^llama|^mistral|^aya/i.test(activeTargetModel);
+    const isThinkingOnlyQwen = !isGemmaOrNonThinking && (/^qwen3:4b$/i.test(activeTargetModel) || /thinking/i.test(activeTargetModel));
     const effectiveThink =
       think === "auto"
-        ? isThinkingOnlyQwen
-          ? true
-          : /instruct/i.test(activeTargetModel)
-            ? undefined
-            : false
-        : think;
+        ? isGemmaOrNonThinking
+          ? undefined
+          : isThinkingOnlyQwen
+            ? true
+            : /instruct/i.test(activeTargetModel)
+              ? undefined
+              : false
+        : isGemmaOrNonThinking
+          ? undefined
+          : think;
     const effectiveMaxTokens = isThinkingOnlyQwen ? Math.max(maxTokens, 3600) : maxTokens;
 
     // Sequential VRAM protection: if switching models (e.g. text <-> vision), unload previous first!
@@ -868,7 +875,24 @@ export function resolveActiveProvider(dbConfig) {
     mode: configuredProvider === "local-demo" ? "ollama" : configuredProvider,
     provider: configuredProvider === "local-demo" ? "ollama" : configuredProvider,
     model: dbConfig?.text_model || env.textModel,
+    sinhalaModel: dbConfig?.sinhala_model || env.sinhalaModel,
+    multilingualStrategy: dbConfig?.multilingual_strategy || "auto_best",
     visionModel: dbConfig?.vision_model || env.visionModel,
     costCapUsd: cloudAllowed ? Math.min(env.spendingCapUsd, Number(dbConfig?.spending_cap_usd || 0)) : 0,
   };
+}
+
+// Resolve whether a dedicated Sinhala-capable local model (e.g. gemma3:4b) is installed in Ollama
+export async function resolveSinhalaCapableModel(preferredSinhalaModel, fallbackTextModel) {
+  const health = await checkOllamaHealth(3000);
+  if (!health.reachable) return { model: fallbackTextModel, isDedicatedSinhala: false, reachable: false };
+  const installed = health.models.map((m) => m.name);
+  if (preferredSinhalaModel && installed.includes(preferredSinhalaModel)) {
+    return { model: preferredSinhalaModel, isDedicatedSinhala: true, reachable: true };
+  }
+  const gemmaCandidate = health.models.find((m) => /^gemma3:4b/i.test(m.name) || /^gemma3:/i.test(m.name) || /^gemma2:/i.test(m.name));
+  if (gemmaCandidate) {
+    return { model: gemmaCandidate.name, isDedicatedSinhala: true, reachable: true };
+  }
+  return { model: fallbackTextModel, isDedicatedSinhala: false, reachable: true };
 }
