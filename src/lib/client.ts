@@ -1189,11 +1189,17 @@ export type TutorVerification = {
 };
 
 export type TutorTurnDiagnostics = {
+  request_id?: string;
+  selected_provider?: string;
   actual_provider: string;
   actual_provider_label: string;
   actual_model_id: string;
   selected_route_target: string;
   route_reason: string;
+  http_status?: number | null;
+  error_category?: string;
+  fallback_attempted?: boolean;
+  fallback_result?: "not_needed" | "succeeded" | "failed" | string;
   fallback_reason: string;
   translation_pipeline: string;
   verification_status: string;
@@ -1204,6 +1210,8 @@ export type TutorTurnDiagnostics = {
   output_tokens: number;
   tokens_per_sec: number;
   done_reason: string;
+  quota_status?: string;
+  suggested_recovery_action?: string;
   monetary_cost_usd: number;
   free_quota_remaining: {
     remaining_requests: number | null;

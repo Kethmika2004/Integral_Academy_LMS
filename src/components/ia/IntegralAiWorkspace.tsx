@@ -491,6 +491,8 @@ export function IntegralAiWorkspace({
   const [copiedMode, setCopiedMode] = useState<"formatted" | "plain" | "latex" | null>(null);
   const [copyMenuTurnId, setCopyMenuTurnId] = useState<number | null>(null);
   const [expandedDiagTurnId, setExpandedDiagTurnId] = useState<number | null>(null);
+  const sendingRef = useRef(false);
+  const lastSubmitRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   const [reportTurnId, setReportTurnId] = useState<number | null>(null);
   const [reportReason, setReportReason] = useState("");
   const [reportNotice, setReportNotice] = useState("");
@@ -726,9 +728,25 @@ export function IntegralAiWorkspace({
     setBusy(false);
   };
 
-  const sendPrompt = async (customPrompt?: string, customMode?: string, isContinueTurn = false) => {
+  const sendPrompt = async (
+    customPrompt?: string,
+    customMode?: string,
+    isContinueTurn = false,
+    retryOptions?: { reuseStudentTurn?: boolean; replaceTurnId?: number | null },
+  ) => {
     const textToSend = (customPrompt ?? input).trim();
-    if (!textToSend || busy) return;
+    if (!textToSend || busy || sendingRef.current) return;
+
+    // Prevent accidental rapid double-click / Enter+submit duplicate requests within 1.5s
+    const nowTs = Date.now();
+    if (
+      !retryOptions?.reuseStudentTurn &&
+      !isContinueTurn &&
+      lastSubmitRef.current.text === textToSend &&
+      nowTs - lastSubmitRef.current.at < 1500
+    ) {
+      return;
+    }
 
     if (pendingAttachment && !ocrConfirmed) {
       setError(
@@ -739,6 +757,9 @@ export function IntegralAiWorkspace({
       );
       return;
     }
+
+    sendingRef.current = true;
+    lastSubmitRef.current = { text: textToSend, at: nowTs };
 
     const modeToUse = customMode || teachingMode;
     setError("");
@@ -751,7 +772,7 @@ export function IntegralAiWorkspace({
     setStageLabel(
       isContinueTurn
         ? w("Continuing the derivation...", "ඉතිරි පියවර සම්පූර්ණ කරමින්...")
-        : w("Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."),
+        : w("Understanding your question...", "ඔබගේ ගැටලුව හඳුනා ගනිමින්..."),
     );
     streamingTextRef.current = "";
     setStreamingText("");
@@ -765,22 +786,32 @@ export function IntegralAiWorkspace({
     const reqId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setActiveRequestId(reqId);
 
-    const optimisticStudentTurn: TutorTurn = {
-      id: Date.now(),
-      role: "student",
-      action: modeToUse,
-      teaching_mode: modeToUse,
-      language: responseLang,
-      content: textToSend,
-      diagram: null,
-      verification: null,
-      citations: [],
-      provider_mode: "student",
-      hint_only_applied: false,
-      attachment_id: pendingAttachment?.id || null,
-      created: new Date().toISOString(),
-    };
-    setTurns((prev) => [...prev, optimisticStudentTurn]);
+    const isRetryReuse = Boolean(retryOptions?.reuseStudentTurn);
+    const replaceId = retryOptions?.replaceTurnId ?? null;
+
+    if (isRetryReuse) {
+      // Reuse the existing user question bubble without creating a duplicate message!
+      if (replaceId) {
+        setTurns((prev) => prev.filter((t) => t.id !== replaceId));
+      }
+    } else {
+      const optimisticStudentTurn: TutorTurn = {
+        id: Date.now(),
+        role: "student",
+        action: modeToUse,
+        teaching_mode: modeToUse,
+        language: responseLang,
+        content: textToSend,
+        diagram: null,
+        verification: null,
+        citations: [],
+        provider_mode: "student",
+        hint_only_applied: false,
+        attachment_id: pendingAttachment?.id || null,
+        created: new Date().toISOString(),
+      };
+      setTurns((prev) => [...prev, optimisticStudentTurn]);
+    }
     if (customPrompt === undefined) {
       setInput("");
       saveAiDraft("");
@@ -803,6 +834,8 @@ export function IntegralAiWorkspace({
           attachment_id: pendingAttachment?.id || null,
           is_temporary: isTemporary,
           continue_turn: isContinueTurn,
+          retry_reuse_student_turn: isRetryReuse,
+          replace_turn_id: replaceId,
           client_request_id: reqId,
         },
         {
@@ -881,6 +914,7 @@ export function IntegralAiWorkspace({
         setError(explain(e));
       }
     } finally {
+      sendingRef.current = false;
       abortRef.current = null;
       setActiveRequestId(null);
       setStageLabel("");
@@ -890,8 +924,12 @@ export function IntegralAiWorkspace({
 
   const regenerateLast = () => {
     const lastStudent = [...turns].reverse().find((t) => t.role === "student");
+    const lastTutor = [...turns].reverse().find((t) => t.role === "tutor");
     if (lastStudent) {
-      void sendPrompt(lastStudent.content, lastStudent.teaching_mode || teachingMode);
+      void sendPrompt(lastStudent.content, lastStudent.teaching_mode || teachingMode, false, {
+        reuseStudentTurn: true,
+        replaceTurnId: lastTutor?.id ?? null,
+      });
     }
   };
 
@@ -1908,6 +1946,7 @@ export function IntegralAiWorkspace({
                           >
                             <button
                               type="button"
+                              data-testid="integral-ai-retry-btn"
                               disabled={busy}
                               onClick={() => {
                                 const prevStudent = turns
@@ -1915,7 +1954,12 @@ export function IntegralAiWorkspace({
                                   .reverse()
                                   .find((t) => t.role === "student");
                                 const retryPrompt = turn.original_prompt || prevStudent?.content || "";
-                                if (retryPrompt) void sendPrompt(retryPrompt, turn.teaching_mode || teachingMode);
+                                if (retryPrompt) {
+                                  void sendPrompt(retryPrompt, turn.teaching_mode || teachingMode, false, {
+                                    reuseStudentTurn: true,
+                                    replaceTurnId: turn.id,
+                                  });
+                                }
                               }}
                               className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                             >
@@ -1983,6 +2027,7 @@ export function IntegralAiWorkspace({
 
                         {turn.diagnostics && (() => {
                           const d = turn.diagnostics;
+                          const isFailed = turn.response_status === "failed" || turn.provider_mode === "unavailable" || d.actual_provider === "unavailable";
                           const shortModel = d.actual_model_id.includes("gpt-oss-120b")
                             ? "GPT-OSS 120B"
                             : d.actual_model_id.includes("gpt-oss-20b")
@@ -1994,8 +2039,9 @@ export function IntegralAiWorkspace({
                                   : d.actual_model_id.includes("gemma3")
                                     ? "Gemma 3 4B"
                                     : d.actual_model_id;
-                          const shortProvider =
-                            d.actual_provider === "groq_free"
+                          const shortProvider = isFailed
+                            ? `Failed (${d.error_category || d.done_reason || "unavailable"})`
+                            : d.actual_provider === "groq_free"
                               ? "Groq Free"
                               : d.actual_provider === "ollama_local"
                                 ? "Local"
@@ -2007,13 +2053,15 @@ export function IntegralAiWorkspace({
                           const pipelineLabel =
                             d.translation_pipeline === "direct_native"
                               ? "Direct Native Sinhala (No NMT)"
-                              : d.translation_pipeline === "two_stage_madlad_nmt"
-                                ? "Two-Stage Local MADLAD-400 NMT"
-                                : d.translation_pipeline === "two_stage_gemma"
-                                  ? "Two-Stage Local Gemma3"
-                                  : d.translation_pipeline === "direct_local_multilingual"
-                                    ? "Direct Local Multilingual"
-                                    : "None (Direct English)";
+                              : d.translation_pipeline === "two_stage_gemma_fallback"
+                                ? "Local GPU Gemma3 Fallback (NMT timeout recovery)"
+                                : d.translation_pipeline === "two_stage_madlad_nmt"
+                                  ? "Two-Stage Local MADLAD-400 NMT"
+                                  : d.translation_pipeline === "two_stage_gemma"
+                                    ? "Two-Stage Local Gemma3"
+                                    : d.translation_pipeline === "direct_local_multilingual"
+                                      ? "Direct Local Multilingual"
+                                      : "None (Direct English)";
                           return (
                             <div className="mt-2">
                               <button
@@ -2021,17 +2069,23 @@ export function IntegralAiWorkspace({
                                 data-testid="integral-ai-diagnostic-pill"
                                 onClick={() => setExpandedDiagTurnId((cur) => (cur === turn.id ? null : turn.id))}
                                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
-                                  d.actual_provider === "groq_free"
-                                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
-                                    : "border-border bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                  isFailed
+                                    ? "border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300"
+                                    : d.actual_provider === "groq_free"
+                                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
+                                      : "border-border bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
                                 }`}
                               >
-                                <span className={`h-1.5 w-1.5 rounded-full ${d.actual_provider === "groq_free" ? "bg-emerald-500" : "bg-amber-500"}`} />
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    isFailed ? "bg-rose-500" : d.actual_provider === "groq_free" ? "bg-emerald-500" : "bg-amber-500"
+                                  }`}
+                                />
                                 <span>
-                                  {shortModel} · {shortProvider}
+                                  {isFailed ? shortProvider : `${shortModel} · ${shortProvider}`}
                                   {secs ? ` · ${secs}` : ""}
                                 </span>
-                                {d.fallback_reason && d.actual_provider === "ollama_local" && (
+                                {!isFailed && d.fallback_attempted && (
                                   <span className="text-[10px] text-amber-700 dark:text-amber-300">
                                     (fallback)
                                   </span>
@@ -2041,18 +2095,26 @@ export function IntegralAiWorkspace({
                               {isOpen && (
                                 <div
                                   data-testid="integral-ai-diagnostic-details"
-                                  className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl border border-border/80 bg-secondary/40 px-3 py-2 text-[11px] text-muted-foreground sm:grid-cols-3"
+                                  className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-xl border border-border/80 bg-secondary/40 px-3 py-2 text-[11px] text-muted-foreground sm:grid-cols-3"
                                 >
+                                  {d.request_id && (
+                                    <div>
+                                      <span className="block text-[10px]">Request ID</span>
+                                      <strong className="break-all font-mono text-[10px] text-foreground">{d.request_id}</strong>
+                                    </div>
+                                  )}
                                   <div>
-                                    <span className="block text-[10px]">Actual Provider</span>
-                                    <strong className="text-foreground">{d.actual_provider_label} ({d.actual_provider})</strong>
+                                    <span className="block text-[10px]">Selected → Actual Provider</span>
+                                    <strong className="text-foreground">
+                                      {d.selected_provider || d.selected_route_target} → {d.actual_provider}
+                                    </strong>
                                   </div>
                                   <div>
                                     <span className="block text-[10px]">Actual Model ID</span>
                                     <strong className="break-all font-mono text-[10.5px] text-foreground">{d.actual_model_id}</strong>
                                   </div>
                                   <div>
-                                    <span className="block text-[10px]">Latency / TTFT</span>
+                                    <span className="block text-[10px]">Elapsed / TTFT</span>
                                     <strong className="text-foreground">{(d.latency_ms / 1000).toFixed(2)}s / {d.ttft_ms} ms</strong>
                                   </div>
                                   <div>
@@ -2064,27 +2126,44 @@ export function IntegralAiWorkspace({
                                     <strong className="text-foreground">{pipelineLabel}</strong>
                                   </div>
                                   <div>
-                                    <span className="block text-[10px]">SymPy Verification</span>
-                                    <strong className="text-foreground">{d.verification_status}</strong>
+                                    <span className="block text-[10px]">Routing Reason</span>
+                                    <strong className="break-all text-foreground">{d.route_reason || "direct"}</strong>
                                   </div>
                                   <div>
-                                    <span className="block text-[10px]">Auto Continuations</span>
-                                    <strong className="text-foreground">{d.continuation_segments}</strong>
-                                  </div>
-                                  <div>
-                                    <span className="block text-[10px]">Fallback / Route Reason</span>
-                                    <strong className="break-all text-foreground">{d.fallback_reason || d.route_reason || "direct"}</strong>
-                                  </div>
-                                  <div>
-                                    <span className="block text-[10px]">Free Quota Remaining</span>
+                                    <span className="block text-[10px]">HTTP Status / Error</span>
                                     <strong className="text-foreground">
-                                      {d.free_quota_remaining
-                                        ? `${d.free_quota_remaining.remaining_requests ?? "?"}/${d.free_quota_remaining.limit_requests ?? "?"} req · ${d.free_quota_remaining.remaining_tokens ?? "?"} TPM`
-                                        : d.actual_provider === "ollama_local"
-                                          ? "Local unlimited ($0.00)"
-                                          : "N/A ($0.00)"}
+                                      {d.http_status ? `HTTP ${d.http_status}` : "N/A"}
+                                      {d.error_category ? ` · ${d.error_category}` : " · none"}
                                     </strong>
                                   </div>
+                                  <div>
+                                    <span className="block text-[10px]">Fallback Status</span>
+                                    <strong className="text-foreground">
+                                      {d.fallback_attempted ? `Attempted (${d.fallback_result || "done"})` : "Not needed"}
+                                      {d.fallback_reason ? ` — ${d.fallback_reason}` : ""}
+                                    </strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">SymPy / Continuations</span>
+                                    <strong className="text-foreground">
+                                      {d.verification_status} · {d.continuation_segments} cont.
+                                    </strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">Quota Status</span>
+                                    <strong className="text-foreground">
+                                      {d.quota_status || "ok"}
+                                      {d.free_quota_remaining
+                                        ? ` (${d.free_quota_remaining.remaining_requests ?? "?"}/${d.free_quota_remaining.limit_requests ?? "?"} req)`
+                                        : ""}
+                                    </strong>
+                                  </div>
+                                  {d.suggested_recovery_action && (
+                                    <div className="col-span-2 sm:col-span-3">
+                                      <span className="block text-[10px]">Suggested Recovery Action</span>
+                                      <strong className="text-amber-700 dark:text-amber-300">{d.suggested_recovery_action}</strong>
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>
