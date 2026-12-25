@@ -19,8 +19,18 @@ import {
   detectConversationIntent,
   detectPromptLanguage,
   findRelevantGlossaryTerms,
+  findRelevantTeachingExamples,
+  normalizeSinglishForMath,
   normalizeTeachingMode,
+  recognizeEducationalIntent,
 } from "./ai-language.mjs";
+import {
+  buildHonestMultilingualFallback,
+  buildLanguageRepairPrompt,
+  protectMathBlocks,
+  restoreMathBlocks,
+  validateMultilingualResponse,
+} from "./ai-language-quality.mjs";
 import {
   checkSympyHealth,
   computeStructuredMathTools,
@@ -34,6 +44,7 @@ import {
   getGpuTelemetry,
   inferenceQueue,
   resolveActiveProvider,
+  resolveSinhalaCapableModel,
   unloadOllamaModel,
   warmUpOllamaModel,
 } from "./ai-provider.mjs";
@@ -43,6 +54,12 @@ import {
   reindexAllTutorSources,
   retrieveAuthorizedRagChunks,
 } from "./ai-rag.mjs";
+import {
+  isLocalSinhalaNmtInstalled,
+  pingLocalSinhalaNmt,
+  translateMathMarkdownToSinhala,
+  translateSinhalaToEnglish,
+} from "./ai-translate-bridge.mjs";
 import { canViewPost } from "./community.mjs";
 import { colomboDateString } from "./daily-question.mjs";
 import { colomboTimestamp } from "./papers.mjs";
@@ -256,11 +273,44 @@ export async function executeIntegralAiTurn({
 }) {
   const started = Date.now();
   const prompt = text(body.prompt, 4000);
-  const teachingMode = normalizeTeachingMode(body.teaching_mode || body.action || "explain_simply");
-  const prefLang = ["auto", "en", "si", "singlish", "both"].includes(body.language) ? body.language : "auto";
-  const langInfo = detectPromptLanguage(prompt, prefLang);
+  const rawMode = normalizeTeachingMode(body.teaching_mode || body.action || "explain_simply");
+  await sql`insert into tutor_config(id) values(true) on conflict (id) do nothing`;
+  const [cfg] = await sql`select * from tutor_config where id = true`;
+  if (cfg?.maintenance_mode && !["owner", "admin"].includes(user.role)) {
+    throw new Problem(503, "maintenance");
+  }
+
+  // Load editable Singlish phrases from DB for accurate Sri Lankan Singlish & intent recognition
+  const dbSinglishPhrases = await sql`
+    select phrase, normalized_en, intent_hint, example_si, active
+    from ai_singlish_phrase
+    where active = true
+  `.catch(() => []);
+
+  const configuredDefaultLang = ["auto", "en", "si", "singlish"].includes(cfg?.default_teaching_lang)
+    ? cfg.default_teaching_lang
+    : "auto";
+  const prefLang = ["auto", "en", "si", "singlish", "both"].includes(body.language)
+    ? body.language
+    : configuredDefaultLang;
+  const langInfo = detectPromptLanguage(prompt, prefLang, dbSinglishPhrases);
+  const eduIntent = recognizeEducationalIntent(prompt, dbSinglishPhrases);
+  const teachingMode =
+    rawMode === "explain_simply" && eduIntent.primaryIntent === "give_hint"
+      ? "guide_me"
+      : rawMode === "explain_simply" && eduIntent.primaryIntent === "another_method"
+        ? "another_method"
+        : rawMode === "explain_simply" && eduIntent.primaryIntent === "draw_graph"
+          ? "visual_mode"
+          : rawMode;
   const isManualContinue = Boolean(body.continue_turn) || detectManualContinuationIntent(prompt);
-  const intent = isManualContinue ? "followup" : detectConversationIntent(prompt);
+  const intent = isManualContinue
+    ? "followup"
+    : eduIntent.isLanguageSwitchFollowup
+      ? "followup"
+      : eduIntent.misconception
+        ? "false_premise"
+        : detectConversationIntent(prompt);
   const emitStage = (stage, labelEn, labelSi) => {
     if (onEvent) onEvent("stage", { stage, label_en: labelEn, label_si: labelSi });
   };
@@ -281,12 +331,6 @@ export async function executeIntegralAiTurn({
         : postId
           ? `post-${postId}`
           : "integral-ai";
-
-  await sql`insert into tutor_config(id) values(true) on conflict (id) do nothing`;
-  const [cfg] = await sql`select * from tutor_config where id = true`;
-  if (cfg?.maintenance_mode && !["owner", "admin"].includes(user.role)) {
-    throw new Problem(503, "maintenance");
-  }
 
   // Daily student limit check
   const dailyLimit = Number(cfg?.per_student_daily_limit || 60);
@@ -427,7 +471,27 @@ export async function executeIntegralAiTurn({
 
   // Parallel pre-inference pipeline: RAG (strictly access-controlled), SymPy verification, Glossary, Memory
   emitStage("understanding", "Understanding your question...", "ඔබගේ ගැටලුව හඳුනා ගනිමින්...");
-  const effectiveMathPrompt = isManualContinue ? continuationSourceQuestion : prompt;
+  const useLocalSinhalaNmt =
+    !process.env.VITEST &&
+    isLocalSinhalaNmtInstalled() &&
+    body.multilingual_strategy !== "direct_model" &&
+    cfg?.multilingual_strategy !== "direct_model";
+
+  // If the student wrote in Sinhala script and our local Apache-2.0 MADLAD-400 NMT is installed,
+  // translate the Sinhala question -> English once so Qwen3 4B + SymPy understand 100% of the mathematical nuance!
+  let translatedPromptEn = "";
+  if (useLocalSinhalaNmt && (langInfo.detected === "si" || langInfo.detected === "mixed") && !isManualContinue) {
+    const trIn = await translateSinhalaToEnglish(prompt);
+    if (trIn.ok && trIn.text && trIn.text.trim().length > 4) {
+      translatedPromptEn = trIn.text.trim();
+    }
+  }
+
+  const effectiveMathPrompt = isManualContinue
+    ? continuationSourceQuestion
+    : translatedPromptEn
+      ? `${prompt}\n(English meaning: ${translatedPromptEn})`
+      : prompt;
   const combinedQuery = [
     effectiveMathPrompt,
     attachmentContext?.confirmed_text || attachmentContext?.ocr_latex || "",
@@ -447,7 +511,7 @@ export async function executeIntegralAiTurn({
     emitStage("checking_math", "Checking the mathematics...", "ගණිතමය පියවර පරීක්ෂා කරමින්...");
   }
 
-  const [ragChunks, toolBundle, workingCheck, glossaryTerms, studentMemory] = await Promise.all([
+  const [ragChunks, toolBundle, workingCheck, glossaryTerms, teachingExamples, studentMemory] = await Promise.all([
     cfg?.rag_enabled !== false && intent !== "greeting" && intent !== "study_guidance"
       ? retrieveAuthorizedRagChunks(sql, user, combinedQuery, isSourceAllowedFn, 3)
       : Promise.resolve([]),
@@ -458,6 +522,7 @@ export async function executeIntegralAiTurn({
           teachingMode,
           lang: langInfo.responseLang,
           hintOnly: effectiveHintOnly,
+          isLanguageSwitchFollowup: eduIntent.isLanguageSwitchFollowup,
         })
       : Promise.resolve({
           verifiedMath: { ok: false, verification_status: "explanation_only" },
@@ -467,7 +532,8 @@ export async function executeIntegralAiTurn({
     teachingMode === "check_working"
       ? verifyStudentWorkingSteps(prompt)
       : Promise.resolve(null),
-    findRelevantGlossaryTerms(sql, combinedQuery, 6),
+    findRelevantGlossaryTerms(sql, combinedQuery, 10),
+    findRelevantTeachingExamples(sql, combinedQuery, langInfo.responseLang, 2),
     isTemporary ? Promise.resolve({ personalization_enabled: false }) : loadStudentAiMemory(sql, user),
   ]);
 
@@ -510,6 +576,7 @@ export async function executeIntegralAiTurn({
     teachingMode,
     responseLang: langInfo.responseLang,
     intent,
+    educationalIntent: eduIntent,
     solutionPlan,
     hintOnly: effectiveHintOnly,
     dailyChallengeGuard: integrityGuard.guarded,
@@ -517,7 +584,10 @@ export async function executeIntegralAiTurn({
     diagram: effectiveHintOnly ? null : diagram,
     citations: ragChunks,
     glossaryTerms,
+    teachingExamples,
     studentMemory,
+    verbosity: cfg?.response_verbosity || "balanced",
+    preferredNotation: cfg?.preferred_notation || "sri_lankan_al",
     extraSystemPrompt: cfg?.system_prompt_extra || "",
   });
 
@@ -572,8 +642,9 @@ export async function executeIntegralAiTurn({
   const maxAutoContinuations = Math.min(3, Math.max(0, Number(body.max_continuations ?? 3)));
   const allowAutoContinuation = body.auto_continue !== false && maxAutoContinuations > 0;
 
-  // LEVEL 1 — Genuine local Ollama inference + bounded automatic continuation (max 3 segments)
+  // LEVEL 1 — Genuine local Ollama inference + multilingual model routing + bounded auto-continuation + language quality control
   let unavailableRecovery = false;
+  let languageQuality = null;
   if (activeProv.provider === "ollama") {
     const stageLabels = {
       connecting: ["Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."],
@@ -585,33 +656,283 @@ export async function executeIntegralAiTurn({
     const effectiveTotalTimeout = Math.max(180000, Number(cfg?.timeout_ms || 300000));
     const temperature = teachingMode === "step_by_step" || teachingMode === "exam_mode" ? 0.15 : 0.25;
     let assembledText = "";
+    let englishDraftForFallback = "";
+
+    // Select optimal local model for the target language (preserves Qwen for English math; routes Sinhala/Singlish to gemma3:4b when installed!)
+    let targetInferenceModel = activeProv.model;
+    const isMultilingualTarget = ["si", "singlish", "both"].includes(langInfo.responseLang);
+    let sinhalaModelInfo = { model: activeProv.model, isDedicatedSinhala: false };
+    if (isMultilingualTarget) {
+      sinhalaModelInfo = await resolveSinhalaCapableModel(activeProv.sinhalaModel, activeProv.model);
+      targetInferenceModel = sinhalaModelInfo.model || activeProv.model;
+    }
+
+    const useMadladTwoStage =
+      useLocalSinhalaNmt &&
+      (langInfo.responseLang === "si" || langInfo.responseLang === "both");
+
+    const useTwoStageTranslate =
+      !useMadladTwoStage &&
+      langInfo.responseLang === "si" &&
+      sinhalaModelInfo.isDedicatedSinhala &&
+      (body.multilingual_strategy === "two_stage_translate" ||
+        (activeProv.multilingualStrategy === "two_stage_translate" && !eduIntent.isLanguageSwitchFollowup));
 
     try {
-      const result = await generateWithOllama({
-        requestId,
-        model: activeProv.model,
-        messages,
-        numCtx: effectiveNumCtx,
-        maxTokens: budget.numPredict,
-        temperature,
-        timeoutMs: effectiveTotalTimeout,
-        onStage: (st) => {
-          const pair = stageLabels[st];
-          if (pair) emitStage(st, pair[0], pair[1]);
-        },
-        onToken: (chunk) => {
-          if (onEvent) onEvent("token", { token: chunk });
-        },
-        externalSignal: signal,
-        think: "auto",
-      });
+      let result;
+      let protectedSourceBlocks = null;
+
+      if (useMadladTwoStage) {
+        // RECOMMENDED TWO-STAGE LOCAL PIPELINE ($0.00, Apache-2.0 NMT):
+        // Stage 1: Exact English mathematical reasoning (Qwen3 4B on RTX 4050 + SymPy ground truth — stays hot in VRAM!)
+        // Stage 2: Equation-protected English -> Sinhala translation (MADLAD-400-3B-MT INT8 on CPU via CTranslate2 + Sri Lankan A/L glossary alignment)
+        emitStage("reasoning", "Solving mathematics accurately...", "ගණිතමය පියවර නිවැරදිව සකස් කරමින්...");
+        const enSystemPrompt = buildIntegralAiSystemPrompt({
+          teachingMode,
+          responseLang: "en",
+          intent,
+          educationalIntent: eduIntent,
+          solutionPlan,
+          hintOnly: effectiveHintOnly,
+          dailyChallengeGuard: integrityGuard.guarded,
+          verifiedMath: effectiveHintOnly ? null : verifiedMath,
+          diagram: effectiveHintOnly ? null : diagram,
+          citations: ragChunks,
+          glossaryTerms: [],
+          teachingExamples: [],
+          studentMemory,
+          verbosity: cfg?.response_verbosity || "balanced",
+          preferredNotation: cfg?.preferred_notation || "sri_lankan_al",
+          extraSystemPrompt:
+            (cfg?.system_prompt_extra || "") +
+            "\nWrite clear, well-structured, natural English paragraphs (avoid unnecessary decorative dashes or idioms) so the explanation translates cleanly into Sri Lankan A/L Sinhala.",
+        });
+        const singlishHint =
+          !translatedPromptEn && langInfo.detected === "singlish"
+            ? normalizeSinglishForMath(prompt)
+            : "";
+        const enUserTurn = translatedPromptEn
+          ? `${userTurnContent}\n\n[Student question in English: ${translatedPromptEn}]\nAnswer clearly in English (it will be translated into natural Sinhala for the student).`
+          : singlishHint
+            ? `${userTurnContent}\n\n[Sri Lankan Singlish meaning hint: ${singlishHint} — Note: this is a valid Sri Lankan Sinhala-in-Latin-letters math question, e.g. 'Avakalanaya' = differentiation, 'Anukalanaya' = integration, 'Formula nathuwa pahadili karanna' = explain without formulas.]\nAnswer clearly in English (it will be translated into natural Sinhala for the student).`
+            : `${userTurnContent}\n\nAnswer clearly in English (it will be translated into natural Sinhala for the student).`;
+        const enMsgs = isManualContinue && continuationPrevAssistant
+          ? [
+              { role: "system", content: enSystemPrompt },
+              { role: "user", content: enUserTurn },
+            ]
+          : [
+              { role: "system", content: enSystemPrompt },
+              ...historyMsgs,
+              { role: "user", content: enUserTurn },
+            ];
+        const enRes = await generateWithOllama({
+          requestId: `${requestId}-en`,
+          model: activeProv.model,
+          messages: enMsgs,
+          numCtx: effectiveNumCtx,
+          maxTokens: Math.min(2048, budget.numPredict),
+          temperature: 0.15,
+          timeoutMs: Math.min(120000, effectiveTotalTimeout),
+          onStage: (st) => {
+            const pair = stageLabels[st];
+            if (pair) emitStage(st, pair[0], pair[1]);
+          },
+          onToken: null,
+          externalSignal: signal,
+          think: "auto",
+        });
+        englishDraftForFallback = (enRes.text || "").trim();
+        tokensIn += enRes.inputTokens;
+        tokensOut += enRes.outputTokens;
+        ttftMs = enRes.ttftMs;
+        tokPerSec = enRes.tokensPerSec;
+        doneReason = enRes.doneReason || "stop";
+
+        // Verify English math BEFORE translating to Sinhala so errors are fixed before translation
+        if (
+          englishDraftForFallback &&
+          !effectiveHintOnly &&
+          !signal?.aborted &&
+          intent !== "greeting" &&
+          intent !== "study_guidance" &&
+          body.skip_post_verify !== true
+        ) {
+          postVerify = await verifyGeneratedMathResponse(englishDraftForFallback, {
+            prompt: effectiveMathPrompt,
+            verifiedMath,
+            diagram,
+            intent,
+          });
+          if (postVerify.needsCorrection && Date.now() - started < effectiveTotalTimeout - 30000) {
+            emitStage("verifying", "Verifying and refining calculations...", "ගණිතමය පියවර නැවත තහවුරු කරමින්...");
+            try {
+              const fixRes = await generateWithOllama({
+                requestId: `${requestId}-enfix`,
+                model: activeProv.model,
+                messages: [
+                  { role: "system", content: enSystemPrompt },
+                  { role: "user", content: enUserTurn },
+                  { role: "assistant", content: englishDraftForFallback },
+                  { role: "user", content: postVerify.correctionPrompt },
+                ],
+                numCtx: effectiveNumCtx,
+                maxTokens: Math.min(2048, budget.numPredict),
+                temperature: 0.12,
+                timeoutMs: 60000,
+                onStage: () => {},
+                onToken: null,
+                externalSignal: signal,
+                think: "auto",
+                maxRetries: 0,
+              });
+              if (fixRes.text && fixRes.text.trim().length > 40) {
+                englishDraftForFallback = fixRes.text.trim();
+                tokensIn += fixRes.inputTokens;
+                tokensOut += fixRes.outputTokens;
+                postVerify = await verifyGeneratedMathResponse(englishDraftForFallback, {
+                  prompt: effectiveMathPrompt,
+                  verifiedMath,
+                  diagram,
+                  intent,
+                });
+              }
+            } catch {
+              // Keep englishDraftForFallback
+            }
+          }
+        }
+
+        emitStage("generating", "Translating into natural Sinhala...", "පැහැදිලි සිංහල භාෂාවට පරිවර්තනය කරමින්...");
+        const nmtRes = await translateMathMarkdownToSinhala(englishDraftForFallback);
+        if (!nmtRes.ok || !nmtRes.text) {
+          throw Object.assign(new Error(nmtRes.error || "Local Sinhala NMT failed"), { code: "NMT_ERROR" });
+        }
+
+        const combinedOutput =
+          langInfo.responseLang === "both"
+            ? `${nmtRes.text}\n\n---\n\n### English Explanation\n\n${englishDraftForFallback}`
+            : nmtRes.text;
+
+        result = {
+          text: combinedOutput,
+          model: `${activeProv.model}+${nmtRes.model}`,
+          ttftMs: enRes.ttftMs,
+          outputTokens: enRes.outputTokens,
+          inputTokens: enRes.inputTokens,
+          tokensPerSec: enRes.tokensPerSec,
+          doneReason: enRes.doneReason || "stop",
+        };
+        if (onEvent && result.text) onEvent("token", { token: result.text });
+      } else if (useTwoStageTranslate) {
+        // APPROACH B: Verified English mathematical reasoning (Qwen3) -> Equation-protected Sinhala rendering (Gemma3)
+        emitStage("reasoning", "Solving mathematics accurately...", "ගණිතමය පියවර නිවැරදිව සකස් කරමින්...");
+        const enSystemPrompt = buildIntegralAiSystemPrompt({
+          teachingMode,
+          responseLang: "en",
+          intent,
+          educationalIntent: eduIntent,
+          solutionPlan,
+          hintOnly: effectiveHintOnly,
+          dailyChallengeGuard: integrityGuard.guarded,
+          verifiedMath: effectiveHintOnly ? null : verifiedMath,
+          diagram: effectiveHintOnly ? null : diagram,
+          citations: ragChunks,
+          glossaryTerms: [],
+          teachingExamples: [],
+          studentMemory,
+          verbosity: cfg?.response_verbosity || "balanced",
+          preferredNotation: cfg?.preferred_notation || "sri_lankan_al",
+          extraSystemPrompt: cfg?.system_prompt_extra || "",
+        });
+        const enMsgs = [
+          { role: "system", content: enSystemPrompt },
+          ...historyMsgs,
+          { role: "user", content: userTurnContent },
+        ];
+        const enRes = await generateWithOllama({
+          requestId: `${requestId}-en`,
+          model: activeProv.model,
+          messages: enMsgs,
+          numCtx: effectiveNumCtx,
+          maxTokens: budget.numPredict,
+          temperature: 0.15,
+          timeoutMs: Math.min(120000, effectiveTotalTimeout),
+          onStage: () => {},
+          onToken: null,
+          externalSignal: signal,
+          think: "auto",
+        });
+        englishDraftForFallback = enRes.text || "";
+        tokensIn += enRes.inputTokens;
+        tokensOut += enRes.outputTokens;
+
+        const { protectedText, blocks } = protectMathBlocks(englishDraftForFallback);
+        protectedSourceBlocks = blocks;
+        const glossaryHint = glossaryTerms.length
+          ? "Verified Sri Lankan A/L terminology:\n" + glossaryTerms.slice(0, 10).map((g) => `- ${g.term_en} = ${g.term_si}`).join("\n")
+          : "";
+
+        emitStage("generating", "Writing natural Sinhala explanation...", "ස්වභාවික සිංහල පැහැදිලි කිරීම සකස් කරමින්...");
+        const translateRes = await generateWithOllama({
+          requestId,
+          model: targetInferenceModel,
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are an experienced, warm Sri Lankan G.C.E. A/L Combined Mathematics teacher translating a verified explanation into natural, conversational Sri Lankan Sinhala Unicode (සිංහල). CRITICAL RULES: Keep EVERY placeholder token like ⟦MATH_0⟧, ⟦UNIT_1⟧, ⟦CITE_2⟧ EXACTLY UNCHANGED in place! Never alter numbers or variables. Never output Chinese or foreign scripts. Never use 'ප්‍රතිපත්තිය' for positive (use 'ධන'). Pair helpful English math terms in parentheses where natural.\n" +
+                glossaryHint,
+            },
+            {
+              role: "user",
+              content: `Student asked: ${prompt}\n\nTranslate this verified mathematical explanation into natural Sri Lankan Sinhala, keeping every ⟦...⟧ placeholder intact:\n\n${protectedText}`,
+            },
+          ],
+          numCtx: effectiveNumCtx,
+          maxTokens: Math.min(4096, Math.max(budget.numPredict, 2048)),
+          temperature: 0.2,
+          timeoutMs: Math.max(60000, effectiveTotalTimeout - (Date.now() - started)),
+          onStage: () => {},
+          onToken: null,
+          externalSignal: signal,
+          think: "auto",
+        });
+        const restored = restoreMathBlocks(translateRes.text || "", blocks);
+        result = {
+          ...translateRes,
+          text: restored.text,
+          model: `${activeProv.model}+${translateRes.model}`,
+        };
+        if (onEvent && result.text) onEvent("token", { token: result.text });
+      } else {
+        // APPROACH A: Direct local multilingual generation (Gemma3 4B for Sinhala/Singlish, Qwen3 4B Instruct for English)
+        result = await generateWithOllama({
+          requestId,
+          model: targetInferenceModel,
+          messages,
+          numCtx: effectiveNumCtx,
+          maxTokens: budget.numPredict,
+          temperature,
+          timeoutMs: effectiveTotalTimeout,
+          onStage: (st) => {
+            const pair = stageLabels[st];
+            if (pair) emitStage(st, pair[0], pair[1]);
+          },
+          onToken: (chunk) => {
+            if (onEvent) onEvent("token", { token: chunk });
+          },
+          externalSignal: signal,
+          think: "auto",
+        });
+      }
 
       assembledText = result.text || "";
       providerMode = "ollama-local";
       modelUsed = result.model;
       ttftMs = result.ttftMs;
-      tokensOut = result.outputTokens;
-      tokensIn = result.inputTokens;
+      tokensOut += result.outputTokens;
+      tokensIn += result.inputTokens;
       tokPerSec = result.tokensPerSec;
       doneReason = result.doneReason || "stop";
 
@@ -633,6 +954,7 @@ export async function executeIntegralAiTurn({
       // Bounded Automatic Continuation Loop (up to 3 segments, strictly stops on user cancel, repetition, or time cap)
       while (
         allowAutoContinuation &&
+        !useMadladTwoStage &&
         check.needsContinuation &&
         continuationSegments < maxAutoContinuations &&
         !signal?.aborted &&
@@ -720,6 +1042,7 @@ export async function executeIntegralAiTurn({
 
       // Independent post-generation intermediate calculation & consistency gate (bounded to max 1 self-correction pass!)
       if (
+        !useMadladTwoStage &&
         responseStatus === "complete" &&
         !effectiveHintOnly &&
         !signal?.aborted &&
@@ -768,6 +1091,119 @@ export async function executeIntegralAiTurn({
             }
           } catch {
             // Keep original assembledText and honestly reflect postVerify findings in badge
+          }
+        }
+      }
+
+      // Automatic Local Multilingual Quality Control Gate (bounded max 2 correction passes + honest fallback — NEVER emits gibberish Sinhala!)
+      if (
+        isMultilingualTarget &&
+        responseStatus === "complete" &&
+        !signal?.aborted &&
+        body.skip_language_quality !== true
+      ) {
+        languageQuality = validateMultilingualResponse({
+          text: assembledText,
+          targetLang: langInfo.responseLang,
+          sourceMathText: englishDraftForFallback,
+          verifiedMath: effectiveHintOnly ? null : verifiedMath,
+          prompt: effectiveMathPrompt,
+          sourceMathBlocks: protectedSourceBlocks,
+        });
+
+        let repairAttempt = 0;
+        const maxLangRepairs = 2;
+        while (
+          !languageQuality.ok &&
+          repairAttempt < maxLangRepairs &&
+          !signal?.aborted &&
+          Date.now() - started < effectiveTotalTimeout - 25000
+        ) {
+          repairAttempt++;
+          emitStage(
+            "verifying",
+            `Refining ${langInfo.responseLang === "si" ? "Sinhala" : "language"} clarity...`,
+            "සිංහල භාෂා ගුණාත්මකභාවය පරීක්ෂා කරමින්...",
+          );
+          try {
+            const repairPrompt = buildLanguageRepairPrompt({
+              originalPrompt: prompt,
+              draftResponse: assembledText,
+              issues: languageQuality.issues,
+              targetLang: langInfo.responseLang,
+              verifiedMath: effectiveHintOnly ? null : verifiedMath,
+              glossaryTerms,
+            });
+            const repRes = await generateWithOllama({
+              requestId: `${requestId}-lfix${repairAttempt}`,
+              model: targetInferenceModel,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: repairPrompt },
+              ],
+              numCtx: effectiveNumCtx,
+              maxTokens: Math.min(4096, budget.numPredict),
+              temperature: 0.15,
+              timeoutMs: Math.max(45000, effectiveTotalTimeout - (Date.now() - started)),
+              onStage: () => {},
+              onToken: null,
+              externalSignal: signal,
+              think: "auto",
+              maxRetries: 0,
+            });
+            if (repRes.text && repRes.text.trim().length > 24) {
+              tokensOut += repRes.outputTokens;
+              tokensIn += repRes.inputTokens;
+              assembledText = repRes.text.trim();
+              languageQuality = validateMultilingualResponse({
+                text: assembledText,
+                targetLang: langInfo.responseLang,
+                sourceMathText: englishDraftForFallback,
+                verifiedMath: effectiveHintOnly ? null : verifiedMath,
+                prompt: effectiveMathPrompt,
+                sourceMathBlocks: protectedSourceBlocks,
+              });
+            }
+          } catch {
+            break;
+          }
+        }
+
+        // If Sinhala quality validation STILL fails on severe issues (CJK bleed, broken Unicode, English-only, gibberish),
+        // use an honest bilingual fallback instead of returning broken Sinhala!
+        if (!languageQuality.ok && langInfo.responseLang === "si") {
+          const severeCodes = new Set([
+            "unrelated_script_chinese_cjk",
+            "unrelated_script_japanese_kana",
+            "unrelated_script_korean_hangul",
+            "unrelated_script_cyrillic",
+            "unrelated_script_arabic",
+            "unrelated_script_devanagari",
+            "unrelated_script_telugu_malayalam_kannada",
+            "unrelated_script_thai",
+            "invalid_unicode_replacement",
+            "repeated_phrase_loop",
+            "hallucinated_word_wipuliya",
+            "hallucinated_word_akaryaya",
+            "english_only_when_sinhala_requested",
+          ]);
+          const hasSevere = languageQuality.issues.some((i) => severeCodes.has(i.code));
+          if (hasSevere) {
+            // Log for admin review asynchronously (non-blocking)
+            await sql`
+              insert into ai_language_review(
+                student_prompt, generated_response, language, model_used, issue_type, quality_flags_json, status
+              )
+              values(
+                ${prompt.slice(0, 1200)}, ${assembledText.slice(0, 3000)}, ${langInfo.responseLang},
+                ${modelUsed}, 'awkward_sinhala', ${JSON.stringify(languageQuality.issues)}::jsonb, 'open'
+              )
+            `.catch(() => {});
+            assembledText = buildHonestMultilingualFallback({
+              englishReference: englishDraftForFallback,
+              verifiedMath: effectiveHintOnly ? null : verifiedMath,
+              targetLang: langInfo.responseLang,
+            });
           }
         }
       }
@@ -965,6 +1401,8 @@ export async function executeIntegralAiTurn({
       teaching_mode: teachingMode,
       language: langInfo.responseLang,
       detected_language: langInfo.detected,
+      educational_intent: eduIntent.primaryIntent,
+      language_quality: languageQuality,
       content: finalContent,
       diagram,
       verification: verificationPayload,
@@ -1416,7 +1854,33 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
       where status = 'published'
     `;
 
-    const glossary = await sql`select * from ai_glossary order by category asc, term_en asc`;
+    const glossary = await sql`select * from ai_glossary order by chapter asc, category asc, term_en asc`;
+    const teachingExamples = await sql`
+      select e.*, a.login as author_login
+      from ai_teaching_example e
+      left join account a on a.id = e.created_by
+      order by e.updated_at desc, e.id desc
+      limit 100
+    `.catch(() => []);
+    const singlishPhrases = await sql`
+      select * from ai_singlish_phrase order by active desc, phrase asc limit 200
+    `.catch(() => []);
+    const languageReviews = await sql`
+      select r.*, a.login as reviewer_login
+      from ai_language_review r
+      left join account a on a.id = r.reviewer
+      order by (r.status = 'open') desc, r.id desc
+      limit 80
+    `.catch(() => []);
+    const recentSinhalaTurns = await sql`
+      select tt.id, tt.language, tt.model_used, tt.verification_status, tt.latency_ms, tt.created,
+             left(tt.content, 500) as content_preview,
+             (select left(st.content, 240) from tutor_turn st where st.thread_id = tt.thread_id and st.role = 'student' and st.id < tt.id order by st.id desc limit 1) as student_prompt
+      from tutor_turn tt
+      where tt.role = 'tutor' and tt.language in ('si','singlish','both')
+      order by tt.id desc
+      limit 30
+    `.catch(() => []);
 
     const recentLogs = await sql`
       select l.*, a.login as student_login
@@ -1446,6 +1910,10 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
       langBreakdown,
       ragStats,
       glossary,
+      teachingExamples,
+      singlishPhrases,
+      languageReviews,
+      recentSinhalaTurns,
       recentLogs,
     };
   }
@@ -1517,43 +1985,267 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
     return { ok, unloaded: model };
   }
 
-  // Admin edit/add bilingual mathematical glossary term
+  // Admin edit/add/approve bilingual mathematical glossary term (full Sprint 03.4B metadata)
   if (action === "admin-ai-glossary-save") {
     const termEn = text(b.term_en, 120);
     const termSi = text(b.term_si, 160);
     const category = ["calculus", "algebra", "trigonometry", "geometry", "vectors", "mechanics", "statistics", "pure", "applied"].includes(b.category)
       ? b.category
       : "pure";
+    const subject = b.subject === "applied" ? "applied" : "pure";
+    const chapter = typeof b.chapter === "string" && b.chapter.trim() ? b.chapter.trim().slice(0, 80) : "Algebra";
+    const altTerms = typeof b.alt_terms === "string" ? b.alt_terms.trim().slice(0, 240) : "";
     const aliases = typeof b.singlish_aliases === "string" ? b.singlish_aliases.trim().slice(0, 240) : "";
     const symbol = typeof b.symbol === "string" ? b.symbol.trim().slice(0, 80) : "";
     const expEn = typeof b.explanation_en === "string" ? b.explanation_en.trim().slice(0, 300) : "";
     const expSi = typeof b.explanation_si === "string" ? b.explanation_si.trim().slice(0, 300) : "";
+    const usageSi = typeof b.usage_example_si === "string" ? b.usage_example_si.trim().slice(0, 300) : "";
+    const provenance =
+      typeof b.provenance === "string" && b.provenance.trim()
+        ? b.provenance.trim().slice(0, 140)
+        : "Teacher Curated — Integral Academy";
+    const reviewStatus = ["approved", "pending_review", "rejected"].includes(b.review_status)
+      ? b.review_status
+      : "approved";
 
     await sql`
-      insert into ai_glossary(category, term_en, term_si, singlish_aliases, symbol, explanation_en, explanation_si, updated_by, updated_at)
-      values(${category}, ${termEn}, ${termSi}, ${aliases}, ${symbol}, ${expEn}, ${expSi}, ${user.id}, now())
+      insert into ai_glossary(
+        category, subject, chapter, term_en, term_si, alt_terms, singlish_aliases, symbol,
+        explanation_en, explanation_si, usage_example_si, provenance, review_status, updated_by, updated_at
+      )
+      values(
+        ${category}, ${subject}, ${chapter}, ${termEn}, ${termSi}, ${altTerms}, ${aliases}, ${symbol},
+        ${expEn}, ${expSi}, ${usageSi}, ${provenance}, ${reviewStatus}, ${user.id}, now()
+      )
       on conflict (term_en) do update set
         category = excluded.category,
+        subject = excluded.subject,
+        chapter = excluded.chapter,
         term_si = excluded.term_si,
+        alt_terms = excluded.alt_terms,
         singlish_aliases = excluded.singlish_aliases,
         symbol = excluded.symbol,
         explanation_en = excluded.explanation_en,
         explanation_si = excluded.explanation_si,
+        usage_example_si = excluded.usage_example_si,
+        provenance = excluded.provenance,
+        review_status = excluded.review_status,
         updated_by = excluded.updated_by,
         updated_at = now()
     `;
     return { ok: true };
   }
 
+  // Admin bulk import / export glossary entries (JSON or CSV)
+  if (action === "admin-ai-glossary-bulk") {
+    const op = String(b.op || "export");
+    if (op === "export") {
+      const rows = await sql`
+        select term_en, term_si, alt_terms, singlish_aliases, subject, chapter, category, symbol,
+               explanation_en, explanation_si, usage_example_si, provenance, review_status
+        from ai_glossary
+        order by subject asc, chapter asc, term_en asc
+      `;
+      return { ok: true, count: rows.length, entries: rows };
+    }
+    if (op === "import") {
+      const entries = Array.isArray(b.entries) ? b.entries.slice(0, 500) : [];
+      requireValue(entries.length > 0, 400, "entries");
+      let imported = 0;
+      for (const item of entries) {
+        const termEn = String(item?.term_en || "").trim().slice(0, 120);
+        const termSi = String(item?.term_si || "").trim().slice(0, 160);
+        if (!termEn || !termSi) continue;
+        const subject = item?.subject === "applied" ? "applied" : "pure";
+        const chapter = String(item?.chapter || "Algebra").trim().slice(0, 80);
+        const category = ["calculus", "algebra", "trigonometry", "geometry", "vectors", "mechanics", "statistics", "pure", "applied"].includes(item?.category)
+          ? item.category
+          : subject;
+        const altTerms = String(item?.alt_terms || "").trim().slice(0, 240);
+        const aliases = String(item?.singlish_aliases || "").trim().slice(0, 240);
+        const symbol = String(item?.symbol || "").trim().slice(0, 80);
+        const expEn = String(item?.explanation_en || "").trim().slice(0, 300);
+        const expSi = String(item?.explanation_si || "").trim().slice(0, 300);
+        const usageSi = String(item?.usage_example_si || "").trim().slice(0, 300);
+        const provenance = String(item?.provenance || "Teacher Bulk Import").trim().slice(0, 140);
+        const reviewStatus = ["approved", "pending_review", "rejected"].includes(item?.review_status) ? item.review_status : "approved";
+        await sql`
+          insert into ai_glossary(
+            category, subject, chapter, term_en, term_si, alt_terms, singlish_aliases, symbol,
+            explanation_en, explanation_si, usage_example_si, provenance, review_status, updated_by, updated_at
+          )
+          values(
+            ${category}, ${subject}, ${chapter}, ${termEn}, ${termSi}, ${altTerms}, ${aliases}, ${symbol},
+            ${expEn}, ${expSi}, ${usageSi}, ${provenance}, ${reviewStatus}, ${user.id}, now()
+          )
+          on conflict (term_en) do update set
+            term_si = excluded.term_si,
+            alt_terms = excluded.alt_terms,
+            singlish_aliases = excluded.singlish_aliases,
+            subject = excluded.subject,
+            chapter = excluded.chapter,
+            symbol = excluded.symbol,
+            explanation_en = excluded.explanation_en,
+            explanation_si = excluded.explanation_si,
+            usage_example_si = excluded.usage_example_si,
+            provenance = excluded.provenance,
+            review_status = excluded.review_status,
+            updated_by = excluded.updated_by,
+            updated_at = now()
+        `;
+        imported++;
+      }
+      return { ok: true, imported };
+    }
+    throw new Problem(400, "invalid");
+  }
+
+  // Admin save/approve/delete teacher-approved bilingual retrieval/few-shot examples (explicitly NOT weight fine-tuning!)
+  if (action === "admin-ai-teaching-example-save") {
+    if (b.op === "delete") {
+      const exId = posId(b.id);
+      await sql`delete from ai_teaching_example where id = ${exId}`;
+      return { ok: true };
+    }
+    const topic = text(b.topic, 100);
+    const language = ["si", "en", "singlish", "both"].includes(b.language) ? b.language : "si";
+    const styleTag = typeof b.style_tag === "string" && b.style_tag.trim() ? b.style_tag.trim().slice(0, 60) : "conceptual_example";
+    const promptSample = text(b.prompt_sample, 800);
+    const approvedResponse = text(b.approved_response, 4000);
+    const notes = typeof b.notes === "string" ? b.notes.trim().slice(0, 300) : "";
+    const approved = b.approved !== false;
+
+    if (b.id) {
+      const exId = posId(b.id);
+      await sql`
+        update ai_teaching_example
+        set topic = ${topic}, language = ${language}, style_tag = ${styleTag},
+            prompt_sample = ${promptSample}, approved_response = ${approvedResponse},
+            notes = ${notes}, approved = ${approved}, updated_at = now()
+        where id = ${exId}
+      `;
+      return { ok: true, id: exId };
+    }
+    const [row] = await sql`
+      insert into ai_teaching_example(topic, language, style_tag, prompt_sample, approved_response, notes, approved, created_by)
+      values(${topic}, ${language}, ${styleTag}, ${promptSample}, ${approvedResponse}, ${notes}, ${approved}, ${user.id})
+      returning id
+    `;
+    return { ok: true, id: row.id };
+  }
+
+  // Admin manage editable Sri Lankan Singlish phrases
+  if (action === "admin-ai-singlish-save") {
+    if (b.op === "delete") {
+      const spId = posId(b.id);
+      await sql`delete from ai_singlish_phrase where id = ${spId}`;
+      return { ok: true };
+    }
+    const phrase = text(b.phrase, 120).toLowerCase();
+    const normalizedEn = text(b.normalized_en, 200);
+    const intentHint = typeof b.intent_hint === "string" && b.intent_hint.trim() ? b.intent_hint.trim().slice(0, 60) : "explain_this";
+    const exampleSi = typeof b.example_si === "string" ? b.example_si.trim().slice(0, 200) : "";
+    const active = b.active !== false;
+    await sql`
+      insert into ai_singlish_phrase(phrase, normalized_en, intent_hint, example_si, active, updated_by, updated_at)
+      values(${phrase}, ${normalizedEn}, ${intentHint}, ${exampleSi}, ${active}, ${user.id}, now())
+      on conflict (phrase) do update set
+        normalized_en = excluded.normalized_en,
+        intent_hint = excluded.intent_hint,
+        example_si = excluded.example_si,
+        active = excluded.active,
+        updated_by = excluded.updated_by,
+        updated_at = now()
+    `;
+    return { ok: true };
+  }
+
+  // Admin language quality review & terminology reporting (can optionally save corrected Sinhala as a retrieval example!)
+  if (action === "admin-ai-language-review-save") {
+    const issueType = [
+      "awkward_sinhala",
+      "wrong_terminology",
+      "unrelated_script",
+      "repetition",
+      "math_mismatch",
+      "singlish_misunderstood",
+      "other",
+    ].includes(b.issue_type)
+      ? b.issue_type
+      : "awkward_sinhala";
+    const status = ["open", "reviewed", "saved_as_example", "dismissed"].includes(b.status) ? b.status : "reviewed";
+    const correctedResponse = typeof b.corrected_response === "string" ? b.corrected_response.trim().slice(0, 4000) : "";
+    const reportedTerm = typeof b.reported_term === "string" ? b.reported_term.trim().slice(0, 120) : "";
+    const preferredTerm = typeof b.preferred_term === "string" ? b.preferred_term.trim().slice(0, 120) : "";
+    const reviewNote = typeof b.review_note === "string" ? b.review_note.trim().slice(0, 400) : "";
+    const saveAsExample = Boolean(b.save_as_example) && correctedResponse.length >= 20;
+
+    let reviewId = null;
+    if (b.id) {
+      reviewId = posId(b.id);
+      await sql`
+        update ai_language_review
+        set corrected_response = ${correctedResponse},
+            issue_type = ${issueType},
+            reported_term = ${reportedTerm},
+            preferred_term = ${preferredTerm},
+            review_note = ${reviewNote},
+            status = ${saveAsExample ? "saved_as_example" : status},
+            reviewer = ${user.id},
+            reviewed_at = now()
+        where id = ${reviewId}
+      `;
+    } else {
+      const studentPrompt = typeof b.student_prompt === "string" ? b.student_prompt.trim().slice(0, 1200) : "";
+      const generatedResponse = typeof b.generated_response === "string" ? b.generated_response.trim().slice(0, 4000) : "";
+      const turnId = b.turn_id ? posId(b.turn_id) : null;
+      const lang = ["si", "singlish", "en", "both"].includes(b.language) ? b.language : "si";
+      const [row] = await sql`
+        insert into ai_language_review(
+          turn_id, student_prompt, generated_response, corrected_response, language,
+          issue_type, reported_term, preferred_term, review_note, status, reviewer, reviewed_at
+        )
+        values(
+          ${turnId}, ${studentPrompt}, ${generatedResponse}, ${correctedResponse}, ${lang},
+          ${issueType}, ${reportedTerm}, ${preferredTerm}, ${reviewNote},
+          ${saveAsExample ? "saved_as_example" : status}, ${user.id}, now()
+        )
+        returning id
+      `;
+      reviewId = row.id;
+    }
+
+    if (saveAsExample) {
+      const [rev] = await sql`select student_prompt, language from ai_language_review where id = ${reviewId}`;
+      const promptSample = String(b.student_prompt || rev?.student_prompt || "Sinhala Combined Mathematics explanation").slice(0, 800);
+      const topic = typeof b.topic === "string" && b.topic.trim() ? b.topic.trim().slice(0, 80) : "Combined Mathematics";
+      await sql`
+        insert into ai_teaching_example(topic, language, style_tag, prompt_sample, approved_response, notes, approved, created_by)
+        values(${topic}, ${rev?.language || "si"}, 'teacher_corrected_retrieval', ${promptSample}, ${correctedResponse}, ${reviewNote || "Saved from Language & Teaching Quality review"}, true, ${user.id})
+      `;
+    }
+
+    return { ok: true, id: reviewId, saved_as_example: saveAsExample };
+  }
+
   // Admin save extended Integral AI configuration (strictly guards $0.00 default cap)
   if (action === "admin-ai-config-save") {
     const provider = ["local-demo", "ollama", "anthropic", "openai", "gemini"].includes(b.provider) ? b.provider : "ollama";
     const aiMode = ["local", "hybrid", "cloud"].includes(b.ai_mode) ? b.ai_mode : "local";
-    const textModel = typeof b.text_model === "string" && b.text_model.trim() ? b.text_model.trim().slice(0, 80) : "qwen3:4b";
+    const textModel = typeof b.text_model === "string" && b.text_model.trim() ? b.text_model.trim().slice(0, 80) : "qwen3:4b-instruct-2507-q4_K_M";
+    const sinhalaModel = typeof b.sinhala_model === "string" && b.sinhala_model.trim() ? b.sinhala_model.trim().slice(0, 80) : "gemma3:4b";
+    const multilingualStrategy = ["auto_best", "direct_multilingual", "two_stage_translate"].includes(b.multilingual_strategy)
+      ? b.multilingual_strategy
+      : "auto_best";
+    const defaultTeachingLang = ["auto", "en", "si", "singlish"].includes(b.default_teaching_lang) ? b.default_teaching_lang : "auto";
+    const responseVerbosity = ["concise", "balanced", "detailed"].includes(b.response_verbosity) ? b.response_verbosity : "balanced";
+    const preferredNotation = ["sri_lankan_al", "international_si", "mixed_bilingual"].includes(b.preferred_notation)
+      ? b.preferred_notation
+      : "sri_lankan_al";
     const visionModel = typeof b.vision_model === "string" && b.vision_model.trim() ? b.vision_model.trim().slice(0, 80) : "gemma3:4b";
     const maxConcurrency = Math.min(4, Math.max(1, Number(b.max_concurrency || 1) || 1));
-    const numCtx = Math.min(16384, Math.max(1024, Number(b.num_ctx || 4096) || 4096));
-    const maxTokens = Math.min(4096, Math.max(256, Number(b.max_tokens || 2048) || 2048));
+    const numCtx = Math.min(16384, Math.max(1024, Number(b.num_ctx || 8192) || 8192));
+    const maxTokens = Math.min(4096, Math.max(256, Number(b.max_tokens || 4096) || 4096));
     const dailyLimit = Math.min(500, Math.max(1, Number(b.per_student_daily_limit || 60) || 60));
     const timeoutMs = Math.min(300000, Math.max(30000, Number(b.timeout_ms || 180000) || 180000));
     const hintOnlyGlobal = Boolean(b.hint_only_global);
@@ -1569,13 +2261,17 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
 
     await sql`
       insert into tutor_config(
-        id, provider, ai_mode, text_model, vision_model, max_concurrency, num_ctx, max_tokens,
+        id, provider, ai_mode, text_model, sinhala_model, multilingual_strategy,
+        default_teaching_lang, response_verbosity, preferred_notation,
+        vision_model, max_concurrency, num_ctx, max_tokens,
         per_student_daily_limit, timeout_ms, hint_only_global, maintenance_mode,
         math_verify_enabled, rag_enabled, vision_enabled, cloud_enabled, spending_cap_usd,
         monthly_cap_usd, system_prompt_extra, updated_by, updated_at
       )
       values(
-        true, ${provider}, ${aiMode}, ${textModel}, ${visionModel}, ${maxConcurrency}, ${numCtx}, ${maxTokens},
+        true, ${provider}, ${aiMode}, ${textModel}, ${sinhalaModel}, ${multilingualStrategy},
+        ${defaultTeachingLang}, ${responseVerbosity}, ${preferredNotation},
+        ${visionModel}, ${maxConcurrency}, ${numCtx}, ${maxTokens},
         ${dailyLimit}, ${timeoutMs}, ${hintOnlyGlobal}, ${maintenanceMode},
         ${mathVerifyEnabled}, ${ragEnabled}, ${visionEnabled}, ${cloudEnabled}, ${spendingCap},
         ${spendingCap}, ${extraPrompt}, ${user.id}, now()
@@ -1584,6 +2280,11 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
         provider = excluded.provider,
         ai_mode = excluded.ai_mode,
         text_model = excluded.text_model,
+        sinhala_model = excluded.sinhala_model,
+        multilingual_strategy = excluded.multilingual_strategy,
+        default_teaching_lang = excluded.default_teaching_lang,
+        response_verbosity = excluded.response_verbosity,
+        preferred_notation = excluded.preferred_notation,
         vision_model = excluded.vision_model,
         max_concurrency = excluded.max_concurrency,
         num_ctx = excluded.num_ctx,

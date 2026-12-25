@@ -262,6 +262,10 @@ const tutorPostActions = [
   "admin-ai-reindex",
   "admin-ai-unload-model",
   "admin-ai-glossary-save",
+  "admin-ai-glossary-bulk",
+  "admin-ai-teaching-example-save",
+  "admin-ai-singlish-save",
+  "admin-ai-language-review-save",
   "admin-ai-config-save",
 ];
 const authentication = [
