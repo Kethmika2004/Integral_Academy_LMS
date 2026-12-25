@@ -81,7 +81,7 @@ export async function getStudentDailyExternalCount(sql, accountId, day = utcDayK
   }
 }
 
-export async function checkFreeProviderQuota(sql, { providerId, accountId, cfg = {} }) {
+export async function checkFreeProviderQuota(sql, { providerId, accountId, cfg = {}, userRole = "student" }) {
   const spec = FREE_PROVIDER_CATALOG[providerId];
   if (!spec) return { allowed: false, reason: "unknown_provider", remainingRequests: 0 };
 
@@ -108,7 +108,8 @@ export async function checkFreeProviderQuota(sql, { providerId, accountId, cfg =
     return { allowed: false, reason: "daily_token_quota_exhausted", remainingRequests: 0, usage };
   }
 
-  if (providerId !== "ollama_local" && accountId) {
+  const isStaff = ["owner", "admin", "staff"].includes(String(userRole || "").toLowerCase());
+  if (providerId !== "ollama_local" && accountId && !isStaff) {
     const studentDailyCap = Math.max(1, Number(cfg?.student_free_daily_limit || 20));
     const studentUsed = await getStudentDailyExternalCount(sql, accountId);
     if (studentUsed >= studentDailyCap) {

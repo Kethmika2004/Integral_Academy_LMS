@@ -510,10 +510,17 @@ export async function executeIntegralAiTurn({
     body.multilingual_strategy !== "direct_model" &&
     cfg?.multilingual_strategy !== "direct_model";
 
-  // Only pre-translate Sinhala -> English via local MADLAD-400 when local Ollama is expected to handle the prompt.
-  // When Groq Free native Sinhala is active, skip MADLAD completely so zero unnecessary translation occurs!
+  // Only pre-translate Sinhala -> English via local MADLAD-400 when local Ollama is expected to handle a symbolic/numeric prompt.
+  // Pure conceptual Sinhala questions or Groq Free native Sinhala skip CPU MADLAD pre-translation completely!
+  const promptHasSymbolicMath = /[0-9=^∫∑√+\-*/()]|\b(?:sin|cos|tan|ln|log|lim|dx|dy|dt)\b/i.test(prompt);
   let translatedPromptEn = "";
-  if (useLocalSinhalaNmt && !likelyNativeCloudSinhala && (langInfo.detected === "si" || langInfo.detected === "mixed") && !isManualContinue) {
+  if (
+    useLocalSinhalaNmt &&
+    !likelyNativeCloudSinhala &&
+    promptHasSymbolicMath &&
+    (langInfo.detected === "si" || langInfo.detected === "mixed") &&
+    !isManualContinue
+  ) {
     const trIn = await translateSinhalaToEnglish(prompt);
     if (trIn.ok && trIn.text && trIn.text.trim().length > 4) {
       translatedPromptEn = trIn.text.trim();
@@ -720,6 +727,7 @@ export async function executeIntegralAiTurn({
 
   // LEVEL 0 — Zero-Cost Free Cloud Hybrid Route (ONLY when privacy-cleared, age/terms-cleared, configured & within free quota!)
   let freeCloudSucceeded = false;
+  let freeCloudPartialPreserved = false;
   let assembledText = "";
   let englishDraftForFallback = "";
   let unavailableRecovery = false;
@@ -727,6 +735,10 @@ export async function executeIntegralAiTurn({
   let translationPipeline = "none";
   let fallbackReason = zeroCostRoute.externalPermitted ? "" : String(zeroCostRoute.routeReason || "");
   let lastFreeProviderRateLimits = null;
+  let primaryHttpStatus = null;
+  let errorCategory = "";
+  let fallbackAttempted = false;
+  let fallbackResult = "not_needed";
   const externalErrors = [];
 
   if (zeroCostRoute.externalPermitted && activeProv.provider === "ollama") {
@@ -772,7 +784,7 @@ export async function executeIntegralAiTurn({
 
     for (const candidateId of externalCandidates) {
       try {
-        emitStage("generating", "Generating clear explanation via zero-cost provider...", "පැහැදිලි සිංහල පැහැදිලි කිරීම සකස් කරමින්...");
+        emitStage("generating", "Preparing the explanation...", "පැහැදිලි කිරීම සකස් කරමින්...");
         const freeRes = await generateWithFreeProvider({
           providerId: candidateId,
           model: body.free_model_override || "",
@@ -894,6 +906,10 @@ export async function executeIntegralAiTurn({
 
           freeCloudSucceeded = true;
           responseStatus = "complete";
+          primaryHttpStatus = 200;
+          errorCategory = "";
+          fallbackAttempted = false;
+          fallbackResult = "not_needed";
           translationPipeline = ["si", "singlish", "both"].includes(langInfo.responseLang) ? "direct_native" : "none";
           fallbackReason = "";
           lastFreeProviderRateLimits = freeRes.rateLimits || getLastProviderRateLimits(candidateId);
@@ -929,6 +945,8 @@ export async function executeIntegralAiTurn({
         if (freeErr?.code === "RATE_LIMITED_429") {
           setProviderBackoff(candidateId, freeErr.retryAfterMs || 60000);
         }
+        primaryHttpStatus = Number(freeErr?.status || 0) || primaryHttpStatus;
+        errorCategory = statusKey;
         externalErrors.push(`${candidateId}:${freeErr?.code || statusKey}`);
         fallbackReason = externalErrors.join(", ");
         await recordProviderExecution(sql, {
@@ -940,12 +958,28 @@ export async function executeIntegralAiTurn({
           errorMessage: freeErr?.message || "",
           routeReason: zeroCostRoute.routeReason,
         });
+        // If partial content already streamed before interruption, preserve it cleanly without mixing models!
+        if (freeErr?.code === "STREAM_INTERRUPTED" && String(freeErr?.partialText || "").trim().length > 40) {
+          assembledText = String(freeErr.partialText).trim();
+          finalContent = redactIfLeaksAnswer(assembledText, integrityGuard);
+          providerMode = candidateId;
+          modelUsed = `${candidateId}:${getProviderModelId(candidateId, langInfo.responseLang, body.free_model_override || "")}`;
+          responseStatus = "interrupted";
+          doneReason = "STREAM_INTERRUPTED";
+          incompleteReasons = ["STREAM_INTERRUPTED"];
+          freeCloudPartialPreserved = true;
+          fallbackAttempted = false;
+          fallbackResult = "not_needed";
+          break;
+        }
+        fallbackAttempted = true;
+        emitStage("switching_local", "Switching to local AI...", "දේශීය AI වෙත මාරු වෙමින්...");
       }
     }
   }
 
   // LEVEL 1 — Genuine local Ollama inference + multilingual model routing + bounded auto-continuation + language quality control
-  if (!freeCloudSucceeded && activeProv.provider === "ollama") {
+  if (!freeCloudSucceeded && !freeCloudPartialPreserved && activeProv.provider === "ollama") {
     const stageLabels = {
       connecting: ["Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."],
       preparing_model: ["Preparing the AI model...", "AI ආකෘතිය සූදානම් කරමින්..."],
@@ -965,8 +999,14 @@ export async function executeIntegralAiTurn({
       targetInferenceModel = sinhalaModelInfo.model || activeProv.model;
     }
 
+    // For pure conceptual Sinhala questions (no symbolic calculation to verify), run dedicated GPU gemma3:4b directly
+    // instead of a 2-stage Qwen->CPU MADLAD->Gemma VRAM swap (cuts local latency from ~150s down to ~18s!).
+    const isConceptualSinhalaOnly =
+      !promptHasSymbolicMath && !verifiedMath?.ok && sinhalaModelInfo.isDedicatedSinhala;
+
     const useMadladTwoStage =
       useLocalSinhalaNmt &&
+      !isConceptualSinhalaOnly &&
       (langInfo.responseLang === "si" || langInfo.responseLang === "both");
 
     const useTwoStageTranslate =
@@ -1029,7 +1069,7 @@ export async function executeIntegralAiTurn({
           model: activeProv.model,
           messages: enMsgs,
           numCtx: effectiveNumCtx,
-          maxTokens: Math.min(2048, budget.numPredict),
+          maxTokens: Math.min(768, budget.numPredict),
           temperature: 0.15,
           timeoutMs: Math.min(120000, effectiveTotalTimeout),
           onStage: (st) => {
@@ -1101,25 +1141,96 @@ export async function executeIntegralAiTurn({
           }
         }
 
-        emitStage("generating", "Translating into natural Sinhala...", "පැහැදිලි සිංහල භාෂාවට පරිවර්තනය කරමින්...");
-        const nmtRes = await translateMathMarkdownToSinhala(englishDraftForFallback);
-        if (!nmtRes.ok || !nmtRes.text) {
-          throw Object.assign(new Error(nmtRes.error || "Local Sinhala NMT failed"), { code: "NMT_ERROR" });
+        emitStage("generating", "Preparing the Sinhala explanation...", "පැහැදිලි සිංහල පැහැදිලි කිරීම සකස් කරමින්...");
+        // For long multi-paragraph drafts (>850 chars), CPU MADLAD-400 would exceed 25-45s;
+        // use local GPU Gemma 3 4B directly (equation-protected) for fast, reliable local Sinhala!
+        const preferFastGpuSinhala =
+          englishDraftForFallback.length > 850 && sinhalaModelInfo.isDedicatedSinhala;
+        const nmtRes = preferFastGpuSinhala
+          ? { ok: false, error: "long_draft_routed_to_gpu_gemma" }
+          : await translateMathMarkdownToSinhala(englishDraftForFallback);
+        let usedLocalGemmaFallback = false;
+        let finalSiText = "";
+        let stage2ModelLabel = nmtRes.model || "madlad400-3b-mt-ct2-int8";
+
+        if (nmtRes.ok && nmtRes.text) {
+          finalSiText = nmtRes.text;
+        } else {
+          // AUTOMATIC RESILIENT FALLBACK: Never discard completed English math draft on CPU NMT timeout or long draft!
+          // Seamlessly switch to local GPU Gemma 3 4B (equation-protected) or honest bilingual fallback!
+          if (!preferFastGpuSinhala) {
+            fallbackAttempted = true;
+            errorCategory = "nmt_timeout";
+            fallbackReason = [fallbackReason, `nmt_fallback:${nmtRes.error || "timeout"}`].filter(Boolean).join("; ");
+            emitStage("switching_local", "Switching to local AI Sinhala renderer...", "දේශීය සිංහල AI ආකෘතියට මාරු වෙමින්...");
+          }
+          try {
+            const { protectedText, blocks } = protectMathBlocks(englishDraftForFallback);
+            protectedSourceBlocks = blocks;
+            const gpuModel = sinhalaModelInfo.isDedicatedSinhala ? sinhalaModelInfo.model : targetInferenceModel;
+            const gpuTr = await generateWithOllama({
+              requestId: `${requestId}-sfb`,
+              model: gpuModel,
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    "You are a warm Sri Lankan G.C.E. A/L Combined Mathematics teacher translating a clear explanation into natural Sri Lankan Sinhala Unicode (සිංහල). Keep EVERY ⟦MATH_...⟧ placeholder EXACTLY unchanged. Never output emojis, Chinese/foreign scripts, or robotic literal translations.",
+                },
+                {
+                  role: "user",
+                  content: `Student question: ${prompt}\n\nRewrite this explanation in natural classroom Sinhala, preserving every ⟦...⟧ placeholder:\n\n${protectedText}`,
+                },
+              ],
+              numCtx: effectiveNumCtx,
+              maxTokens: Math.min(2400, Math.max(1200, budget.numPredict)),
+              temperature: 0.2,
+              timeoutMs: 75000,
+              onStage: () => {},
+              onToken: null,
+              externalSignal: signal,
+              think: "auto",
+              maxRetries: 0,
+            });
+            const restored = restoreMathBlocks(gpuTr.text || "", blocks);
+            if (restored.text && restored.text.trim().length > 30) {
+              finalSiText = restored.text.trim();
+              usedLocalGemmaFallback = true;
+              stage2ModelLabel = preferFastGpuSinhala
+                ? `${gpuTr.model || gpuModel}(gpu-sinhala)`
+                : `${gpuTr.model || gpuModel}(nmt-fallback)`;
+              tokensIn += gpuTr.inputTokens;
+              tokensOut += gpuTr.outputTokens;
+              if (!preferFastGpuSinhala) fallbackResult = "succeeded";
+            }
+          } catch {
+            // Fall through to honest bilingual recovery preserving englishDraftForFallback
+          }
+          if (!finalSiText) {
+            finalSiText = buildHonestMultilingualFallback({
+              englishReference: englishDraftForFallback,
+              verifiedMath: effectiveHintOnly ? null : verifiedMath,
+              targetLang: langInfo.responseLang,
+            });
+            stage2ModelLabel = "honest-bilingual-fallback";
+            fallbackResult = "succeeded";
+          }
         }
 
         const combinedOutput =
           langInfo.responseLang === "both"
-            ? `${nmtRes.text}\n\n---\n\n### English Explanation\n\n${englishDraftForFallback}`
-            : nmtRes.text;
+            ? `${finalSiText}\n\n---\n\n### English Explanation\n\n${englishDraftForFallback}`
+            : finalSiText;
 
         result = {
           text: combinedOutput,
-          model: `${activeProv.model}+${nmtRes.model}`,
+          model: `${activeProv.model}+${stage2ModelLabel}`,
           ttftMs: enRes.ttftMs,
           outputTokens: enRes.outputTokens,
           inputTokens: enRes.inputTokens,
           tokensPerSec: enRes.tokensPerSec,
           doneReason: enRes.doneReason || "stop",
+          usedLocalGemmaFallback,
         };
         if (onEvent && result.text) onEvent("token", { token: result.text });
       } else if (useTwoStageTranslate) {
@@ -1228,13 +1339,18 @@ export async function executeIntegralAiTurn({
       assembledText = result.text || "";
       providerMode = "ollama-local";
       modelUsed = result.model;
-      translationPipeline = useMadladTwoStage
-        ? "two_stage_madlad_nmt"
-        : useTwoStageTranslate
-          ? "two_stage_gemma"
-          : ["si", "singlish", "both"].includes(langInfo.responseLang)
-            ? "direct_local_multilingual"
-            : "none";
+      if (fallbackAttempted && fallbackResult === "not_needed") {
+        fallbackResult = "succeeded";
+      }
+      translationPipeline = result.usedLocalGemmaFallback
+        ? "two_stage_gemma_fallback"
+        : useMadladTwoStage
+          ? "two_stage_madlad_nmt"
+          : useTwoStageTranslate
+            ? "two_stage_gemma"
+            : ["si", "singlish", "both"].includes(langInfo.responseLang)
+              ? "direct_local_multilingual"
+              : "none";
       ttftMs = result.ttftMs;
       tokensOut += result.outputTokens;
       tokensIn += result.inputTokens;
@@ -1551,6 +1667,8 @@ export async function executeIntegralAiTurn({
         logStatus = String(errorCode).includes("TIMEOUT") ? "timeout" : "unavailable";
         responseStatus = "failed";
         doneReason = errorCode;
+        errorCategory = errorCategory || (String(errorCode).includes("TIMEOUT") ? "timeout" : "provider_unavailable");
+        if (fallbackAttempted) fallbackResult = "failed";
 
         // Strict 4-Level Recovery Hierarchy (NEVER returns unrelated velocity-time or static demos!)
         if (verifiedMath?.ok && !effectiveHintOnly) {
@@ -1586,7 +1704,7 @@ export async function executeIntegralAiTurn({
         if (onEvent) onEvent("token", { token: finalContent });
       }
     }
-  } else if (!freeCloudSucceeded) {
+  } else if (!freeCloudSucceeded && !freeCloudPartialPreserved) {
     // Explicit local-demo mode (used ONLY by isolated Vitest suites, never on Ollama failure or after free cloud success!)
     const det = deterministicFallbackFn({
       action: body.action || teachingMode,
@@ -1642,13 +1760,39 @@ export async function executeIntegralAiTurn({
         ? "ollama_local"
         : providerMode;
   const cleanActualModelId = String(modelUsed || "").replace(/^(?:groq_free|openrouter_free|cloudflare_free|gemini_free_eval):/, "");
-  const effectiveQuotaSnapshot = lastFreeProviderRateLimits || getLastProviderRateLimits(actualProviderId) || null;
+  const effectiveQuotaSnapshot = lastFreeProviderRateLimits || getLastProviderRateLimits(actualProviderId) || getLastProviderRateLimits("groq_free") || null;
+  const quotaStatus =
+    actualProviderId === "ollama_local"
+      ? "local_unlimited"
+      : errorCategory === "rate_limited"
+        ? "rate_limited_backoff"
+        : effectiveQuotaSnapshot && effectiveQuotaSnapshot.remaining_requests === 0
+          ? "daily_quota_exhausted"
+          : "ok";
+  const suggestedRecoveryAction =
+    responseStatus === "failed"
+      ? errorCategory === "rate_limited"
+        ? "Wait briefly for the free rate-limit cooldown, then click Retry."
+        : errorCategory === "auth_error"
+          ? "Verify GROQ_API_KEY in server .env and click Test Connection in Admin."
+          : errorCategory === "nmt_timeout"
+            ? "Local CPU translation timed out; retry or verify Ollama GPU availability."
+            : "Verify local Ollama service is running and click Retry."
+      : responseStatus === "interrupted"
+        ? "Click Continue response or Retry to finish the explanation."
+        : "";
   const turnDiagnostics = {
+    request_id: requestId,
+    selected_provider: zeroCostRoute.target,
     actual_provider: actualProviderId,
     actual_provider_label: FREE_PROVIDER_CATALOG[actualProviderId]?.label || (actualProviderId === "ollama_local" ? "Local Ollama" : actualProviderId),
     actual_model_id: cleanActualModelId || modelUsed || "unknown",
     selected_route_target: zeroCostRoute.target,
     route_reason: zeroCostRoute.routeReason || "",
+    http_status: primaryHttpStatus,
+    error_category: errorCategory,
+    fallback_attempted: fallbackAttempted,
+    fallback_result: fallbackResult,
     fallback_reason: fallbackReason || "",
     translation_pipeline: translationPipeline,
     verification_status: verificationStatus,
@@ -1659,6 +1803,8 @@ export async function executeIntegralAiTurn({
     output_tokens: tokensOut,
     tokens_per_sec: tokPerSec,
     done_reason: doneReason,
+    quota_status: quotaStatus,
+    suggested_recovery_action: suggestedRecoveryAction,
     monetary_cost_usd: 0,
     free_quota_remaining: effectiveQuotaSnapshot
       ? {
@@ -1673,20 +1819,43 @@ export async function executeIntegralAiTurn({
 
   let tutorTurnRow = null;
   let studentTurnId = null;
+  const retryReuseStudent = Boolean(body.retry_reuse_student_turn);
+  const replaceTurnId = body.replace_turn_id ? posId(body.replace_turn_id) : null;
 
   if (!isTemporary && threadId) {
     const [st, tt] = await sql.begin(async (tx) => {
-      const [sRow] = await tx`
-        insert into tutor_turn(
-          thread_id, role, action, teaching_mode, language, content,
-          attachment_id, provider_mode, hint_only_applied, client_request_id
-        )
-        values(
-          ${threadId}, 'student', ${teachingMode}, ${teachingMode}, ${langInfo.responseLang}, ${prompt},
-          ${attachmentId}, ${providerMode}, ${effectiveHintOnly}, ${clientRequestId}
-        )
-        returning id
-      `;
+      let sRow = null;
+      if (retryReuseStudent) {
+        const [latestStu] = await tx`
+          select id, content from tutor_turn
+          where thread_id = ${threadId} and role = 'student'
+          order by id desc
+          limit 1
+        `;
+        if (latestStu && String(latestStu.content || "").trim() === prompt.trim()) {
+          sRow = latestStu;
+        }
+      }
+      if (!sRow) {
+        const [insertedStu] = await tx`
+          insert into tutor_turn(
+            thread_id, role, action, teaching_mode, language, content,
+            attachment_id, provider_mode, hint_only_applied, client_request_id
+          )
+          values(
+            ${threadId}, 'student', ${teachingMode}, ${teachingMode}, ${langInfo.responseLang}, ${prompt},
+            ${attachmentId}, ${providerMode}, ${effectiveHintOnly}, ${clientRequestId}
+          )
+          returning id
+        `;
+        sRow = insertedStu;
+      }
+      if (replaceTurnId) {
+        await tx`
+          delete from tutor_turn
+          where id = ${replaceTurnId} and thread_id = ${threadId} and role = 'tutor'
+        `;
+      }
       const [tRow] = await tx`
         insert into tutor_turn(
           thread_id, role, action, teaching_mode, language, content,
@@ -1704,7 +1873,7 @@ export async function executeIntegralAiTurn({
           ${JSON.stringify(ragChunks)},
           ${providerMode}, ${effectiveHintOnly},
           ${responseStatus}, ${doneReason}, ${continuationSegments}, ${tokensOut}, ${tokensIn}, ${JSON.stringify(incompleteReasons)}::jsonb,
-          ${totalLatencyMs}, ${ttftMs}, ${tokPerSec}, ${modelUsed}, ${clientRequestId}, ${JSON.stringify(turnDiagnostics)}::jsonb
+          ${totalLatencyMs}, ${ttftMs}, ${tokPerSec}, ${modelUsed}, ${clientRequestId}, ${typeof tx.json === "function" ? tx.json(turnDiagnostics) : JSON.stringify(turnDiagnostics)}
         )
         returning id, created
       `;

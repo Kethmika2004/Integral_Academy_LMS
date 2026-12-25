@@ -89,6 +89,13 @@ function sendWorkerRequest(payload, timeoutMs = 90000) {
     }
     const timer = setTimeout(() => {
       pending.delete(id);
+      // Kill a timed-out CPU NMT worker immediately so it NEVER jams subsequent requests in queue!
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      if (workerProc === child) workerProc = null;
       resolve({ ok: false, error: "Local Sinhala NMT timeout" });
     }, timeoutMs);
     pending.set(id, { resolve, timer });
@@ -375,8 +382,8 @@ export async function translateMathMarkdownToSinhala(markdownText) {
   }
 
   const res = await sendWorkerRequest(
-    { op: "translate", lines: jobs, target: "si", beam_size: 2, max_len: 320 },
-    120000,
+    { op: "translate", lines: jobs, target: "si", beam_size: 1, max_len: 320 },
+    25000,
   );
   if (!res.ok || !Array.isArray(res.translations)) {
     return { ok: false, text: src, error: res.error };

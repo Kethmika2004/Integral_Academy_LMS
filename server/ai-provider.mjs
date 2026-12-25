@@ -837,8 +837,12 @@ export async function generateWithOllama({
 // Resolve whether local Ollama should be used (respects VITEST isolation + strict $0.00 cap)
 export function resolveActiveProvider(dbConfig) {
   const env = getAiEnvConfig();
-  // Keep automated Vitest legacy tests deterministic when provider is explicitly local-demo
-  if (process.env.VITEST && (!dbConfig?.provider || dbConfig.provider === "local-demo") && env.aiProvider !== "ollama") {
+  // Keep automated Vitest tests deterministic when provider is explicitly local-demo
+  if (
+    process.env.VITEST &&
+    (!dbConfig?.provider || dbConfig.provider === "local-demo" || env.aiProvider === "local-demo") &&
+    env.aiProvider !== "ollama"
+  ) {
     return { mode: "local-demo", provider: "local-demo", model: env.textModel, visionModel: env.visionModel, costCapUsd: 0 };
   }
 

@@ -237,7 +237,7 @@ export async function selectZeroCostRoute(
       skipped.push({ provider: pid, reason: "not_configured" });
       continue;
     }
-    const quota = await checkFreeProviderQuota(sql, { providerId: pid, accountId, cfg });
+    const quota = await checkFreeProviderQuota(sql, { providerId: pid, accountId, cfg, userRole });
     if (!quota.allowed) {
       skipped.push({ provider: pid, reason: quota.reason });
       continue;
