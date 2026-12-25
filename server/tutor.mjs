@@ -962,6 +962,8 @@ export async function tutorAction(sql, action, b, user) {
       "tutor-saved",
       "tutor-memory",
       "tutor-memory-save",
+      "tutor-external-consent",
+      "tutor-external-consent-save",
       "tutor-attachment-upload",
       "tutor-ocr-confirm",
       "tutor-attachment-delete",
@@ -975,6 +977,7 @@ export async function tutorAction(sql, action, b, user) {
       "admin-ai-teaching-example-save",
       "admin-ai-singlish-save",
       "admin-ai-language-review-save",
+      "admin-ai-provider-config-save",
       "admin-ai-config-save",
     ].includes(action)
   ) {

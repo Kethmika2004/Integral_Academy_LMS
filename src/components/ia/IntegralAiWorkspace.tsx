@@ -469,6 +469,11 @@ export function IntegralAiWorkspace({
     { id: number; thread_id: number; thread_title: string; teaching_mode: string; content: string; verification_status: string; created: string }[]
   >([]);
   const [memoryBundle, setMemoryBundle] = useState<TutorMemoryBundle | null>(null);
+  const [externalConsent, setExternalConsent] = useState<{
+    consented: boolean;
+    provider_mode: string;
+    emergency_external_disabled: boolean;
+  } | null>(null);
   const [newMemoryNote, setNewMemoryNote] = useState("");
 
   // Handwritten OCR attachment flow
@@ -543,8 +548,12 @@ export function IntegralAiWorkspace({
 
   const loadMemory = useCallback(async () => {
     try {
-      const m = await call<TutorMemoryBundle>("tutor-memory");
+      const [m, c] = await Promise.all([
+        call<TutorMemoryBundle>("tutor-memory"),
+        call<{ consented: boolean; provider_mode: string; emergency_external_disabled: boolean }>("tutor-external-consent").catch(() => null),
+      ]);
       setMemoryBundle(m);
+      if (c) setExternalConsent(c);
     } catch {
       // ignore
     }
@@ -1376,6 +1385,38 @@ export function IntegralAiWorkspace({
                   </div>
                 ))}
               </div>
+
+              {externalConsent && (
+                <div className="space-y-1.5 rounded-xl border border-sky-500/30 bg-sky-500/5 p-2.5">
+                  <div className="text-[11px] font-bold text-foreground">
+                    {w("Privacy & Zero-Cost External AI", "රහස්‍යතාව සහ නොමිලේ AI සැකසුම")}
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-muted-foreground">
+                    {w(
+                      "Private class notes, handwriting images, active exams, and your personal details (ID, name, phone, marks) ALWAYS stay on the local server. If under 18, please review with a parent/guardian before allowing anonymized general math questions to use free multilingual cloud models when enabled.",
+                      "පුද්ගලික පාඩම් සටහන්, අත්අකුරු පින්තූර, සක්‍රීය විභාග සහ ඔබේ පෞද්ගලික තොරතුරු සැමවිටම දේශීයව පමණක් තබා ගැනේ. වයස අවුරුදු 18 ට අඩු නම් දෙමාපිය අනුමැතිය ඇතිව නිර්නාමික ගණිත ගැටලු සඳහා මෙය සක්‍රීය කරන්න.",
+                    )}
+                  </p>
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium">
+                    <input
+                      type="checkbox"
+                      data-testid="student-external-ai-consent"
+                      checked={externalConsent.consented}
+                      onChange={async (e) => {
+                        const next = e.target.checked;
+                        setExternalConsent((prev) => (prev ? { ...prev, consented: next } : prev));
+                        await call("tutor-external-consent-save", { consented: next }).catch(() => {});
+                      }}
+                    />
+                    <span>
+                      {w(
+                        `Allow anonymized general math Q&A via free hybrid AI (Mode: ${externalConsent.provider_mode})`,
+                        `නිර්නාමික සාමාන්‍ය ගණිත ගැටලු සඳහා නොමිලේ AI සක්‍රීය කරන්න`,
+                      )}
+                    </span>
+                  </label>
+                </div>
+              )}
 
               <div className="flex flex-col gap-1.5 border-t border-border/70 pt-2.5">
                 <button

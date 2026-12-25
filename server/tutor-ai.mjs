@@ -15,6 +15,7 @@ import {
 } from "./ai-completion.mjs";
 import {
   TEACHING_MODES,
+  buildDirectMultilingualTeacherPrompt,
   buildIntegralAiSystemPrompt,
   detectConversationIntent,
   detectPromptLanguage,
@@ -60,6 +61,25 @@ import {
   translateMathMarkdownToSinhala,
   translateSinhalaToEnglish,
 } from "./ai-translate-bridge.mjs";
+import {
+  FREE_PROVIDER_CATALOG,
+  assertZeroCostEndpoint,
+  generateWithFreeProvider,
+  getProviderModelId,
+} from "./ai-free-providers.mjs";
+import {
+  checkStudentMinuteLimit,
+  getProviderUsageDashboard,
+  getStudentExternalConsent,
+  recordProviderExecution,
+  saveStudentExternalConsent,
+  setProviderBackoff,
+} from "./ai-quota.mjs";
+import {
+  classifyRequestSensitivity,
+  sanitizeExternalMessages,
+  selectZeroCostRoute,
+} from "./ai-router.mjs";
 import { canViewPost } from "./community.mjs";
 import { colomboDateString } from "./daily-question.mjs";
 import { colomboTimestamp } from "./papers.mjs";
@@ -642,10 +662,138 @@ export async function executeIntegralAiTurn({
   const maxAutoContinuations = Math.min(3, Math.max(0, Number(body.max_continuations ?? 3)));
   const allowAutoContinuation = body.auto_continue !== false && maxAutoContinuations > 0;
 
-  // LEVEL 1 — Genuine local Ollama inference + multilingual model routing + bounded auto-continuation + language quality control
+  // Enforce configurable max_prompt_chars & per-student minute rate limit (non-blocking for automated unit tests)
+  const maxPromptChars = Math.min(8000, Math.max(200, Number(cfg?.max_prompt_chars || 2400)));
+  if (prompt.length > maxPromptChars) {
+    throw new Problem(400, "prompt_too_long");
+  }
+  if (!process.env.VITEST && user?.role === "student") {
+    const minCheck = checkStudentMinuteLimit(user.id, Number(cfg?.student_free_minute_limit || 6));
+    if (!minCheck.allowed) {
+      throw new Problem(429, "rate_minute");
+    }
+  }
+
+  // Classify data sensitivity & check student external-processing consent (strictly local for private/handwriting/exams!)
+  const sensitivity = classifyRequestSensitivity({
+    hasAttachment: Boolean(attachmentContext),
+    ragChunks,
+    postContext,
+    integrityGuard,
+    responseLang: langInfo.responseLang,
+    detectedInput: langInfo.detected,
+    intent,
+    explicitPrivate: Boolean(body.private_only),
+  });
+  const consentState = await getStudentExternalConsent(sql, user.id);
+  const zeroCostRoute = await selectZeroCostRoute(sql, {
+    cfg: cfg || {},
+    providerModeOverride: body.provider_mode_override || null,
+    responseLang: langInfo.responseLang,
+    detectedInput: langInfo.detected,
+    intent,
+    sensitivity,
+    userRole: user.role,
+    verified18Plus: Boolean(body.verified_18_plus && ["owner", "staff", "admin"].includes(user.role)),
+    studentExternalConsent: consentState.consented,
+    accountId: user.id,
+    explicitProvider: body.free_provider_override || null,
+  });
+
+  // LEVEL 0 — Zero-Cost Free Cloud Hybrid Route (ONLY when privacy-cleared, consented, configured & within free quota!)
+  let freeCloudSucceeded = false;
+  let assembledText = "";
+  let englishDraftForFallback = "";
   let unavailableRecovery = false;
   let languageQuality = null;
-  if (activeProv.provider === "ollama") {
+
+  if (zeroCostRoute.externalPermitted && activeProv.provider === "ollama") {
+    const externalCandidates = zeroCostRoute.candidates.filter((id) => id !== "ollama_local");
+    const directTeacherSystem = buildDirectMultilingualTeacherPrompt({
+      responseLang: langInfo.responseLang,
+      educationalIntent: eduIntent,
+      verifiedMath: effectiveHintOnly ? null : verifiedMath,
+      diagram: effectiveHintOnly ? null : diagram,
+      glossaryTerms,
+      verbosity: cfg?.response_verbosity || "balanced",
+      hintOnly: effectiveHintOnly,
+      dailyChallengeGuard: integrityGuard.guarded,
+    });
+    // Strip ALL student PII before any permitted external free-tier request!
+    const safeExternalMessages = sanitizeExternalMessages(
+      [
+        { role: "system", content: directTeacherSystem },
+        ...historyMsgs.slice(-6),
+        { role: "user", content: userTurnContent },
+      ],
+      { name: user.name },
+    );
+
+    for (const candidateId of externalCandidates) {
+      try {
+        emitStage("generating", "Generating clear explanation via zero-cost provider...", "පැහැදිලි සිංහල පැහැදිලි කිරීම සකස් කරමින්...");
+        const freeRes = await generateWithFreeProvider({
+          providerId: candidateId,
+          messages: safeExternalMessages,
+          maxTokens: Math.min(Number(cfg?.max_tokens || 2048), budget.numPredict),
+          temperature: 0.2,
+          timeoutMs: 45000,
+          onToken: (chunk) => {
+            if (onEvent) onEvent("token", { token: chunk });
+          },
+          externalSignal: signal,
+          requesterRole: user.role,
+          verified18Plus: Boolean(body.verified_18_plus && ["owner", "staff", "admin"].includes(user.role)),
+        });
+
+        if (freeRes?.ok && freeRes.text) {
+          assembledText = freeRes.text;
+          providerMode = candidateId;
+          modelUsed = `${candidateId}:${freeRes.model}`;
+          ttftMs = freeRes.ttftMs;
+          tokensIn += freeRes.inputTokens;
+          tokensOut += freeRes.outputTokens;
+          tokPerSec = freeRes.tokensPerSec;
+          doneReason = freeRes.doneReason || "stop";
+          freeCloudSucceeded = true;
+          finalContent = redactIfLeaksAnswer(assembledText, integrityGuard);
+          await recordProviderExecution(sql, {
+            providerId: candidateId,
+            model: freeRes.model,
+            accountId: user.id,
+            status: "ok",
+            latencyMs: freeRes.latencyMs,
+            inputTokens: freeRes.inputTokens,
+            outputTokens: freeRes.outputTokens,
+            routeReason: zeroCostRoute.routeReason,
+          });
+          break;
+        }
+      } catch (freeErr) {
+        const statusKey =
+          freeErr?.code === "RATE_LIMITED_429"
+            ? "rate_limited"
+            : freeErr?.code === "AUTH_ERROR"
+              ? "auth_error"
+              : "network_error";
+        if (freeErr?.code === "RATE_LIMITED_429") {
+          setProviderBackoff(candidateId, freeErr.retryAfterMs || 60000);
+        }
+        await recordProviderExecution(sql, {
+          providerId: candidateId,
+          model: getProviderModelId(candidateId, langInfo.responseLang),
+          accountId: user.id,
+          status: statusKey,
+          errorCode: freeErr?.code || statusKey,
+          errorMessage: freeErr?.message || "",
+          routeReason: zeroCostRoute.routeReason,
+        });
+      }
+    }
+  }
+
+  // LEVEL 1 — Genuine local Ollama inference + multilingual model routing + bounded auto-continuation + language quality control
+  if (!freeCloudSucceeded && activeProv.provider === "ollama") {
     const stageLabels = {
       connecting: ["Connecting to Integral AI...", "Integral AI වෙත සම්බන්ධ වෙමින්..."],
       preparing_model: ["Preparing the AI model...", "AI ආකෘතිය සූදානම් කරමින්..."],
@@ -655,8 +803,6 @@ export async function executeIntegralAiTurn({
     };
     const effectiveTotalTimeout = Math.max(180000, Number(cfg?.timeout_ms || 300000));
     const temperature = teachingMode === "step_by_step" || teachingMode === "exam_mode" ? 0.15 : 0.25;
-    let assembledText = "";
-    let englishDraftForFallback = "";
 
     // Select optimal local model for the target language (preserves Qwen for English math; routes Sinhala/Singlish to gemma3:4b when installed!)
     let targetInferenceModel = activeProv.model;
@@ -1209,6 +1355,16 @@ export async function executeIntegralAiTurn({
       }
 
       finalContent = redactIfLeaksAnswer(assembledText, integrityGuard);
+      await recordProviderExecution(sql, {
+        providerId: "ollama_local",
+        model: modelUsed,
+        accountId: user.id,
+        status: "ok",
+        latencyMs: Date.now() - started,
+        inputTokens: tokensIn,
+        outputTokens: tokensOut,
+        routeReason: zeroCostRoute.routeReason,
+      });
     } catch (err) {
       errorCode = err?.code || "OLLAMA_ERROR";
       if (err?.code === "CANCELLED") {
@@ -1785,6 +1941,24 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
     return { ok: true, ...check };
   }
 
+  // Student External Zero-Cost AI Consent (disclosure & opt-in for anonymized general questions)
+  if (action === "tutor-external-consent") {
+    const consent = await getStudentExternalConsent(sql, user.id);
+    const [cfgRow] = await sql`select provider_mode, emergency_external_disabled, allowed_external_categories from tutor_config where id = true`;
+    return {
+      ok: true,
+      ...consent,
+      provider_mode: cfgRow?.provider_mode || process.env.AI_PROVIDER_MODE || "local_only",
+      emergency_external_disabled: Boolean(cfgRow?.emergency_external_disabled),
+      allowed_external_categories: cfgRow?.allowed_external_categories || ["general_math", "sinhala_explanation", "singlish_explanation"],
+    };
+  }
+
+  if (action === "tutor-external-consent-save") {
+    const saved = await saveStudentExternalConsent(sql, user.id, Boolean(b.consented));
+    return { ok: true, ...saved };
+  }
+
   // ===== STAFF-ONLY 10-TAB ADMIN INTEGRAL AI CONTROL CENTRE =====
   requireValue(isAdmin, 403, "denied");
 
@@ -1890,6 +2064,11 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
       limit 40
     `;
 
+    const [providerDashboard, nmtStatus] = await Promise.all([
+      getProviderUsageDashboard(sql, config || {}),
+      pingLocalSinhalaNmt().catch(() => ({ ok: false, available: false, loaded: false })),
+    ]);
+
     return {
       env: getAiEnvConfig(),
       config: {
@@ -1902,6 +2081,8 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
       ollama,
       gpu,
       sympy,
+      nmtStatus,
+      providerDashboard,
       queue: inferenceQueue.getStatus(),
       metrics,
       feedbackSummary,
@@ -2226,6 +2407,65 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
     }
 
     return { ok: true, id: reviewId, saved_as_example: saveAsExample };
+  }
+
+  // Owner-controlled Zero-Cost AI Providers & Usage configuration (STRICT $0.00 hard-guard!)
+  if (action === "admin-ai-provider-config-save") {
+    const providerMode = ["local_only", "free_cloud", "auto_free_hybrid"].includes(b.provider_mode)
+      ? b.provider_mode
+      : "local_only";
+    const allowedProviderChoices = new Set(["auto", ...Object.keys(FREE_PROVIDER_CATALOG)]);
+    for (const field of [b.preferred_sinhala_provider, b.preferred_english_provider]) {
+      if (field && !allowedProviderChoices.has(String(field))) {
+        assertZeroCostEndpoint({ providerId: String(field), requesterRole: user.role, verified18Plus: false });
+      }
+    }
+    const prefSi = allowedProviderChoices.has(b.preferred_sinhala_provider) ? b.preferred_sinhala_provider : "auto";
+    const prefEn = allowedProviderChoices.has(b.preferred_english_provider) ? b.preferred_english_provider : "ollama_local";
+    const studentDaily = Math.min(200, Math.max(1, Number(b.student_free_daily_limit || 20) || 20));
+    const studentMinute = Math.min(30, Math.max(1, Number(b.student_free_minute_limit || 6) || 6));
+    const globalDaily = Math.min(1000, Math.max(1, Number(b.global_free_daily_cap || 85) || 85));
+    const maxPromptChars = Math.min(8000, Math.max(200, Number(b.max_prompt_chars || 2400) || 2400));
+    const maxResponseTokens = Math.min(4096, Math.max(256, Number(b.max_tokens || 2048) || 2048));
+    const emergencyDisabled = Boolean(b.emergency_external_disabled);
+    const validCategories = ["general_math", "sinhala_explanation", "singlish_explanation", "advanced_reasoning"];
+    const allowedCategories = Array.isArray(b.allowed_external_categories)
+      ? b.allowed_external_categories.filter((c) => validCategories.includes(c))
+      : ["general_math", "sinhala_explanation", "singlish_explanation"];
+
+    await sql`
+      insert into tutor_config(
+        id, provider_mode, preferred_sinhala_provider, preferred_english_provider,
+        student_free_daily_limit, student_free_minute_limit, global_free_daily_cap,
+        max_prompt_chars, max_tokens, emergency_external_disabled, allowed_external_categories,
+        cloud_enabled, spending_cap_usd, monthly_cap_usd, updated_by, updated_at
+      )
+      values(
+        true, ${providerMode}, ${prefSi}, ${prefEn},
+        ${studentDaily}, ${studentMinute}, ${globalDaily},
+        ${maxPromptChars}, ${maxResponseTokens}, ${emergencyDisabled}, ${JSON.stringify(allowedCategories)}::jsonb,
+        false, 0, 0, ${user.id}, now()
+      )
+      on conflict (id) do update set
+        provider_mode = excluded.provider_mode,
+        preferred_sinhala_provider = excluded.preferred_sinhala_provider,
+        preferred_english_provider = excluded.preferred_english_provider,
+        student_free_daily_limit = excluded.student_free_daily_limit,
+        student_free_minute_limit = excluded.student_free_minute_limit,
+        global_free_daily_cap = excluded.global_free_daily_cap,
+        max_prompt_chars = excluded.max_prompt_chars,
+        max_tokens = excluded.max_tokens,
+        emergency_external_disabled = excluded.emergency_external_disabled,
+        allowed_external_categories = excluded.allowed_external_categories,
+        cloud_enabled = false,
+        spending_cap_usd = 0,
+        monthly_cap_usd = 0,
+        updated_by = excluded.updated_by,
+        updated_at = now()
+    `;
+    const [updatedCfg] = await sql`select * from tutor_config where id = true`;
+    const providerDashboard = await getProviderUsageDashboard(sql, updatedCfg || {});
+    return { ok: true, spending_cap_usd: 0, providerDashboard };
   }
 
   // Admin save extended Integral AI configuration (strictly guards $0.00 default cap)

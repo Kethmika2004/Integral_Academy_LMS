@@ -239,6 +239,7 @@ const tutorGetActions = [
   "tutor-source-open",
   "tutor-saved",
   "tutor-memory",
+  "tutor-external-consent",
   "admin-tutor-data",
   "admin-ai-dashboard",
 ];
@@ -249,6 +250,7 @@ const tutorPostActions = [
   "tutor-thread-manage",
   "tutor-turn-feedback",
   "tutor-memory-save",
+  "tutor-external-consent-save",
   "tutor-attachment-upload",
   "tutor-ocr-confirm",
   "tutor-attachment-delete",
@@ -266,6 +268,7 @@ const tutorPostActions = [
   "admin-ai-teaching-example-save",
   "admin-ai-singlish-save",
   "admin-ai-language-review-save",
+  "admin-ai-provider-config-save",
   "admin-ai-config-save",
 ];
 const authentication = [
