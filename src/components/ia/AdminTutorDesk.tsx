@@ -31,6 +31,7 @@ import { RichTex } from "./Tex";
 
 type TabId =
   | "overview"
+  | "providers"
   | "language_quality"
   | "models"
   | "knowledge"
@@ -44,6 +45,7 @@ type TabId =
 
 const TABS: { id: TabId; en: string; si: string }[] = [
   { id: "overview", en: "Overview", si: "සාරාංශය" },
+  { id: "providers", en: "AI Providers & Usage", si: "AI සැපයුම්කරුවන් සහ භාවිතය" },
   { id: "language_quality", en: "Language & Teaching Quality", si: "භාෂා සහ ඉගැන්වීමේ ගුණාත්මකභාවය" },
   { id: "models", en: "AI Models", si: "AI ආකෘති" },
   { id: "knowledge", en: "Knowledge Base", si: "දැනුම ගබඩාව" },
@@ -376,6 +378,261 @@ export function AdminTutorDesk({
           </div>
         </div>
       )}
+
+      {/* TAB 1A: AI PROVIDERS & ZERO-COST USAGE CONTROL CENTRE (SPRINT 03.4B.1) */}
+      {tab === "providers" && dash.providerDashboard && (() => {
+        const pd = dash.providerDashboard;
+        return (
+          <div data-testid="admin-ai-providers-panel" className="space-y-4">
+            <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/5 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <strong className="text-sm text-foreground">
+                    {w("Zero-Cost ($0.00) Hybrid Provider Control Centre", "ශූන්‍ය වියදම් ($0.00) AI සැපයුම්කරු පාලන මධ්‍යස්ථානය")}
+                  </strong>
+                </div>
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-emerald-700 dark:text-emerald-300">
+                    Monetary Expenditure: ${pd.monetary_expenditure_usd.toFixed(2)} / ${pd.spending_cap_usd.toFixed(2)}
+                  </span>
+                  <span className="rounded-full bg-primary/15 px-2.5 py-0.5 text-primary">
+                    Paid Fallback: Hard-Disabled
+                  </span>
+                  <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-sky-700 dark:text-sky-300">
+                    Mode: {pd.provider_mode}
+                  </span>
+                </div>
+              </div>
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                {w(
+                  "Free-tier provider quotas are tracked separately from monetary expenditure ($0.00). Private teaching documents, restricted batch materials, student handwriting, active exams, and student PII always stay strictly local. API keys are server-side environment variables only and are never displayed here.",
+                  "නොමිලේ සැපයුම්කරු සීමාවන් මුදල් වියදමෙන් ($0.00) වෙන්ව නිරීක්ෂණය කෙරේ. පුද්ගලික පාඩම් ලේඛන, අත්අකුරු පින්තූර, සක්‍රීය විභාග සහ ශිෂ්‍ය පෞද්ගලික තොරතුරු සැමවිටම දේශීයව පමණක් සැකසේ.",
+                )}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-2xl border border-border bg-background/80 p-3.5">
+                <div className="text-[11px] text-muted-foreground">Active Mode & Local Stack</div>
+                <div className="mt-1 text-base font-bold text-foreground">{pd.provider_mode}</div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  Ollama: {dash.ollama.reachable ? `${dash.ollama.models.length} models` : "Offline"} · NMT:{" "}
+                  {dash.nmtStatus?.available ? "MADLAD-400 INT8" : "Not installed"}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-border bg-background/80 p-3.5">
+                <div className="text-[11px] text-muted-foreground">Daily Free Quota Usage ({pd.day})</div>
+                <div className="mt-1 text-base font-bold text-foreground">
+                  {pd.total_daily_requests} total ({pd.total_external_daily_requests} external)
+                </div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  Student Cap: {pd.student_free_daily_limit}/day · {pd.student_free_minute_limit}/min
+                </div>
+              </div>
+              <div className="rounded-2xl border border-border bg-background/80 p-3.5">
+                <div className="text-[11px] text-muted-foreground">Current Expenditure</div>
+                <div className="mt-1 text-base font-bold text-emerald-600 dark:text-emerald-400">
+                  ${pd.monetary_expenditure_usd.toFixed(2)}
+                </div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground">Strict $0.00 paid cap active</div>
+              </div>
+              <div className="rounded-2xl border border-border bg-background/80 p-3.5">
+                <div className="text-[11px] text-muted-foreground">Emergency External Switch</div>
+                <div className={`mt-1 text-base font-bold ${pd.emergency_external_disabled ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                  {pd.emergency_external_disabled ? "DISABLED (Local Only)" : "Armed / Ready"}
+                </div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  Global Daily Cap: {pd.global_free_daily_cap} req/day
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-border bg-background/80 p-4">
+              <h3 className="mb-3 text-sm font-bold">{w("Zero-Cost Providers, Quotas & Privacy Status", "ශූන්‍ය වියදම් සැපයුම්කරුවන්, සීමාවන් සහ රහස්‍යතා තත්ත්වය")}</h3>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {pd.providers.map((p) => (
+                  <div key={p.id} className="space-y-1.5 rounded-xl border border-border/80 bg-secondary/30 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <strong className="text-xs text-foreground">{p.label}</strong>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          p.connection_status === "ready" || p.connection_status === "local_ready"
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : p.connection_status === "rate_limited_backoff" || p.connection_status === "daily_quota_exhausted"
+                              ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                              : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {p.connection_status}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[11px] text-primary">{p.active_model}</div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      <span className="rounded-md border border-border px-1.5 py-0.5">
+                        Key: {p.requires_api_key ? (p.configured ? `${p.env_var} set (hidden)` : `${p.env_var} not set`) : "Not required"}
+                      </span>
+                      <span className="rounded-md border border-border px-1.5 py-0.5">
+                        Under-18: {p.allow_under_18 ? "Allowed (consented)" : "Blocked (18+ eval only)"}
+                      </span>
+                      <span className="rounded-md border border-border px-1.5 py-0.5">
+                        Card: {p.requires_payment_method ? "Required" : "None"}
+                      </span>
+                      <span className="rounded-md border border-border px-1.5 py-0.5">
+                        Training: {p.trains_on_data ? "May train (free tier)" : "No training"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] text-muted-foreground">
+                      <div>
+                        <span className="block text-[10px]">Today Used</span>
+                        <strong className="text-foreground">{p.daily_requests} / {p.daily_cap_conservative}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px]">Remaining Free</span>
+                        <strong className="text-foreground">{p.remaining_daily_quota}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px]">Avg Latency</span>
+                        <strong className="text-foreground">{p.avg_latency_ms} ms</strong>
+                      </div>
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">
+                      Tokens today: {p.daily_input_tokens} in / {p.daily_output_tokens} out · 429s: {p.daily_rate_limit_hits} · Errors: {p.daily_errors}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">{p.data_retention}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <form
+              className="space-y-3 rounded-2xl border border-border bg-background/80 p-4"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const fd = new FormData(e.currentTarget);
+                const allowedCats = ["general_math", "sinhala_explanation", "singlish_explanation", "advanced_reasoning"].filter(
+                  (c) => fd.get(`cat_${c}`) === "on",
+                );
+                await call("admin-ai-provider-config-save", {
+                  provider_mode: String(fd.get("provider_mode") || "local_only"),
+                  preferred_sinhala_provider: String(fd.get("preferred_sinhala_provider") || "auto"),
+                  preferred_english_provider: String(fd.get("preferred_english_provider") || "ollama_local"),
+                  student_free_daily_limit: Number(fd.get("student_free_daily_limit") || 20),
+                  student_free_minute_limit: Number(fd.get("student_free_minute_limit") || 6),
+                  global_free_daily_cap: Number(fd.get("global_free_daily_cap") || 85),
+                  max_prompt_chars: Number(fd.get("max_prompt_chars") || 2400),
+                  max_tokens: Number(fd.get("max_tokens") || 2048),
+                  emergency_external_disabled: fd.get("emergency_external_disabled") === "on",
+                  allowed_external_categories: allowedCats,
+                });
+                refreshAll(w("Zero-cost AI provider & routing policy saved ($0.00 cap active).", "ශූන්‍ය වියදම් AI සැපයුම්කරු සැකසුම් සුරකින ලදී."));
+              }}
+            >
+              <h3 className="flex items-center gap-2 text-sm font-bold">
+                <SlidersHorizontal className="h-4 w-4 text-primary" />
+                {w("Owner Routing, Quota & Privacy Controls ($0.00 Cap)", "හිමිකරු AI යොමුකිරීම්, සීමා සහ රහස්‍යතා පාලනය")}
+              </h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="text-xs font-medium">
+                  Provider Mode
+                  <select name="provider_mode" defaultValue={pd.provider_mode} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs">
+                    <option value="local_only">Local Only (100% Offline)</option>
+                    <option value="auto_free_hybrid">Automatic Free Hybrid ($0.00)</option>
+                    <option value="free_cloud">Free Cloud First ($0.00 + Local Fallback)</option>
+                  </select>
+                </label>
+                <label className="text-xs font-medium">
+                  Preferred Sinhala Provider
+                  <select name="preferred_sinhala_provider" defaultValue={pd.preferred_sinhala_provider} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs">
+                    <option value="auto">Auto (Best Available Free Multilingual)</option>
+                    <option value="groq_free">GroqCloud Free (gpt-oss-120b)</option>
+                    <option value="openrouter_free">OpenRouter (:free strict)</option>
+                    <option value="cloudflare_free">Cloudflare Workers AI Free</option>
+                    <option value="ollama_local">Local Ollama + MADLAD-400 INT8</option>
+                  </select>
+                </label>
+                <label className="text-xs font-medium">
+                  Preferred English Provider
+                  <select name="preferred_english_provider" defaultValue={pd.preferred_english_provider} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs">
+                    <option value="ollama_local">Local Ollama (Qwen3 4B + SymPy)</option>
+                    <option value="auto">Auto (Hybrid)</option>
+                    <option value="groq_free">GroqCloud Free</option>
+                    <option value="openrouter_free">OpenRouter (:free strict)</option>
+                    <option value="cloudflare_free">Cloudflare Workers AI Free</option>
+                  </select>
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                <label className="text-xs font-medium">
+                  Student Daily Limit
+                  <input name="student_free_daily_limit" type="number" min={1} max={200} defaultValue={pd.student_free_daily_limit} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-medium">
+                  Student / Minute
+                  <input name="student_free_minute_limit" type="number" min={1} max={30} defaultValue={pd.student_free_minute_limit} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-medium">
+                  Global Daily Cap
+                  <input name="global_free_daily_cap" type="number" min={1} max={1000} defaultValue={pd.global_free_daily_cap} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-medium">
+                  Max Prompt Chars
+                  <input name="max_prompt_chars" type="number" min={200} max={8000} defaultValue={pd.max_prompt_chars} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs" />
+                </label>
+                <label className="text-xs font-medium">
+                  Max Output Tokens
+                  <input name="max_tokens" type="number" min={256} max={4096} defaultValue={pd.max_response_tokens} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs" />
+                </label>
+              </div>
+
+              <div className="space-y-1.5 rounded-xl border border-border/70 bg-secondary/20 p-3">
+                <div className="text-xs font-semibold">Permitted External Free-Tier Categories (Private docs, handwriting & active exams are always local-only):</div>
+                <div className="flex flex-wrap gap-3 text-xs">
+                  {[
+                    { id: "general_math", label: "General Math Q&A" },
+                    { id: "sinhala_explanation", label: "Sinhala Explanations" },
+                    { id: "singlish_explanation", label: "Singlish Understanding" },
+                    { id: "advanced_reasoning", label: "Advanced Reasoning" },
+                  ].map((c) => (
+                    <label key={c.id} className="flex items-center gap-1.5">
+                      <input type="checkbox" name={`cat_${c.id}`} defaultChecked={(pd.allowed_external_categories || []).includes(c.id)} />
+                      <span>{c.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/5 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                <input type="checkbox" name="emergency_external_disabled" defaultChecked={pd.emergency_external_disabled} />
+                <span>Emergency External Provider Disable Switch (forces 100% Local Only immediately)</span>
+              </label>
+
+              <button type="submit" className="rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-xs hover:opacity-95">
+                {w("Save Zero-Cost Provider Policy", "ශූන්‍ය වියදම් සැපයුම්කරු සැකසුම් සුරකින්න")}
+              </button>
+            </form>
+
+            <div className="rounded-2xl border border-border bg-background/80 p-4">
+              <h3 className="mb-2 text-sm font-bold">{w("Recent Provider Failures & Rate Limits", "මෑත සැපයුම්කරු දෝෂ සහ සීමා වාර්තා")}</h3>
+              {pd.recent_failures.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{w("No provider failures recorded.", "සැපයුම්කරු දෝෂ වාර්තා නොමැත.")}</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {pd.recent_failures.map((f) => (
+                    <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-1.5 text-[11px]">
+                      <div>
+                        <strong className="text-foreground">{f.provider_id}</strong> · <span className="font-mono text-rose-600 dark:text-rose-400">{f.error_code || f.status}</span>
+                        {f.error_message ? <span className="ml-2 text-muted-foreground">{f.error_message}</span> : null}
+                      </div>
+                      <span className="text-muted-foreground">{formatColombo(f.created_at)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* TAB 1B: LANGUAGE & TEACHING QUALITY (SPRINT 03.4B) */}
       {tab === "language_quality" && (
