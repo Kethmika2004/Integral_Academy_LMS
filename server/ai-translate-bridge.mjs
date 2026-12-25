@@ -252,6 +252,11 @@ export function applySriLankanMathTerminology(sinhalaText, sourceEnglish = "") {
   if (/\bfunction\b/.test(en)) {
     s = s.replace(/කාර්යයන්/g, "ශ්‍රිත").replace(/කාර්යයක්/g, "ශ්‍රිතයක්");
   }
+  // Repair known literal NMT artifacts that can occur on local fallback
+  s = s
+    .replace(/ගෑස්\s*පඩි\s*පෙළ/g, "ත්වරක පැඩලය (accelerator pedal)")
+    .replace(/ඔබ\s+එය\s+කැඳවා\s+ලෙස/g, "ඔබ කියන විදිහට")
+    .replace(/අවාකලාන(?:ය)?|අවකලාන(?:ය)?/g, "අවකලනය");
   return s;
 }
 

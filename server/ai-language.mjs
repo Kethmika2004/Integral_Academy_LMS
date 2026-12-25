@@ -317,12 +317,12 @@ export function buildDirectMultilingualTeacherPrompt({
     "- Carefully distinguish assumptions from conclusions, check domains/units/coordinates, and present both (x, y) coordinates for stationary points.",
     "- NEVER begin with 'Wrong' or 'වැරදි' unless the student has actually made an incorrect assertion.",
     "- If the student DOES make a false mathematical or physical claim, politely and clearly correct it right at the start with a counterexample or clear physical reasoning.",
-    "- Avoid unnecessary emojis, decorative horizontal dashes (---), repetitive conclusions, robotic introductions, and meaningless literal translations.",
+    "- Avoid ALL emojis (no 😊, 🎓, 🚍, 🌟, etc.), decorative horizontal dashes (---), repetitive conclusions, robotic introductions, and literal word-by-word translations.",
     "- Respect length requests strictly (concise when asked to be brief, thorough when asked for full transformations).",
     ...(responseLang !== "en"
       ? [
           "MANDATORY Official Sri Lankan A/L Combined Mathematics Terminology (use naturally, placing helpful English terms in parentheses where it improves clarity):",
-          "Derivative = ව්‍යුත්පන්නය | Differentiation = අවකලනය | Integration = අනුකලනය | Velocity = ප්‍රවේගය | Acceleration = ත්වරණය | Displacement = විස්ථාපනය | Distance = දුර | Force = බලය (NEVER බල්ලෙක්/බළලෙක්!) | Inertia = අවස්ථිතිය | Gradient = අනුක්‍රමණය (NEVER කඳු!) | Friction = ඝර්ෂණය | Momentum = ගම්‍යතාව | Function = ශ්‍රිතය | Tangent = ස්පර්ශකය | Quadratic equation = වර්ගජ / ද්විඝාත සමීකරණය | Discriminant = විවේචකය | Real roots = තාත්වික මූල.",
+          "Derivative = ව්‍යුත්පන්නය | Differentiation = අවකලනය (NEVER අවාකලාන!) | Integration = අනුකලනය | Velocity = ප්‍රවේගය | Acceleration = ත්වරණය | Displacement = විස්ථාපනය | Distance = දුර | Force = බලය (NEVER බල්ලෙක්/බළලෙක්!) | Inertia = අවස්ථිතිය | Gradient = අනුක්‍රමණය (NEVER කඳු!) | Friction = ඝර්ෂණය | Momentum = ගම්‍යතාව | Function = ශ්‍රිතය (NEVER ආකාරය/කාර්යය!) | Tangent = ස්පර්ශකය | Intersect = ඡේදනය වීම (NEVER කට්ටල!) | Axis of symmetry = සමමිතික අක්ෂය (NEVER අවලම්බ!) | Newton's first law = නිව්ටන්ගේ පළමු නියමය (NEVER නියම නියම!) | Quadratic equation = වර්ගජ / ද්විඝාත සමීකරණය | Discriminant = විවේචකය | Real roots = තාත්වික මූල.",
         ]
       : []),
     "Math formatting: Use ONLY `$...$` for inline math and `$$...$$` on its own line for display equations. NEVER use `\\[...\\]`, `\\(...\\)`, backticks around math, or `**$...$**`.",

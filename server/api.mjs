@@ -269,6 +269,8 @@ const tutorPostActions = [
   "admin-ai-singlish-save",
   "admin-ai-language-review-save",
   "admin-ai-provider-config-save",
+  "admin-ai-provider-test-connection",
+  "admin-ai-provider-test-sinhala",
   "admin-ai-config-save",
 ];
 const authentication = [

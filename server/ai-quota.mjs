@@ -229,6 +229,15 @@ export async function getProviderUsageDashboard(sql, cfg = {}) {
   let totalDailyRequests = 0;
   let totalExternalDailyRequests = 0;
 
+  const dbMode = typeof cfg?.provider_mode === "string" && cfg.provider_mode.trim() ? cfg.provider_mode.trim() : "";
+  const envMode = String(process.env.AI_PROVIDER_MODE || "").trim();
+  const effectiveMode = dbMode || envMode || "local_only";
+  const configSource = dbMode ? "database" : envMode ? "environment" : "default";
+  const emergencyDisabled = Boolean(cfg?.emergency_external_disabled);
+  const freeExternalEnabled = effectiveMode !== "local_only" && !emergencyDisabled;
+  const prefSi = cfg?.preferred_sinhala_provider || "auto";
+  const prefEn = cfg?.preferred_english_provider || "ollama_local";
+
   for (const p of catalog) {
     const usage = await getProviderDailyUsage(sql, p.id, day);
     const backoffMs = getProviderBackoffRemainingMs(p.id);
@@ -242,16 +251,43 @@ export async function getProviderUsageDashboard(sql, cfg = {}) {
     let connectionStatus = "not_configured";
     if (p.id === "ollama_local") {
       connectionStatus = "local_ready";
-    } else if (cfg?.emergency_external_disabled) {
+    } else if (emergencyDisabled) {
       connectionStatus = "disabled_by_owner";
     } else if (p.configured) {
       connectionStatus = backoffMs > 0 ? "rate_limited_backoff" : remaining <= 0 ? "daily_quota_exhausted" : "ready";
     }
 
+    const isSelected =
+      p.id === "ollama_local"
+        ? effectiveMode === "local_only" || prefSi === "ollama_local" || prefEn === "ollama_local" || emergencyDisabled
+        : freeExternalEnabled && (prefSi === p.id || prefEn === p.id || (prefSi === "auto" && p.id === "groq_free"));
+
+    const providerEnabled = p.id === "ollama_local" ? true : freeExternalEnabled && p.configured;
+    const quotaStatus =
+      p.id === "ollama_local"
+        ? "unlimited_local"
+        : backoffMs > 0
+          ? "rate_limited_backoff"
+          : remaining <= 0
+            ? "daily_quota_exhausted"
+            : "ok";
+    const privacyPolicyStatus =
+      p.id === "ollama_local"
+        ? "Always permitted (100% local on-device — minors, PII, private docs & exams)"
+        : p.allow_under_18
+          ? "Consented non-private Q&A only (PII, private docs, handwriting & active exams blocked)"
+          : "Eligible 18+ adults & owners only (minors, unverified students, PII, docs & exams blocked)";
+
     const liveRateLimits = getLastProviderRateLimits(p.id);
     providers.push({
       ...p,
       connection_status: connectionStatus,
+      provider_available: p.id === "ollama_local" ? true : Boolean(p.configured),
+      provider_enabled: providerEnabled,
+      provider_selected: isSelected,
+      provider_actually_used_today: usage.requests > 0,
+      quota_status: quotaStatus,
+      privacy_policy_status: privacyPolicyStatus,
       backoff_remaining_ms: backoffMs,
       daily_requests: usage.requests,
       daily_cap_conservative: cap,
@@ -288,15 +324,29 @@ export async function getProviderUsageDashboard(sql, cfg = {}) {
     monetary_expenditure_usd: 0,
     spending_cap_usd: 0,
     paid_fallback_enabled: false,
-    provider_mode: cfg?.provider_mode || process.env.AI_PROVIDER_MODE || "local_only",
-    emergency_external_disabled: Boolean(cfg?.emergency_external_disabled),
-    preferred_sinhala_provider: cfg?.preferred_sinhala_provider || "auto",
-    preferred_english_provider: cfg?.preferred_english_provider || "ollama_local",
+    paid_cloud_enabled: false,
+    free_external_enabled: freeExternalEnabled,
+    provider_mode: effectiveMode,
+    effective_config: {
+      provider_mode: effectiveMode,
+      config_source: configSource,
+      db_provider_mode: dbMode || null,
+      env_provider_mode: envMode || null,
+      preferred_sinhala_provider: prefSi,
+      preferred_english_provider: prefEn,
+      emergency_external_disabled: emergencyDisabled,
+      paid_cloud_enabled: false,
+      free_external_enabled: freeExternalEnabled,
+      updated_at: cfg?.updated_at || null,
+    },
+    emergency_external_disabled: emergencyDisabled,
+    preferred_sinhala_provider: prefSi,
+    preferred_english_provider: prefEn,
     student_free_daily_limit: Number(cfg?.student_free_daily_limit || 20),
     student_free_minute_limit: Number(cfg?.student_free_minute_limit || 6),
     global_free_daily_cap: Number(cfg?.global_free_daily_cap || 85),
     max_prompt_chars: Number(cfg?.max_prompt_chars || 2400),
-    max_response_tokens: Number(cfg?.max_tokens || 2048),
+    max_response_tokens: Number(cfg?.max_tokens || 3200),
     allowed_external_categories: cfg?.allowed_external_categories || ["general_math", "sinhala_explanation", "singlish_explanation"],
     total_daily_requests: totalDailyRequests,
     total_external_daily_requests: totalExternalDailyRequests,

@@ -2114,6 +2114,15 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
         `);
         await tx`insert into academy_migration(version) values(27)`;
       }
+      if (!(await tx`select version from academy_migration where version=28`).length) {
+        await tx.unsafe(`
+          -- v28: Sprint 03.4B.3 Persistent Request-Level Provider/Model Diagnostics on tutor_turn
+          -- Strictly non-destructive: preserves all existing administrator tutor_config settings!
+          ALTER TABLE tutor_turn
+            ADD COLUMN IF NOT EXISTS diagnostics_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+        `);
+        await tx`insert into academy_migration(version) values(28)`;
+      }
     });
   } finally {
     await sql.end();

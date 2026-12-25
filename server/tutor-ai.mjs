@@ -65,7 +65,9 @@ import {
   FREE_PROVIDER_CATALOG,
   assertZeroCostEndpoint,
   generateWithFreeProvider,
+  getLastProviderRateLimits,
   getProviderModelId,
+  isProviderConfigured,
 } from "./ai-free-providers.mjs";
 import {
   checkStudentMinuteLimit,
@@ -491,16 +493,27 @@ export async function executeIntegralAiTurn({
 
   // Parallel pre-inference pipeline: RAG (strictly access-controlled), SymPy verification, Glossary, Memory
   emitStage("understanding", "Understanding your question...", "ඔබගේ ගැටලුව හඳුනා ගනිමින්...");
+  const isOwnerOrAdminEarly = ["owner", "admin", "staff"].includes(user.role);
+  const configuredModeEarly = String(body.provider_mode_override || cfg?.provider_mode || process.env.AI_PROVIDER_MODE || "local_only").trim().toLowerCase();
+  const likelyNativeCloudSinhala =
+    isOwnerOrAdminEarly &&
+    configuredModeEarly !== "local_only" &&
+    cfg?.emergency_external_disabled !== true &&
+    !attachmentContext &&
+    !integrityGuard.guarded &&
+    !body.private_only &&
+    isProviderConfigured("groq_free");
+
   const useLocalSinhalaNmt =
     !process.env.VITEST &&
     isLocalSinhalaNmtInstalled() &&
     body.multilingual_strategy !== "direct_model" &&
     cfg?.multilingual_strategy !== "direct_model";
 
-  // If the student wrote in Sinhala script and our local Apache-2.0 MADLAD-400 NMT is installed,
-  // translate the Sinhala question -> English once so Qwen3 4B + SymPy understand 100% of the mathematical nuance!
+  // Only pre-translate Sinhala -> English via local MADLAD-400 when local Ollama is expected to handle the prompt.
+  // When Groq Free native Sinhala is active, skip MADLAD completely so zero unnecessary translation occurs!
   let translatedPromptEn = "";
-  if (useLocalSinhalaNmt && (langInfo.detected === "si" || langInfo.detected === "mixed") && !isManualContinue) {
+  if (useLocalSinhalaNmt && !likelyNativeCloudSinhala && (langInfo.detected === "si" || langInfo.detected === "mixed") && !isManualContinue) {
     const trIn = await translateSinhalaToEnglish(prompt);
     if (trIn.ok && trIn.text && trIn.text.trim().length > 4) {
       translatedPromptEn = trIn.text.trim();
@@ -711,6 +724,10 @@ export async function executeIntegralAiTurn({
   let englishDraftForFallback = "";
   let unavailableRecovery = false;
   let languageQuality = null;
+  let translationPipeline = "none";
+  let fallbackReason = zeroCostRoute.externalPermitted ? "" : String(zeroCostRoute.routeReason || "");
+  let lastFreeProviderRateLimits = null;
+  const externalErrors = [];
 
   if (zeroCostRoute.externalPermitted && activeProv.provider === "ollama") {
     const externalCandidates = zeroCostRoute.candidates.filter((id) => id !== "ollama_local");
@@ -877,6 +894,9 @@ export async function executeIntegralAiTurn({
 
           freeCloudSucceeded = true;
           responseStatus = "complete";
+          translationPipeline = ["si", "singlish", "both"].includes(langInfo.responseLang) ? "direct_native" : "none";
+          fallbackReason = "";
+          lastFreeProviderRateLimits = freeRes.rateLimits || getLastProviderRateLimits(candidateId);
           finalContent = strictNumberOnly
             ? assembledText.replace(/^\$+|\$+$/g, "").trim()
             : redactIfLeaksAnswer(assembledText, integrityGuard);
@@ -909,6 +929,8 @@ export async function executeIntegralAiTurn({
         if (freeErr?.code === "RATE_LIMITED_429") {
           setProviderBackoff(candidateId, freeErr.retryAfterMs || 60000);
         }
+        externalErrors.push(`${candidateId}:${freeErr?.code || statusKey}`);
+        fallbackReason = externalErrors.join(", ");
         await recordProviderExecution(sql, {
           providerId: candidateId,
           model: getProviderModelId(candidateId, langInfo.responseLang, body.free_model_override || ""),
@@ -1206,6 +1228,13 @@ export async function executeIntegralAiTurn({
       assembledText = result.text || "";
       providerMode = "ollama-local";
       modelUsed = result.model;
+      translationPipeline = useMadladTwoStage
+        ? "two_stage_madlad_nmt"
+        : useTwoStageTranslate
+          ? "two_stage_gemma"
+          : ["si", "singlish", "both"].includes(langInfo.responseLang)
+            ? "direct_local_multilingual"
+            : "none";
       ttftMs = result.ttftMs;
       tokensOut += result.outputTokens;
       tokensIn += result.inputTokens;
@@ -1606,6 +1635,42 @@ export async function executeIntegralAiTurn({
     details: honestVerify.details || null,
   };
 
+  const actualProviderId =
+    providerMode === "groq_free" || providerMode === "openrouter_free" || providerMode === "cloudflare_free" || providerMode === "gemini_free_eval"
+      ? providerMode
+      : providerMode === "ollama-local"
+        ? "ollama_local"
+        : providerMode;
+  const cleanActualModelId = String(modelUsed || "").replace(/^(?:groq_free|openrouter_free|cloudflare_free|gemini_free_eval):/, "");
+  const effectiveQuotaSnapshot = lastFreeProviderRateLimits || getLastProviderRateLimits(actualProviderId) || null;
+  const turnDiagnostics = {
+    actual_provider: actualProviderId,
+    actual_provider_label: FREE_PROVIDER_CATALOG[actualProviderId]?.label || (actualProviderId === "ollama_local" ? "Local Ollama" : actualProviderId),
+    actual_model_id: cleanActualModelId || modelUsed || "unknown",
+    selected_route_target: zeroCostRoute.target,
+    route_reason: zeroCostRoute.routeReason || "",
+    fallback_reason: fallbackReason || "",
+    translation_pipeline: translationPipeline,
+    verification_status: verificationStatus,
+    continuation_segments: continuationSegments,
+    latency_ms: totalLatencyMs,
+    ttft_ms: ttftMs,
+    input_tokens: tokensIn,
+    output_tokens: tokensOut,
+    tokens_per_sec: tokPerSec,
+    done_reason: doneReason,
+    monetary_cost_usd: 0,
+    free_quota_remaining: effectiveQuotaSnapshot
+      ? {
+          remaining_requests: effectiveQuotaSnapshot.remaining_requests,
+          limit_requests: effectiveQuotaSnapshot.limit_requests,
+          remaining_tokens: effectiveQuotaSnapshot.remaining_tokens,
+          limit_tokens: effectiveQuotaSnapshot.limit_tokens,
+          reset_requests: effectiveQuotaSnapshot.reset_requests,
+        }
+      : null,
+  };
+
   let tutorTurnRow = null;
   let studentTurnId = null;
 
@@ -1628,7 +1693,7 @@ export async function executeIntegralAiTurn({
           diagram_json, verification_json, verification_status, working_steps_json,
           citations_json, provider_mode, hint_only_applied,
           response_status, done_reason, continuation_segments, tokens_out, prompt_tokens, incomplete_reasons_json,
-          latency_ms, ttft_ms, tokens_per_sec, model_used, client_request_id
+          latency_ms, ttft_ms, tokens_per_sec, model_used, client_request_id, diagnostics_json
         )
         values(
           ${threadId}, 'tutor', ${teachingMode}, ${teachingMode}, ${langInfo.responseLang}, ${finalContent},
@@ -1639,7 +1704,7 @@ export async function executeIntegralAiTurn({
           ${JSON.stringify(ragChunks)},
           ${providerMode}, ${effectiveHintOnly},
           ${responseStatus}, ${doneReason}, ${continuationSegments}, ${tokensOut}, ${tokensIn}, ${JSON.stringify(incompleteReasons)}::jsonb,
-          ${totalLatencyMs}, ${ttftMs}, ${tokPerSec}, ${modelUsed}, ${clientRequestId}
+          ${totalLatencyMs}, ${ttftMs}, ${tokPerSec}, ${modelUsed}, ${clientRequestId}, ${JSON.stringify(turnDiagnostics)}::jsonb
         )
         returning id, created
       `;
@@ -1709,6 +1774,7 @@ export async function executeIntegralAiTurn({
       latency_ms: totalLatencyMs,
       ttft_ms: ttftMs,
       tokens_per_sec: tokPerSec,
+      diagnostics: isOwnerOrAdmin ? turnDiagnostics : null,
       created: tutorTurnRow?.created || new Date().toISOString(),
     },
   };
@@ -2596,6 +2662,76 @@ export async function integralAiAction(sql, action, b, user, { isSourceAllowedFn
     const [updatedCfg] = await sql`select * from tutor_config where id = true`;
     const providerDashboard = await getProviderUsageDashboard(sql, updatedCfg || {});
     return { ok: true, spending_cap_usd: 0, providerDashboard };
+  }
+
+  // Owner-only live provider connectivity check (never exposes any API key!)
+  if (action === "admin-ai-provider-test-connection") {
+    const [ollama, sympy] = await Promise.all([checkOllamaHealth(), checkSympyHealth()]);
+    const groqConfigured = isProviderConfigured("groq_free");
+    let groqCheck = {
+      configured: groqConfigured,
+      reachable: false,
+      http_status: 0,
+      latency_ms: 0,
+      active_models: 0,
+      selected_model: getProviderModelId("groq_free", "si"),
+      error: groqConfigured ? "" : "GROQ_API_KEY not configured on server",
+    };
+    if (groqConfigured && !process.env.VITEST) {
+      const t0 = Date.now();
+      try {
+        const res = await fetch("https://api.groq.com/openai/v1/models", {
+          headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY.trim()}` },
+          signal: AbortSignal.timeout(12000),
+        });
+        groqCheck.latency_ms = Date.now() - t0;
+        groqCheck.http_status = res.status;
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          const activeModels = (data?.data || []).filter((m) => m.active !== false);
+          groqCheck.reachable = true;
+          groqCheck.active_models = activeModels.length;
+        } else {
+          groqCheck.error = `HTTP ${res.status}`;
+        }
+      } catch (err) {
+        groqCheck.latency_ms = Date.now() - t0;
+        groqCheck.error = String(err?.name === "TimeoutError" ? "TIMEOUT" : "NETWORK_ERROR");
+      }
+    }
+    return {
+      ok: true,
+      spending_cap_usd: 0,
+      groq: groqCheck,
+      ollama: { reachable: Boolean(ollama?.reachable), models_count: (ollama?.models || []).length },
+      sympy: { ok: Boolean(sympy?.ok), version: sympy?.sympy_version || "" },
+    };
+  }
+
+  // Owner-only live Sinhala test prompt executed through the REAL active provider routing pipeline
+  if (action === "admin-ai-provider-test-sinhala") {
+    const testPrompt =
+      typeof b.prompt === "string" && b.prompt.trim().length >= 8
+        ? b.prompt.trim().slice(0, 600)
+        : "x² අවකලනය කළාම 2x එන්නේ ඇයි? කෙටියෙන් සරලව පැහැදිලි කරන්න.";
+    const turnResult = await executeIntegralAiTurn({
+      sql,
+      user,
+      body: {
+        prompt: testPrompt,
+        language: "si",
+        is_temporary: true,
+      },
+      deterministicFallbackFn: () => ({ content: "Local demo fallback", diagram: null, verification: null }),
+    });
+    const [updatedCfg] = await sql`select * from tutor_config where id = true`;
+    const providerDashboard = await getProviderUsageDashboard(sql, updatedCfg || {});
+    return {
+      ok: true,
+      spending_cap_usd: 0,
+      turn: turnResult.turn,
+      providerDashboard,
+    };
   }
 
   // Admin save extended Integral AI configuration (strictly guards $0.00 default cap)

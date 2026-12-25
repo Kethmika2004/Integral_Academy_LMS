@@ -742,6 +742,10 @@ export async function tutorAction(sql, action, b, user) {
         tokens_out: Number(t.tokens_out || 0),
         prompt_tokens: Number(t.prompt_tokens || 0),
         incomplete_reasons: Array.isArray(t.incomplete_reasons_json) ? t.incomplete_reasons_json : [],
+        diagnostics:
+          isAdmin && t.diagnostics_json && typeof t.diagnostics_json === "object" && Object.keys(t.diagnostics_json).length > 0
+            ? t.diagnostics_json
+            : null,
         created: t.created,
       });
     }
@@ -978,6 +982,8 @@ export async function tutorAction(sql, action, b, user) {
       "admin-ai-singlish-save",
       "admin-ai-language-review-save",
       "admin-ai-provider-config-save",
+      "admin-ai-provider-test-connection",
+      "admin-ai-provider-test-sinhala",
       "admin-ai-config-save",
     ].includes(action)
   ) {
