@@ -248,9 +248,11 @@ export function RichTex({
 }) {
   const { stable, trailingIncomplete } = splitIncompleteTrailingMath(text);
   const normalized = normalizeMathMarkdown(stable);
+  const hasSinhala = /[\u0D80-\u0DFF]/.test(normalized);
+  const combinedClass = [className || "", hasSinhala ? "ia-sinhala-prose" : ""].filter(Boolean).join(" ") || undefined;
 
   if (!normalized.includes("\n") && !normalized.includes("$$") && !trailingIncomplete) {
-    return <span className={className}>{renderInlineWithMath(normalized, "inline")}</span>;
+    return <span className={combinedClass} lang={hasSinhala ? "si" : undefined}>{renderInlineWithMath(normalized, "inline")}</span>;
   }
 
   const segments = normalized.split(/(\$\$[\s\S]+?\$\$)/g);
@@ -330,7 +332,7 @@ export function RichTex({
     );
   }
 
-  return <div className={className}>{nodes}</div>;
+  return <div className={combinedClass} lang={hasSinhala ? "si" : undefined}>{nodes}</div>;
 }
 
 export const MathText = RichTex;

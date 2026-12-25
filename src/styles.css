@@ -406,6 +406,22 @@
 .ia-ai-root .ia-ai-msg-body {
   overflow-wrap: break-word;
 }
+/* Sprint 03.4B: Sinhala-optimized reading typography (prevents clipped kombuwa/ispilla vowel signs, keeps KaTeX independent) */
+.ia-sinhala-prose {
+  font-family: "Noto Sans Sinhala Variable", "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+  line-height: 1.85;
+  letter-spacing: 0.005em;
+  padding-block: 1px;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.ia-sinhala-prose .katex,
+.ia-sinhala-prose .katex-display {
+  font-family: KaTeX_Main, "Times New Roman", serif;
+  line-height: 1.25;
+  letter-spacing: normal;
+  vertical-align: baseline;
+}
 .ia-ai-root .ia-ai-msg-body .katex-display {
   overflow-x: auto;
   overflow-y: hidden;

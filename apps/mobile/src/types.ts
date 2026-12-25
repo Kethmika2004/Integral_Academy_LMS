@@ -554,6 +554,18 @@ export type TutorDiagramData =
       delta_x_label: string;
       v_q_label: string;
       projectile_points: [number, number][];
+    }
+  | {
+      kind: "unit_circle_diagram";
+      title_en: string;
+      title_si: string;
+      radius: number;
+      angle_deg: number;
+      angle_label: string;
+      cos_val: number;
+      sin_val: number;
+      identity_latex: string;
+      textEquivalent: string;
     };
 
 export type TutorCitation = {

@@ -354,7 +354,15 @@ export function TutorModal({
                   </View>
                 )}
 
-                <Text style={{ color: turn.role === "student" ? "#fff" : palette.text, fontSize: 14, lineHeight: 21 }}>
+                <Text
+                  selectable
+                  style={{
+                    color: turn.role === "student" ? "#fff" : palette.text,
+                    fontSize: 14,
+                    lineHeight: /[\u0D80-\u0DFF]/.test(turn.content) ? 25 : 21,
+                    paddingTop: /[\u0D80-\u0DFF]/.test(turn.content) ? 2 : 0,
+                  }}
+                >
                   {turn.content}
                 </Text>
 
@@ -551,6 +559,6 @@ const styles = StyleSheet.create({
   mathKey: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
   composer: { flexDirection: "row", alignItems: "flex-end", gap: 8, padding: 10, borderTopWidth: 1 },
   keyToggle: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9 },
-  input: { flex: 1, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, maxHeight: 96, fontSize: 14 },
+  input: { flex: 1, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, maxHeight: 96, fontSize: 14, lineHeight: 22 },
   sendBtn: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
 });

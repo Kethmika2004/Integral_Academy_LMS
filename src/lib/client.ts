@@ -1118,6 +1118,18 @@ export type TutorDiagramData =
       delta_x_label: string;
       v_q_label: string;
       projectile_points: [number, number][];
+    }
+  | {
+      kind: "unit_circle_diagram";
+      title_en: string;
+      title_si: string;
+      radius: number;
+      angle_deg: number;
+      angle_label: string;
+      cos_val: number;
+      sin_val: number;
+      identity_latex: string;
+      textEquivalent: string;
     };
 
 export type WorkingStepVerdict = {
@@ -1296,6 +1308,11 @@ export type AdminAiDashboard = {
     provider: "local-demo" | "ollama" | "anthropic" | "openai" | "gemini";
     ai_mode: "local" | "hybrid" | "cloud";
     text_model: string;
+    sinhala_model?: string;
+    multilingual_strategy?: "auto_best" | "direct_multilingual" | "two_stage_translate";
+    default_teaching_lang?: "auto" | "en" | "si" | "singlish";
+    response_verbosity?: "concise" | "balanced" | "detailed";
+    preferred_notation?: "sri_lankan_al" | "international_si" | "mixed_bilingual";
     vision_model: string;
     embed_model: string;
     max_concurrency: number;
@@ -1374,12 +1391,65 @@ export type AdminAiDashboard = {
   glossary: {
     id: number;
     category: string;
+    subject?: string;
+    chapter?: string;
     term_en: string;
     term_si: string;
+    alt_terms?: string;
     singlish_aliases: string;
     symbol: string;
     explanation_en: string;
     explanation_si: string;
+    usage_example_si?: string;
+    provenance?: string;
+    review_status?: "approved" | "pending_review" | "rejected";
+  }[];
+  teachingExamples?: {
+    id: number;
+    topic: string;
+    language: "si" | "en" | "singlish" | "both";
+    style_tag: string;
+    prompt_sample: string;
+    approved_response: string;
+    notes: string;
+    approved: boolean;
+    author_login?: string | null;
+    updated_at: string;
+  }[];
+  singlishPhrases?: {
+    id: number;
+    phrase: string;
+    normalized_en: string;
+    intent_hint: string;
+    example_si: string;
+    active: boolean;
+  }[];
+  languageReviews?: {
+    id: number;
+    turn_id: number | null;
+    student_prompt: string;
+    generated_response: string;
+    corrected_response: string;
+    language: string;
+    model_used: string;
+    issue_type: string;
+    reported_term: string;
+    preferred_term: string;
+    quality_flags_json: { code: string; detail: string }[];
+    status: "open" | "reviewed" | "saved_as_example" | "dismissed";
+    review_note: string;
+    reviewer_login?: string | null;
+    created_at: string;
+  }[];
+  recentSinhalaTurns?: {
+    id: number;
+    language: string;
+    model_used: string;
+    verification_status: string;
+    latency_ms: number;
+    created: string;
+    content_preview: string;
+    student_prompt: string | null;
   }[];
   recentLogs: {
     id: number;

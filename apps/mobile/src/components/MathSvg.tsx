@@ -234,6 +234,36 @@ export function TutorDiagramView({
     );
   }
 
+  if (diagram.kind === "unit_circle_diagram") {
+    const cx = 180;
+    const cy = 128;
+    const R = 80;
+    const rad = ((diagram.angle_deg || 38) * Math.PI) / 180;
+    const px = cx + Math.cos(rad) * R;
+    const py = cy - Math.sin(rad) * R;
+    return (
+      <View style={[styles.box, { borderColor: palette.border, backgroundColor: palette.bg }]}>
+        <Text style={[styles.title, { color: palette.text }]}>{diagram.title_en}</Text>
+        <Svg viewBox="0 0 360 256" width="100%" height={210}>
+          <Rect width={360} height={256} rx="12" fill={palette.bgSoft} />
+          <Line x1={40} y1={cy} x2={320} y2={cy} stroke={palette.muted} strokeWidth={1.3} />
+          <Line x1={cx} y1={22} x2={cx} y2={234} stroke={palette.muted} strokeWidth={1.3} />
+          <Circle cx={cx} cy={cy} r={R} fill="none" stroke={palette.primary} strokeWidth={2.2} />
+          <Polygon points={`${cx},${cy} ${px.toFixed(1)},${cy} ${px.toFixed(1)},${py.toFixed(1)}`} fill={palette.primary} opacity={0.16} />
+          <Line x1={cx} y1={cy} x2={px} y2={cy} stroke={palette.primary} strokeWidth={2.6} />
+          <Line x1={px} y1={cy} x2={px} y2={py} stroke={palette.warm} strokeWidth={2.6} />
+          <Line x1={cx} y1={cy} x2={px} y2={py} stroke="#10b981" strokeWidth={2.6} />
+          <Circle cx={px} cy={py} r={5} fill={palette.warm} />
+          <SvgText x={px + 6} y={py - 6} fill={palette.text} fontSize={11} fontWeight="bold">P(cos x, sin x)</SvgText>
+          <SvgText x={(cx + px) / 2 - 10} y={cy + 14} fill={palette.primary} fontSize={11} fontWeight="bold">cos x</SvgText>
+          <SvgText x={px + 6} y={(cy + py) / 2 + 4} fill={palette.warm} fontSize={11} fontWeight="bold">sin x</SvgText>
+          <SvgText x={(cx + px) / 2 - 14} y={(cy + py) / 2 - 6} fill="#10b981" fontSize={11} fontWeight="bold">r = 1</SvgText>
+        </Svg>
+        <Text style={[styles.caption, { color: palette.muted }]}>sin²x + cos²x = 1 · {diagram.textEquivalent}</Text>
+      </View>
+    );
+  }
+
   if (diagram.kind === "velocity-time") {
     return (
       <View style={[styles.box, { borderColor: palette.border, backgroundColor: palette.bg }]}>

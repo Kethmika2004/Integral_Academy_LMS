@@ -7,13 +7,17 @@ import {
   CheckCircle2,
   Cpu,
   Database,
+  Download,
   FileUp,
+  Languages,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
+  Upload,
 } from "lucide-react";
 import {
   call,
@@ -27,6 +31,7 @@ import { RichTex } from "./Tex";
 
 type TabId =
   | "overview"
+  | "language_quality"
   | "models"
   | "knowledge"
   | "materials"
@@ -39,6 +44,7 @@ type TabId =
 
 const TABS: { id: TabId; en: string; si: string }[] = [
   { id: "overview", en: "Overview", si: "සාරාංශය" },
+  { id: "language_quality", en: "Language & Teaching Quality", si: "භාෂා සහ ඉගැන්වීමේ ගුණාත්මකභාවය" },
   { id: "models", en: "AI Models", si: "AI ආකෘති" },
   { id: "knowledge", en: "Knowledge Base", si: "දැනුම ගබඩාව" },
   { id: "materials", en: "Teaching Materials", si: "පාඩම් මූලාශ්‍ර" },
@@ -209,6 +215,17 @@ export function AdminTutorDesk({
   const [notice, setNotice] = useState("");
   const [pdfBase64, setPdfBase64] = useState("");
   const [pdfName, setPdfName] = useState("");
+  const [lqSubTab, setLqSubTab] = useState<"glossary" | "reviews" | "examples" | "singlish" | "prefs">("glossary");
+  const [glossarySearch, setGlossarySearch] = useState("");
+  const [glossaryChapter, setGlossaryChapter] = useState("all");
+  const [glossaryImportJson, setGlossaryImportJson] = useState("");
+  const [reviewDraft, setReviewDraft] = useState<{
+    turnId: number | null;
+    prompt: string;
+    generated: string;
+    corrected: string;
+    language: string;
+  } | null>(null);
 
   const refreshAll = (msg?: string) => {
     if (msg) setNotice(msg);
@@ -357,6 +374,560 @@ export function AdminTutorDesk({
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* TAB 1B: LANGUAGE & TEACHING QUALITY (SPRINT 03.4B) */}
+      {tab === "language_quality" && (
+        <div data-testid="admin-language-quality-section" className="space-y-4">
+          <div className="rounded-2xl border border-sky-500/30 bg-sky-500/8 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-foreground">
+                <Languages className="h-4 w-4 text-primary" />
+                {w("Language & Teaching Quality Control", "භාෂා සහ ඉගැන්වීමේ ගුණාත්මක පාලනය")}
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <span className="rounded-full bg-primary/15 px-2.5 py-0.5 font-semibold text-primary">
+                  {dash.glossary.length} Glossary Terms
+                </span>
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                  {(dash.teachingExamples || []).length} Retrieval Examples
+                </span>
+                <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:text-amber-300">
+                  {(dash.singlishPhrases || []).length} Singlish Phrases
+                </span>
+              </div>
+            </div>
+            <p className="mt-1.5 text-muted-foreground">
+              {w(
+                "Teacher-approved bilingual examples improve future Sinhala and Singlish responses strictly via retrieval and few-shot prompting — they do NOT train or modify model weights and Integral AI never trains on private student chats.",
+                "ගුරුවරයා අනුමත කළ ද්විභාෂා උදාහරණ අනාගත පිළිතුරු වැඩිදියුණු කිරීමට භාවිත වන්නේ retrieval සහ few-shot prompting මඟින් පමණි (ආකෘති බර පුහුණු නොකරයි; පෞද්ගලික ශිෂ්‍ය සංවාද පුහුණුවට නොගනී).",
+              )}
+            </p>
+          </div>
+
+          {/* Sub-navigation pills */}
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: "glossary", label: `Sinhala Glossary (${dash.glossary.length})` },
+                { id: "reviews", label: `Sinhala Review & Corrections (${(dash.languageReviews || []).length})` },
+                { id: "examples", label: `Approved Retrieval Examples (${(dash.teachingExamples || []).length})` },
+                { id: "singlish", label: `Singlish Phrases (${(dash.singlishPhrases || []).length})` },
+                { id: "prefs", label: "Teaching Language & Notation" },
+              ] as const
+            ).map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                data-testid={`lq-subtab-${sub.id}`}
+                onClick={() => setLqSubTab(sub.id)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                  lqSubTab === sub.id
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "border border-border bg-background/80 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
+
+          {/* SUB-TAB 1: 340+ SINHALA MATHEMATICAL GLOSSARY */}
+          {lqSubTab === "glossary" && (() => {
+            const chapters = Array.from(new Set(dash.glossary.map((g) => g.chapter || g.category || "General"))).sort();
+            const q = glossarySearch.trim().toLowerCase();
+            const filtered = dash.glossary.filter((g) => {
+              const chap = g.chapter || g.category || "General";
+              if (glossaryChapter !== "all" && chap !== glossaryChapter) return false;
+              if (!q) return true;
+              return (
+                g.term_en.toLowerCase().includes(q) ||
+                g.term_si.includes(glossarySearch.trim()) ||
+                (g.singlish_aliases || "").toLowerCase().includes(q) ||
+                (g.alt_terms || "").toLowerCase().includes(q)
+              );
+            });
+            return (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-border bg-background/80 p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-sm font-bold">
+                      <BookOpen className="h-4 w-4 text-primary" />
+                      {w("Add / Edit / Approve Terminology Entry", "පාරිභාෂික පද එක් / සංස්කරණය / අනුමත කරන්න")}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await call<{ count: number; entries: unknown[] }>("admin-ai-glossary-bulk", { op: "export" });
+                        const blob = new Blob([JSON.stringify(res.entries, null, 2)], { type: "application/json;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = "integral-academy-sinhala-math-glossary.json";
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        setNotice(`Exported ${res.count} glossary entries as JSON.`);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Export JSON ({dash.glossary.length})
+                    </button>
+                  </div>
+
+                  <Submit
+                    label={w("Save Glossary Term", "පාරිභාෂික පදය සුරකින්න")}
+                    run={async (fd) => {
+                      await call("admin-ai-glossary-save", Object.fromEntries(fd));
+                      refreshAll("Bilingual glossary entry saved.");
+                    }}
+                  >
+                    <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-4">
+                      <input name="term_en" required placeholder="English term (e.g. Impulse)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                      <input name="term_si" required placeholder="Standard Sinhala (e.g. ආවේගය)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                      <input name="alt_terms" placeholder="Alternative terms (optional)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                      <input name="singlish_aliases" placeholder="Singlish aliases (awegaya,impulse)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                      <select name="subject" className="rounded-xl border border-border bg-background px-2.5 py-1.5">
+                        <option value="pure">Pure Mathematics</option>
+                        <option value="applied">Applied Mathematics</option>
+                      </select>
+                      <input name="chapter" defaultValue="Mechanics" placeholder="Chapter (e.g. Circular Motion)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                      <input name="symbol" placeholder="Symbol / Formula (e.g. I = Ft)" className="rounded-xl border border-border bg-background px-2.5 py-1.5 font-mono" />
+                      <select name="review_status" className="rounded-xl border border-border bg-background px-2.5 py-1.5">
+                        <option value="approved">Approved</option>
+                        <option value="pending_review">Pending review</option>
+                      </select>
+                      <input name="explanation_si" placeholder="Sinhala definition" className="rounded-xl border border-border bg-background px-2.5 py-1.5 sm:col-span-2" />
+                      <input name="usage_example_si" placeholder="Contextual Sinhala usage example" className="rounded-xl border border-border bg-background px-2.5 py-1.5 sm:col-span-2" />
+                    </div>
+                  </Submit>
+                </div>
+
+                {/* Search & Filterable Glossary Table */}
+                <div className="rounded-2xl border border-border bg-background/80 p-4">
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <input
+                      value={glossarySearch}
+                      onChange={(e) => setGlossarySearch(e.target.value)}
+                      placeholder="Search English, සිංහල, or Singlish..."
+                      className="min-w-[220px] flex-1 rounded-xl border border-border bg-background px-3 py-1.5 text-xs"
+                    />
+                    <select
+                      value={glossaryChapter}
+                      onChange={(e) => setGlossaryChapter(e.target.value)}
+                      className="rounded-xl border border-border bg-background px-3 py-1.5 text-xs"
+                    >
+                      <option value="all">All Chapters ({dash.glossary.length})</option>
+                      {chapters.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <span className="text-xs text-muted-foreground">Showing {filtered.length} terms</span>
+                  </div>
+
+                  <div className="max-h-96 overflow-y-auto rounded-xl border border-border/70">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-muted/90 text-[11px]">
+                        <tr>
+                          <th className="p-2">Chapter</th>
+                          <th className="p-2">English</th>
+                          <th className="p-2">සිංහල (Standard)</th>
+                          <th className="p-2">Singlish</th>
+                          <th className="p-2">Symbol</th>
+                          <th className="p-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filtered.slice(0, 120).map((g) => (
+                          <tr key={g.id} className="border-t border-border/50">
+                            <td className="p-2 text-[11px] text-muted-foreground">{g.chapter || g.category}</td>
+                            <td className="p-2 font-semibold">{g.term_en}</td>
+                            <td className="ia-sinhala-prose p-2 font-medium text-foreground">{g.term_si}</td>
+                            <td className="p-2 font-mono text-[11px] text-muted-foreground">{g.singlish_aliases}</td>
+                            <td className="p-2 font-mono text-[11px]">{g.symbol}</td>
+                            <td className="p-2">
+                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                {g.review_status || "approved"}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Bulk JSON Import */}
+                <details className="rounded-2xl border border-border bg-secondary/20 p-3 text-xs">
+                  <summary className="flex cursor-pointer items-center gap-1.5 font-semibold">
+                    <Upload className="h-3.5 w-3.5 text-primary" />
+                    Bulk Import Glossary JSON
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    <textarea
+                      rows={3}
+                      value={glossaryImportJson}
+                      onChange={(e) => setGlossaryImportJson(e.target.value)}
+                      placeholder='[{"term_en":"Jerk","term_si":"ගැස්ම","chapter":"Dynamics","subject":"applied"}]'
+                      className="w-full rounded-xl border border-border bg-background p-2 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const parsed = JSON.parse(glossaryImportJson);
+                          const res = await call<{ imported: number }>("admin-ai-glossary-bulk", {
+                            op: "import",
+                            entries: Array.isArray(parsed) ? parsed : [parsed],
+                          });
+                          setGlossaryImportJson("");
+                          refreshAll(`Imported ${res.imported} glossary entries.`);
+                        } catch {
+                          setNotice("Invalid JSON array for glossary import.");
+                        }
+                      }}
+                      className="rounded-xl bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
+                    >
+                      Import JSON Entries
+                    </button>
+                  </div>
+                </details>
+              </div>
+            );
+          })()}
+
+          {/* SUB-TAB 2: SINHALA RESPONSE REVIEW & TERMINOLOGY CORRECTION QUEUE */}
+          {lqSubTab === "reviews" && (
+            <div className="space-y-4">
+              {reviewDraft && (
+                <div className="rounded-2xl border border-primary/40 bg-primary/5 p-4 text-xs">
+                  <div className="mb-2 flex items-center justify-between">
+                    <strong className="text-sm">Review & Correct Sinhala Explanation</strong>
+                    <button type="button" onClick={() => setReviewDraft(null)} className="text-muted-foreground hover:text-foreground">
+                      Cancel
+                    </button>
+                  </div>
+                  <p className="mb-2 text-muted-foreground"><strong>Student prompt:</strong> {reviewDraft.prompt}</p>
+                  <Submit
+                    label="Save Review & Correction"
+                    run={async (fd) => {
+                      await call("admin-ai-language-review-save", {
+                        turn_id: reviewDraft.turnId,
+                        student_prompt: reviewDraft.prompt,
+                        generated_response: reviewDraft.generated,
+                        corrected_response: String(fd.get("corrected_response") || ""),
+                        language: reviewDraft.language,
+                        issue_type: String(fd.get("issue_type") || "awkward_sinhala"),
+                        reported_term: String(fd.get("reported_term") || ""),
+                        preferred_term: String(fd.get("preferred_term") || ""),
+                        review_note: String(fd.get("review_note") || ""),
+                        topic: String(fd.get("topic") || "Combined Mathematics"),
+                        save_as_example: fd.get("save_as_example") === "on",
+                        status: "reviewed",
+                      });
+                      setReviewDraft(null);
+                      refreshAll("Sinhala language review saved.");
+                    }}
+                  >
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <select name="issue_type" className="rounded-xl border border-border bg-background px-2.5 py-1.5">
+                        <option value="awkward_sinhala">Awkward Sinhala phrasing</option>
+                        <option value="wrong_terminology">Incorrect math terminology</option>
+                        <option value="unrelated_script">Unrelated script / CJK bleed</option>
+                        <option value="repetition">Excessive repetition</option>
+                        <option value="singlish_misunderstood">Singlish misunderstood</option>
+                        <option value="math_mismatch">Math value mismatch</option>
+                      </select>
+                      <input name="reported_term" placeholder="Wrong term (e.g. ප්‍රතිපත්තිය)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                      <input name="preferred_term" placeholder="Preferred term (e.g. ධන දිශාව)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                    </div>
+                    <textarea
+                      name="corrected_response"
+                      rows={4}
+                      defaultValue={reviewDraft.corrected}
+                      placeholder="Write the corrected, natural Sri Lankan Sinhala explanation..."
+                      className="ia-sinhala-prose w-full rounded-xl border border-border bg-background p-2.5 text-xs"
+                    />
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input name="topic" defaultValue="Combined Mathematics" placeholder="Topic (e.g. Kinematics)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                      <input name="review_note" placeholder="Teacher review note" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                    </div>
+                    <label className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-300">
+                      <input type="checkbox" name="save_as_example" defaultChecked />
+                      Save corrected response as a teacher-approved retrieval/few-shot example
+                    </label>
+                  </Submit>
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-border bg-background/80 p-4">
+                <h3 className="mb-2 text-sm font-bold">Recent Generated Sinhala & Singlish Responses</h3>
+                {(dash.recentSinhalaTurns || []).length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No Sinhala or Singlish turns generated yet.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {(dash.recentSinhalaTurns || []).slice(0, 12).map((t) => (
+                      <div key={t.id} className="rounded-xl border border-border/70 bg-secondary/25 p-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            Turn #{t.id} · {t.language.toUpperCase()} · {t.model_used || "local"} · {t.latency_ms} ms
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReviewDraft({
+                                turnId: t.id,
+                                prompt: t.student_prompt || "",
+                                generated: t.content_preview,
+                                corrected: t.content_preview,
+                                language: t.language,
+                              })
+                            }
+                            className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/20"
+                          >
+                            Review / Correct
+                          </button>
+                        </div>
+                        {t.student_prompt && (
+                          <div className="mt-1 font-semibold text-foreground">Q: {t.student_prompt}</div>
+                        )}
+                        <div className="ia-sinhala-prose mt-1 text-muted-foreground">{t.content_preview}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {(dash.languageReviews || []).length > 0 && (
+                <div className="rounded-2xl border border-border bg-background/80 p-4">
+                  <h3 className="mb-2 text-sm font-bold">Logged Language Quality Reviews & Terminology Reports</h3>
+                  <div className="space-y-2">
+                    {(dash.languageReviews || []).map((r) => (
+                      <div key={r.id} className="rounded-xl border border-border/70 bg-secondary/20 p-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <strong>#{r.id} · {r.issue_type} ({r.language})</strong>
+                          <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-semibold">{r.status}</span>
+                        </div>
+                        {r.reported_term && (
+                          <p className="mt-1">Terminology: <span className="line-through text-rose-600">{r.reported_term}</span> → <strong className="text-emerald-600">{r.preferred_term}</strong></p>
+                        )}
+                        {r.review_note && <p className="mt-1 text-muted-foreground">{r.review_note}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* SUB-TAB 3: TEACHER-APPROVED RETRIEVAL / FEW-SHOT EXAMPLES */}
+          {lqSubTab === "examples" && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-border bg-background/80 p-4">
+                <h3 className="mb-2 text-sm font-bold">Add Teacher-Approved Bilingual Teaching Example (Retrieval / Few-Shot Only)</h3>
+                <Submit
+                  label="Save Approved Retrieval Example"
+                  run={async (fd) => {
+                    await call("admin-ai-teaching-example-save", Object.fromEntries(fd));
+                    refreshAll("Teacher retrieval example saved.");
+                  }}
+                >
+                  <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
+                    <input name="topic" required placeholder="Topic (e.g. Circular Motion)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                    <select name="language" className="rounded-xl border border-border bg-background px-2.5 py-1.5">
+                      <option value="si">Sinhala (සිංහල)</option>
+                      <option value="singlish">Singlish</option>
+                      <option value="both">Bilingual</option>
+                      <option value="en">English</option>
+                    </select>
+                    <input name="style_tag" defaultValue="conceptual_example" placeholder="Style tag" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                  </div>
+                  <input name="prompt_sample" required placeholder="Sample student question (Sinhala / Singlish / English)" className="w-full rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs" />
+                  <textarea name="approved_response" required rows={4} placeholder="Natural teacher-approved Sinhala explanation..." className="ia-sinhala-prose w-full rounded-xl border border-border bg-background p-2.5 text-xs" />
+                  <input name="notes" placeholder="Notes on pedagogical style" className="w-full rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs" />
+                </Submit>
+              </div>
+
+              <div className="space-y-2.5">
+                {(dash.teachingExamples || []).map((ex) => (
+                  <div key={ex.id} className="rounded-2xl border border-border bg-background/80 p-3.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong>{ex.topic} · {ex.language.toUpperCase()} ({ex.style_tag})</strong>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await call("admin-ai-teaching-example-save", { op: "delete", id: ex.id });
+                          refreshAll("Teaching example removed.");
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2 py-1 text-[11px] text-rose-600 hover:bg-rose-500/10"
+                      >
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </button>
+                    </div>
+                    <p className="ia-sinhala-prose mt-1 font-semibold">Q: {ex.prompt_sample}</p>
+                    <div className="ia-sinhala-prose mt-1.5 rounded-xl border border-border/60 bg-secondary/20 p-2.5">
+                      <RichTex text={ex.approved_response} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* SUB-TAB 4: EDITABLE SRI LANKAN SINGLISH PHRASES */}
+          {lqSubTab === "singlish" && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-border bg-background/80 p-4">
+                <h3 className="mb-2 text-sm font-bold">Manage Commonly Used Sri Lankan Singlish Phrases</h3>
+                <Submit
+                  label="Add / Update Singlish Phrase"
+                  run={async (fd) => {
+                    await call("admin-ai-singlish-save", Object.fromEntries(fd));
+                    refreshAll("Singlish phrase saved.");
+                  }}
+                >
+                  <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-4">
+                    <input name="phrase" required placeholder="Singlish phrase (e.g. mata poddak kiyanna)" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                    <input name="normalized_en" required placeholder="English meaning" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                    <select name="intent_hint" className="rounded-xl border border-border bg-background px-2.5 py-1.5">
+                      <option value="explain_this">explain_this</option>
+                      <option value="explain_again">explain_again</option>
+                      <option value="explain_simpler">explain_simpler</option>
+                      <option value="previous_step">previous_step</option>
+                      <option value="explain_concept">explain_concept</option>
+                      <option value="another_method">another_method</option>
+                      <option value="final_answer_only">final_answer_only</option>
+                      <option value="check_working">check_working</option>
+                      <option value="give_hint">give_hint</option>
+                      <option value="draw_graph">draw_graph</option>
+                      <option value="give_example">give_example</option>
+                      <option value="explain_why">explain_why</option>
+                      <option value="continue">continue</option>
+                      <option value="translate_sinhala">translate_sinhala</option>
+                    </select>
+                    <input name="example_si" placeholder="Sinhala equivalent" className="rounded-xl border border-border bg-background px-2.5 py-1.5" />
+                  </div>
+                </Submit>
+                <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-border/70">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-muted/70 text-[11px]">
+                      <tr>
+                        <th className="p-2">Singlish Phrase</th>
+                        <th className="p-2">Meaning</th>
+                        <th className="p-2">Intent</th>
+                        <th className="p-2">සිංහල</th>
+                        <th className="p-2" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(dash.singlishPhrases || []).map((sp) => (
+                        <tr key={sp.id} className="border-t border-border/50">
+                          <td className="p-2 font-mono font-semibold">{sp.phrase}</td>
+                          <td className="p-2">{sp.normalized_en}</td>
+                          <td className="p-2 font-mono text-[11px] text-primary">{sp.intent_hint}</td>
+                          <td className="ia-sinhala-prose p-2">{sp.example_si}</td>
+                          <td className="p-2 text-right">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await call("admin-ai-singlish-save", { op: "delete", id: sp.id });
+                                refreshAll("Singlish phrase deleted.");
+                              }}
+                              className="text-rose-600 hover:underline"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SUB-TAB 5: TEACHING LANGUAGE, VERBOSITY & NOTATION PREFERENCES */}
+          {lqSubTab === "prefs" && (
+            <div className="rounded-2xl border border-border bg-background/80 p-4">
+              <h3 className="mb-3 text-sm font-bold">Multilingual Model, Teaching Language, Verbosity & Notation</h3>
+              <Submit
+                label="Save Multilingual Preferences"
+                run={async (fd) => {
+                  await call("admin-ai-config-save", {
+                    ...dash.config,
+                    sinhala_model: String(fd.get("sinhala_model") || "gemma3:4b"),
+                    multilingual_strategy: String(fd.get("multilingual_strategy") || "auto_best"),
+                    default_teaching_lang: String(fd.get("default_teaching_lang") || "auto"),
+                    response_verbosity: String(fd.get("response_verbosity") || "balanced"),
+                    preferred_notation: String(fd.get("preferred_notation") || "sri_lankan_al"),
+                  });
+                  refreshAll("Multilingual teaching preferences saved.");
+                }}
+              >
+                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+                  <label className="font-semibold">
+                    Sinhala / Multilingual Local Model
+                    <input
+                      name="sinhala_model"
+                      defaultValue={dash.config.sinhala_model || "gemma3:4b"}
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-2.5 py-1.5 font-mono"
+                    />
+                  </label>
+                  <label className="font-semibold">
+                    Multilingual Processing Strategy
+                    <select
+                      name="multilingual_strategy"
+                      defaultValue={dash.config.multilingual_strategy || "auto_best"}
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-2.5 py-1.5"
+                    >
+                      <option value="auto_best">Auto Best (Approach A Direct Multilingual + SymPy Ground Truth)</option>
+                      <option value="direct_multilingual">Approach A — Direct Multilingual Model</option>
+                      <option value="two_stage_translate">Approach B — Verified English → Equation-Protected Sinhala</option>
+                    </select>
+                  </label>
+                  <label className="font-semibold">
+                    Default Teaching Language
+                    <select
+                      name="default_teaching_lang"
+                      defaultValue={dash.config.default_teaching_lang || "auto"}
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-2.5 py-1.5"
+                    >
+                      <option value="auto">Auto Detect (Singlish → Natural Sinhala)</option>
+                      <option value="si">Sinhala (සිංහල)</option>
+                      <option value="en">English</option>
+                      <option value="singlish">Singlish</option>
+                    </select>
+                  </label>
+                  <label className="font-semibold">
+                    Response Verbosity
+                    <select
+                      name="response_verbosity"
+                      defaultValue={dash.config.response_verbosity || "balanced"}
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-2.5 py-1.5"
+                    >
+                      <option value="concise">Concise (short & direct)</option>
+                      <option value="balanced">Balanced (Sri Lankan A/L teacher default)</option>
+                      <option value="detailed">Detailed (full intuition & steps)</option>
+                    </select>
+                  </label>
+                  <label className="font-semibold sm:col-span-2">
+                    Preferred Mathematical Notation
+                    <select
+                      name="preferred_notation"
+                      defaultValue={dash.config.preferred_notation || "sri_lankan_al"}
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-2.5 py-1.5"
+                    >
+                      <option value="sri_lankan_al">Sri Lankan G.C.E. A/L Combined Maths (SI units, radians, NIE terminology)</option>
+                      <option value="international_si">International SI Standard</option>
+                      <option value="mixed_bilingual">Mixed Bilingual (Sinhala + English terms in parentheses)</option>
+                    </select>
+                  </label>
+                </div>
+              </Submit>
+            </div>
+          )}
         </div>
       )}
 
