@@ -110,6 +110,9 @@ export const TABLE_ORDER = [
   "ai_singlish_phrase",
   "ai_language_review",
   "ai_request_log",
+  "ai_provider_usage",
+  "ai_provider_event",
+  "ai_external_consent",
 ];
 
 function serializeValue(val) {

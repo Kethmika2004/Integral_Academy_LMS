@@ -2047,6 +2047,73 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
 
         await tx`insert into academy_migration(version) values(26)`;
       }
+      if (!(await tx`select version from academy_migration where version=27`).length) {
+        await tx.unsafe(`
+          -- v27: Sprint 03.4B.1 Zero-Cost ($0.00) Free Hybrid Provider Routing, Quota Persistence & Student External Consent
+
+          ALTER TABLE tutor_config
+            ADD COLUMN IF NOT EXISTS provider_mode text NOT NULL DEFAULT 'local_only'
+              CHECK(provider_mode IN ('local_only','free_cloud','auto_free_hybrid')),
+            ADD COLUMN IF NOT EXISTS preferred_sinhala_provider text NOT NULL DEFAULT 'auto',
+            ADD COLUMN IF NOT EXISTS preferred_english_provider text NOT NULL DEFAULT 'ollama_local',
+            ADD COLUMN IF NOT EXISTS student_free_daily_limit int NOT NULL DEFAULT 20
+              CHECK(student_free_daily_limit BETWEEN 1 AND 200),
+            ADD COLUMN IF NOT EXISTS student_free_minute_limit int NOT NULL DEFAULT 6
+              CHECK(student_free_minute_limit BETWEEN 1 AND 30),
+            ADD COLUMN IF NOT EXISTS global_free_daily_cap int NOT NULL DEFAULT 85
+              CHECK(global_free_daily_cap BETWEEN 1 AND 1000),
+            ADD COLUMN IF NOT EXISTS max_prompt_chars int NOT NULL DEFAULT 2400
+              CHECK(max_prompt_chars BETWEEN 200 AND 8000),
+            ADD COLUMN IF NOT EXISTS emergency_external_disabled boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS allowed_external_categories jsonb NOT NULL
+              DEFAULT '["general_math","sinhala_explanation","singlish_explanation"]'::jsonb;
+
+          -- Persistent daily free-tier provider usage & token tracker (monetary expenditure always $0.00)
+          CREATE TABLE IF NOT EXISTS ai_provider_usage (
+            day date NOT NULL,
+            provider_id text NOT NULL,
+            requests int NOT NULL DEFAULT 0,
+            input_tokens bigint NOT NULL DEFAULT 0,
+            output_tokens bigint NOT NULL DEFAULT 0,
+            rate_limit_hits int NOT NULL DEFAULT 0,
+            errors int NOT NULL DEFAULT 0,
+            total_latency_ms bigint NOT NULL DEFAULT 0,
+            last_success_at timestamptz,
+            last_error_at timestamptz,
+            last_error_code text NOT NULL DEFAULT '',
+            updated_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (day, provider_id)
+          );
+
+          -- Per-request provider execution & failure audit log (no raw prompts, no API keys, $0.00 cost)
+          CREATE TABLE IF NOT EXISTS ai_provider_event (
+            id serial PRIMARY KEY,
+            account bigint REFERENCES account(id) ON DELETE SET NULL,
+            provider_id text NOT NULL,
+            model text NOT NULL DEFAULT '',
+            status text NOT NULL CHECK(status IN ('ok','rate_limited','auth_error','network_error','blocked_privacy','blocked_paid','fallback')),
+            latency_ms int NOT NULL DEFAULT 0,
+            input_tokens int NOT NULL DEFAULT 0,
+            output_tokens int NOT NULL DEFAULT 0,
+            error_code text NOT NULL DEFAULT '',
+            error_message text NOT NULL DEFAULT '',
+            route_reason text NOT NULL DEFAULT '',
+            monetary_cost_usd numeric(10,4) NOT NULL DEFAULT 0,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS ai_provider_event_day_idx ON ai_provider_event(created_at desc, id desc);
+          CREATE INDEX IF NOT EXISTS ai_provider_event_account_idx ON ai_provider_event(account, created_at desc);
+
+          -- Explicit student / guardian disclosure & opt-in for anonymized non-private external free-tier AI processing
+          CREATE TABLE IF NOT EXISTS ai_external_consent (
+            account bigint PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
+            consented boolean NOT NULL DEFAULT false,
+            disclosure_version text NOT NULL DEFAULT '2026-12-25',
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+        `);
+        await tx`insert into academy_migration(version) values(27)`;
+      }
     });
   } finally {
     await sql.end();
