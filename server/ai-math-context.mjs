@@ -61,7 +61,7 @@ export function extractNamedFunctionsFromText(raw) {
   return found;
 }
 
-// Safely parse persisted thread math context
+// Safely parse persisted thread math context (preserves established results & diagrams across language switches)
 export function parseThreadMathContext(rawJson) {
   if (!rawJson) {
     return {
@@ -70,6 +70,9 @@ export function parseThreadMathContext(rawJson) {
       modifiedFunction: null,
       functionsHistory: [],
       lastMechanics: null,
+      lastVerifiedResult: null,
+      lastStationaryPoints: [],
+      lastDiagram: null,
     };
   }
   try {
@@ -80,6 +83,9 @@ export function parseThreadMathContext(rawJson) {
       modifiedFunction: obj?.modifiedFunction || null,
       functionsHistory: Array.isArray(obj?.functionsHistory) ? obj.functionsHistory.slice(-8) : [],
       lastMechanics: obj?.lastMechanics || null,
+      lastVerifiedResult: obj?.lastVerifiedResult || null,
+      lastStationaryPoints: Array.isArray(obj?.lastStationaryPoints) ? obj.lastStationaryPoints.slice(0, 6) : [],
+      lastDiagram: obj?.lastDiagram || null,
     };
   } catch {
     return {
@@ -88,6 +94,9 @@ export function parseThreadMathContext(rawJson) {
       modifiedFunction: null,
       functionsHistory: [],
       lastMechanics: null,
+      lastVerifiedResult: null,
+      lastStationaryPoints: [],
+      lastDiagram: null,
     };
   }
 }
@@ -104,13 +113,24 @@ export function replaceConstantTerm(exprStr, newConst) {
   return `${stripped} ${c >= 0 ? "+" : "-"} ${Math.abs(c)}`;
 }
 
-// Detect whether the user is asking for a graph / visual / diagram
+// Detect whether the user is asking for a graph / visual / diagram (English, Sinhala, or Singlish)
 export function detectGraphRequest(prompt, teachingMode = "explain_simply") {
   const lower = String(prompt || "").toLowerCase();
   if (teachingMode === "visual_mode") return true;
-  return /\b(?:draw|plot|sketch|graph|graphing|diagram|trajectory|trajectories|visuali[sz]e|show.*graph|same graph|both functions|both trajectories)\b|ප්‍රස්තාරය|රූප සටහන/.test(
+  return /\b(?:draw|plot|sketch|graph|graphing|diagram|trajectory|trajectories|visuali[sz]e|show.*graph|same graph|both functions|both trajectories|unit\s+circle)\b|ප්‍රස්තාරය|රූප සටහන|ඒකක වෘත්තය/.test(
     lower,
   );
+}
+
+// Detect explicit Unit Circle / sin²x + cos²x = 1 visual request (TEST 10)
+export function detectUnitCircleRequest(prompt) {
+  const raw = String(prompt || "");
+  const lower = raw.toLowerCase();
+  if (/\bunit\s+circle\b|ඒකක\s*වෘත්ත/i.test(raw)) return true;
+  if (/(?:sin\s*(?:\^2|²)|\\sin\^2).*(?:cos\s*(?:\^2|²)|\\cos\^2).*1/i.test(lower) && /\b(?:circle|pennanna|show|draw|diagram|visual|පෙන්වන්න|වෘත්ත)/i.test(raw)) {
+    return true;
+  }
+  return false;
 }
 
 // Detect whether the user is asking to modify the constant term of the active function
@@ -139,11 +159,17 @@ export function detectCompareBothFunctionsIntent(prompt) {
   );
 }
 
-// Detect vertical circular motion problem & extract speed multiplier k in u = k*sqrt(ga)
+// Detect vertical circular motion launch-from-lowest-point problem & extract speed multiplier k in u = k*sqrt(ga)
+// Only fires when a concrete launch from the lowest point or explicit speed expression is provided (never on conceptual top-point tension questions!)
 export function detectVerticalCircleTask(prompt) {
   const raw = String(prompt || "");
   const lower = raw.toLowerCase();
   if (!/vertical\s+circle/.test(lower) || !/(?:string|tension|slack|lowest\s+point)/.test(lower)) {
+    return null;
+  }
+  const hasLaunchSpeed = /(?:sqrt|√)\s*\(\s*\d*[^)]*(?:g\s*\*?\s*a|a\s*\*?\s*g)/i.test(raw);
+  const hasLowestProjection = /lowest\s+point|projected\s+horizontally/i.test(lower);
+  if (!hasLaunchSpeed && !hasLowestProjection) {
     return null;
   }
   // Extract u = 2*sqrt(ga), u = sqrt(3ga), u = sqrt(7ga/2), etc.

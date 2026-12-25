@@ -15,6 +15,7 @@ import {
   detectGraphRequest,
   detectProjectileTargetTask,
   detectTopplingInclineTask,
+  detectUnitCircleRequest,
   detectVerticalCircleTask,
   extractNamedFunctionsFromText,
   extractPositiveVars,
@@ -150,6 +151,25 @@ function sanitizeMathFragment(raw) {
   return s.slice(0, 240);
 }
 
+// Build deterministic Unit Circle diagram spec for sin²x + cos²x = 1
+export function buildUnitCircleDiagram(angleDeg = 38) {
+  const deg = Math.max(15, Math.min(75, Number(angleDeg) || 38));
+  const rad = (deg * Math.PI) / 180;
+  return {
+    kind: "unit_circle_diagram",
+    title_en: "Unit Circle Proof: sin²x + cos²x = 1",
+    title_si: "ඒකක වෘත්තය (Unit Circle): sin²x + cos²x = 1",
+    radius: 1,
+    angle_deg: deg,
+    angle_label: "x",
+    cos_val: Number(Math.cos(rad).toFixed(4)),
+    sin_val: Number(Math.sin(rad).toFixed(4)),
+    identity_latex: "\\cos^2 x + \\sin^2 x = 1^2 = 1",
+    textEquivalent:
+      "A circle of radius 1 centred at the origin O(0, 0). A point P(cos x, sin x) lies on the circle at angle x from the positive x-axis, forming a right-angled triangle with horizontal base cos x, vertical height sin x, and hypotenuse 1. By Pythagoras' theorem, cos²x + sin²x = 1.",
+  };
+}
+
 // Detect explicit deterministic math tasks from student prompts (English, Sinhala, Singlish, Unicode, or LaTeX)
 export function extractMathTask(prompt) {
   const raw = String(prompt || "");
@@ -259,24 +279,24 @@ export function extractMathTask(prompt) {
     }
   }
 
-  // 4. Indefinite integral
+  // 4. Indefinite integral (skip conceptual / derivation / no-formula questions!)
   const indefMatch = norm.match(/(?:integrate|find the integral of|integral of|අනුකලනය කරන්න|අනුකලනය)\s*:?\s*([^\n?]+)/i);
-  if (indefMatch && !/by parts|concept|explain|what is|formula|struggling|learn/i.test(lower)) {
+  if (indefMatch && !/by parts|concept|explain|what is|formula|struggling|learn|mokakda|kiyanne|kiyala|pahadili|hadena|nathuwa|ඇයි|කියන්නේ/i.test(lower)) {
     const candidate = sanitizeMathFragment(indefMatch[1]);
-    if (candidate && /[xyt]/.test(candidate) && candidate.length <= 100) {
+    if (candidate && /[xyt]/.test(candidate) && /[0-9^()+\-*/]|sin|cos|tan|exp|ln/.test(candidate) && candidate.length <= 100) {
       return { op: "integrate", expr: candidate, var: /\bt\b/.test(candidate) && !/\bx\b/.test(candidate) ? "t" : "x" };
     }
   }
 
-  // 5. Differentiation: d/dx(...) or differentiate ...
+  // 5. Differentiation: d/dx(...) or differentiate ... (skip conceptual Singlish/Sinhala questions like "Avakalanaya kiyala kiyanne mokakda?")
   const ddxMatch = norm.match(/d\/d([a-z])\s*\(([^)]+)\)/i);
   if (ddxMatch) {
     return { op: "diff", expr: sanitizeMathFragment(ddxMatch[2]), var: ddxMatch[1] };
   }
   const diffMatch = norm.match(/(?:differentiate|derivative of|find dy\/dx (?:of|for)|අවකලනය කරන්න|ව්‍යුත්පන්නය)\s*:?\s*(?:y\s*=\s*)?([^\n?]+)/i);
-  if (diffMatch && !/explain|what is|definition|rule|relationship|සම්බන්ධය/i.test(lower)) {
+  if (diffMatch && !/explain|what is|definition|rule|relationship|සම්බන්ධය|mokakda|kiyanne|kiyala|pahadili|nathuwa|constant|නියත|ඇයි|කියන්නේ/i.test(lower)) {
     const candidate = sanitizeMathFragment(diffMatch[1]);
-    if (candidate && /[xyt]/.test(candidate) && candidate.length <= 100) {
+    if (candidate && /[xyt]/.test(candidate) && /[0-9^()+\-*/]|sin|cos|tan|exp|ln/.test(candidate) && candidate.length <= 100) {
       return { op: "diff", expr: candidate, var: /\bt\b/.test(candidate) && !/\bx\b/.test(candidate) ? "t" : "x" };
     }
   }
@@ -433,7 +453,14 @@ export async function computeVerifiedMath(prompt) {
 // =========================================================================
 export async function computeStructuredMathTools(
   prompt,
-  { threadMathContext = null, historyMsgs = [], teachingMode = "explain_simply", lang = "en", hintOnly = false } = {},
+  {
+    threadMathContext = null,
+    historyMsgs = [],
+    teachingMode = "explain_simply",
+    lang = "en",
+    hintOnly = false,
+    isLanguageSwitchFollowup = false,
+  } = {},
 ) {
   const ctx = parseThreadMathContext(threadMathContext);
   const raw = String(prompt || "");
@@ -622,9 +649,25 @@ export async function computeStructuredMathTools(
     }
   }
 
-  // 4. Primary deterministic computation (integrals, vertical circle, projectile target, toppling, surds, inequalities, stationary points, etc.)
-  let verifiedMath = await computeVerifiedMath(raw);
-  let diagram = verifiedMath?.diagram || null;
+  // 4. Primary deterministic computation (skip redundant recomputation on pure cross-language follow-up when prior verified result exists!)
+  let verifiedMath = null;
+  let diagram = null;
+
+  if (
+    isLanguageSwitchFollowup &&
+    ctx.lastVerifiedResult &&
+    !promptFns.length &&
+    !wantsGraph &&
+    !detectUnitCircleRequest(raw)
+  ) {
+    verifiedMath = {
+      ...ctx.lastVerifiedResult,
+      reused_from_conversation_memory: true,
+    };
+  } else {
+    verifiedMath = await computeVerifiedMath(raw);
+    diagram = verifiedMath?.diagram || null;
+  }
 
   // 5. Context-aware follow-up on currentFunction when prompt doesn't repeat the formula (e.g. "Find its stationary points", "Draw its graph", "Calculate its roots")
   if (!verifiedMath?.ok && ctx.currentFunction) {
@@ -649,10 +692,27 @@ export async function computeStructuredMathTools(
   }
 
   // 6. Dynamic Graph Generation (ONLY for genuine matching mathematical expressions — ZERO unrelated sine/quadratic fallbacks!)
-  if (!diagram && wantsGraph) {
-    if (/inclined\s+plane|free.?body\s+diagram|ආනත\s+තල/.test(lower) && !ctx.currentFunction && promptFns.length === 0) {
+  if (!diagram && (wantsGraph || detectUnitCircleRequest(raw))) {
+    if (detectUnitCircleRequest(raw)) {
+      diagram = buildUnitCircleDiagram(38);
+      if (!verifiedMath?.ok) {
+        verifiedMath = {
+          ok: true,
+          op: "trig_identity_unit_circle",
+          verified: true,
+          verification_status: "verified",
+          verification_method: "pythagorean_unit_circle_identity",
+          result_str: "sin^2(x) + cos^2(x) = 1",
+          result_latex: "\\sin^2 x + \\cos^2 x = 1",
+          checked_operations: ["unit_circle_geometry", "pythagorean_identity"],
+        };
+      }
+    } else if (/inclined\s+plane|free.?body\s+diagram|ආනත\s+තල/.test(lower) && !ctx.currentFunction && promptFns.length === 0) {
       diagram = buildMechanicsDiagram(lang === "si" ? "si" : "en");
-    } else if (/v\s*\(\s*t\s*\)\s*=\s*2\s*[-−]\s*t|velocity.?time/.test(lower)) {
+    } else if (/v\s*\(\s*t\s*\)\s*=\s*2\s*[-−]\s*t|velocity.?time/.test(lower) && !/negative\s+area|area\s+eka\s+negative|ai\s+time\s+axis/i.test(lower)) {
+      diagram = buildVelocityDiagram(hintOnly ? "positive" : "both", lang === "si" ? "si" : "en");
+    } else if (/velocity.?time\s+graph|ප්‍රවේග.*කාල.*ප්‍රස්තාර/i.test(raw) && /negative|ඍණ|area|වර්ගඵල/i.test(raw)) {
+      // Conceptual velocity-time negative area illustration matches v(t) = 2 - t signed area perfectly!
       diagram = buildVelocityDiagram(hintOnly ? "positive" : "both", lang === "si" ? "si" : "en");
     } else {
       // Determine actual curve(s) to plot from current prompt OR conversation context
@@ -729,6 +789,28 @@ export async function computeStructuredMathTools(
     verifiedMath.checked_operations = ops;
   }
 
+  // Persist verified mathematical summary in thread context so cross-language switches keep exact established results!
+  if (verifiedMath?.ok && !verifiedMath.reused_from_conversation_memory) {
+    ctx.lastVerifiedResult = {
+      ok: true,
+      op: verifiedMath.op || "",
+      verified: Boolean(verifiedMath.verified),
+      verification_status: verifiedMath.verification_status || "verified",
+      verification_method: verifiedMath.verification_method || "",
+      result_str: verifiedMath.result_str || "",
+      result_latex: verifiedMath.result_latex || "",
+      stationary_points: Array.isArray(verifiedMath.stationary_points) ? verifiedMath.stationary_points : undefined,
+      roots: Array.isArray(verifiedMath.roots) ? verifiedMath.roots : undefined,
+      assumptions: Array.isArray(verifiedMath.assumptions) ? verifiedMath.assumptions : undefined,
+    };
+    if (Array.isArray(verifiedMath.stationary_points) && verifiedMath.stationary_points.length) {
+      ctx.lastStationaryPoints = verifiedMath.stationary_points;
+    }
+  }
+  if (diagram) {
+    ctx.lastDiagram = { kind: diagram.kind, title_en: diagram.title_en || diagram.title || "" };
+  }
+
   return { verifiedMath, diagram, updatedMathContext: ctx };
 }
 
@@ -782,8 +864,8 @@ export function extractVerifiableEqualities(text) {
       mathSpans.push(inner);
     }
   }
-  // Also catch simple plain arithmetic expressions like "6(3) - 6 = 18"
-  for (const m of raw.matchAll(/(?:^|[\s:;,(])(\d+\s*\(\s*-?\d+\s*\)\s*[+-]\s*\d+\s*=\s*-?\d+(?:\.\d+)?)/g)) {
+  // Also catch simple plain arithmetic expressions like "6(3) - 6 = 18" ONLY when preceded by whitespace or '=' (not mid-polynomial like "- 9(-1) + 5 = 10")
+  for (const m of raw.matchAll(/(?:^|[=:\n])\s*(\d+\s*\(\s*-?\d+\s*\)\s*[+-]\s*\d+\s*=\s*-?\d+(?:\.\d+)?)/g)) {
     mathSpans.push(m[1].trim());
   }
 
@@ -802,8 +884,8 @@ export function extractVerifiableEqualities(text) {
       if (/^[a-zA-Z][a-zA-Z0-9_'\\{}]*\s*(?:\([^)]+\))?$/.test(lhs) && i + 2 < parts.length) {
         continue;
       }
-      // Skip if either side contains derivatives/integrals/ellipsis/approx/words/trig identities or function notation like f'(x)
-      if (/\\int|\\sum|\\lim|d\/d|\.\.\.|\\approx|\\pm|\\text|for\s+|where\s+|if\s+|f''?\(|g''?\(|h''?\(|\\tan|\\sec|\\sin|\\cos/i.test(`${lhs} ${rhs}`)) continue;
+      // Skip if either side contains derivatives (\frac{d}{dx} or d/dx), integrals, limits, ellipsis, approx, words, trig identities or function notation like f'(x)
+      if (/\\int|\\sum|\\lim|\\frac\s*\{\s*d\s*\}\s*\{\s*d|d\/d|\.\.\.|\\approx|\\pm|\\text|for\s+|where\s+|if\s+|f''?\(|g''?\(|h''?\(|\\tan|\\sec|\\sin|\\cos/i.test(`${lhs} ${rhs}`)) continue;
       if (lhs.length > 100 || rhs.length > 100) continue;
       // Only check pairs where LHS has an operator (+, -, *, /, ^, sqrt, frac, paren multiplication) so variable assignments like "x = 3" are skipped
       if (!/[+\-*/^]|\\frac|\\sqrt|\d\s*\(/.test(lhs)) continue;

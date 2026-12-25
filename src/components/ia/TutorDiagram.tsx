@@ -193,6 +193,161 @@ function VerticalCircleSvg({ diagram }: { diagram: Extract<TutorDiagramData, { k
   return card;
 }
 
+function UnitCircleSvg({ diagram }: { diagram: Extract<TutorDiagramData, { kind: "unit_circle_diagram" }> }) {
+  const { lang } = usePrefs();
+  const w = useWords();
+  const [angleDeg, setAngleDeg] = useState<number>(diagram.angle_deg || 38);
+  const [expanded, setExpanded] = useState(false);
+
+  const cx = 210;
+  const cy = 155;
+  const R = 104;
+  const rad = (angleDeg * Math.PI) / 180;
+  const cosX = Math.cos(rad);
+  const sinX = Math.sin(rad);
+  const px = cx + cosX * R;
+  const py = cy - sinX * R;
+
+  const arcR = 28;
+  const arcEndX = cx + Math.cos(rad) * arcR;
+  const arcEndY = cy - Math.sin(rad) * arcR;
+  const largeArc = angleDeg > 180 ? 1 : 0;
+  const angleArcPath = angleDeg > 2 && angleDeg < 358
+    ? `M ${cx + arcR} ${cy} A ${arcR} ${arcR} 0 ${largeArc} 0 ${arcEndX.toFixed(1)} ${arcEndY.toFixed(1)}`
+    : "";
+
+  const card = (
+    <figure
+      data-testid="integral-ai-unit-circle-diagram"
+      className="my-3 rounded-2xl border border-border/80 bg-card/95 p-3 shadow-sm"
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <figcaption className="text-xs font-semibold text-foreground">
+          {lang === "si" ? diagram.title_si : diagram.title_en}
+        </figcaption>
+        <button
+          type="button"
+          onClick={() => setExpanded((e) => !e)}
+          className="rounded-lg border border-border bg-background/80 p-1 text-muted-foreground hover:text-foreground"
+          aria-label={expanded ? "Minimize diagram" : "Enlarge diagram"}
+        >
+          {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+
+      <svg
+        viewBox="0 0 420 310"
+        className="h-auto w-full rounded-xl border border-border/60 bg-background/85"
+        role="img"
+        aria-label={diagram.textEquivalent}
+      >
+        {/* Subtle coordinate grid */}
+        <line x1="42" y1={cy} x2="378" y2={cy} stroke="currentColor" opacity="0.45" strokeWidth="1.4" />
+        <line x1={cx} y1="22" x2={cx} y2="288" stroke="currentColor" opacity="0.45" strokeWidth="1.4" />
+        <text x="366" y={cy - 8} fill="currentColor" fontSize="11.5" fontWeight="700">x</text>
+        <text x={cx + 8} y="32" fill="currentColor" fontSize="11.5" fontWeight="700">y</text>
+
+        {/* Unit Circle (r = 1) */}
+        <circle cx={cx} cy={cy} r={R} fill="none" stroke="#0284c7" strokeWidth="2.4" />
+
+        {/* Shaded right-angled triangle O -> (cos x, 0) -> P(cos x, sin x) */}
+        <polygon
+          points={`${cx},${cy} ${px.toFixed(1)},${cy} ${px.toFixed(1)},${py.toFixed(1)}`}
+          fill="#0284c7"
+          fillOpacity="0.14"
+        />
+
+        {/* Horizontal leg: cos x */}
+        <line x1={cx} y1={cy} x2={px} y2={cy} stroke="#0284c7" strokeWidth="2.8" />
+        {/* Vertical leg: sin x */}
+        <line x1={px} y1={cy} x2={px} y2={py} stroke="#d97706" strokeWidth="2.8" />
+        {/* Hypotenuse (radius = 1) */}
+        <line x1={cx} y1={cy} x2={px} y2={py} stroke="#10b981" strokeWidth="2.8" />
+
+        {/* Right-angle marker at foot (cos x, 0) */}
+        {Math.abs(cosX) > 0.15 && Math.abs(sinX) > 0.15 && (
+          <path
+            d={`M ${(px - Math.sign(cosX) * 9).toFixed(1)} ${cy} L ${(px - Math.sign(cosX) * 9).toFixed(1)} ${(cy - Math.sign(sinX) * 9).toFixed(1)} L ${px.toFixed(1)} ${(cy - Math.sign(sinX) * 9).toFixed(1)}`}
+            fill="none"
+            stroke="currentColor"
+            opacity="0.65"
+            strokeWidth="1.3"
+          />
+        )}
+
+        {/* Angle arc x */}
+        {angleArcPath && <path d={angleArcPath} fill="none" stroke="#d97706" strokeWidth="2" />}
+        <text x={cx + 32} y={cy - 10} fill="#d97706" fontSize="11.5" fontWeight="700">
+          x = {angleDeg}°
+        </text>
+
+        {/* Axis tick labels ±1 */}
+        <text x={cx + R + 6} y={cy + 14} fill="currentColor" opacity="0.7" fontSize="10.5" fontFamily="monospace">(1, 0)</text>
+        <text x={cx - R - 34} y={cy + 14} fill="currentColor" opacity="0.7" fontSize="10.5" fontFamily="monospace">(-1, 0)</text>
+        <text x={cx + 6} y={cy - R - 6} fill="currentColor" opacity="0.7" fontSize="10.5" fontFamily="monospace">(0, 1)</text>
+        <text x={cx + 6} y={cy + R + 14} fill="currentColor" opacity="0.7" fontSize="10.5" fontFamily="monospace">(0, -1)</text>
+
+        {/* Leg & Radius labels */}
+        <text x={(cx + px) / 2 - 14} y={cy + (sinX >= 0 ? 16 : -8)} fill="#0284c7" fontSize="11.5" fontWeight="700">
+          cos x
+        </text>
+        <text x={px + (cosX >= 0 ? 7 : -34)} y={(cy + py) / 2 + 4} fill="#d97706" fontSize="11.5" fontWeight="700">
+          sin x
+        </text>
+        <text x={(cx + px) / 2 - 12} y={(cy + py) / 2 - 8} fill="#10b981" fontSize="11.5" fontWeight="700">
+          r = 1
+        </text>
+
+        {/* Origin O and Point P(cos x, sin x) */}
+        <circle cx={cx} cy={cy} r="3.5" fill="currentColor" />
+        <text x={cx - 14} y={cy + 15} fill="currentColor" fontSize="11" fontWeight="700">O</text>
+        <circle cx={px} cy={py} r="5.5" fill="#d97706" stroke="var(--background)" strokeWidth="1.6" />
+        <text x={px + (cosX >= 0 ? 8 : -78)} y={py + (sinX >= 0 ? -8 : 16)} fill="currentColor" fontSize="11.5" fontWeight="700">
+          P(cos x, sin x)
+        </text>
+      </svg>
+
+      {/* Interactive angle explorer slider */}
+      <div className="mt-2.5 flex flex-wrap items-center gap-3 rounded-xl border border-border/70 bg-secondary/25 px-3 py-2 text-[11px]">
+        <label className="flex flex-1 items-center gap-2 font-semibold">
+          <span>{w("Angle x:", "කෝණය x:")}</span>
+          <input
+            type="range"
+            min={0}
+            max={360}
+            step={1}
+            value={angleDeg}
+            onChange={(e) => setAngleDeg(Number(e.target.value))}
+            className="flex-1 accent-primary"
+            aria-label="Unit circle angle"
+          />
+          <span className="w-10 text-right font-mono">{angleDeg}°</span>
+        </label>
+        <div className="flex flex-wrap gap-1.5 font-mono">
+          <span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-sky-700 dark:text-sky-300">
+            cos x = {cosX.toFixed(3)}
+          </span>
+          <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-800 dark:text-amber-300">
+            sin x = {sinX.toFixed(3)}
+          </span>
+          <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
+            sin²x + cos²x = {(sinX * sinX + cosX * cosX).toFixed(3)}
+          </span>
+        </div>
+      </div>
+    </figure>
+  );
+
+  if (expanded) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => setExpanded(false)}>
+        <div className="w-full max-w-3xl" onClick={(e) => e.stopPropagation()}>{card}</div>
+      </div>
+    );
+  }
+  return card;
+}
+
 export function TutorDiagram({ diagram }: { diagram: TutorDiagramData }) {
   const w = useWords();
   const uid = useId().replace(/:/g, "");
@@ -203,6 +358,10 @@ export function TutorDiagram({ diagram }: { diagram: TutorDiagramData }) {
 
   if (diagram.kind === "vertical_circle_diagram") {
     return <VerticalCircleSvg diagram={diagram} />;
+  }
+
+  if (diagram.kind === "unit_circle_diagram") {
+    return <UnitCircleSvg diagram={diagram} />;
   }
 
   if (diagram.kind === "velocity-time") {
