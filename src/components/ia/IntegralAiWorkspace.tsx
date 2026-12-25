@@ -490,6 +490,7 @@ export function IntegralAiWorkspace({
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [copiedMode, setCopiedMode] = useState<"formatted" | "plain" | "latex" | null>(null);
   const [copyMenuTurnId, setCopyMenuTurnId] = useState<number | null>(null);
+  const [expandedDiagTurnId, setExpandedDiagTurnId] = useState<number | null>(null);
   const [reportTurnId, setReportTurnId] = useState<number | null>(null);
   const [reportReason, setReportReason] = useState("");
   const [reportNotice, setReportNotice] = useState("");
@@ -1979,6 +1980,116 @@ export function IntegralAiWorkspace({
                             ))}
                           </div>
                         )}
+
+                        {turn.diagnostics && (() => {
+                          const d = turn.diagnostics;
+                          const shortModel = d.actual_model_id.includes("gpt-oss-120b")
+                            ? "GPT-OSS 120B"
+                            : d.actual_model_id.includes("gpt-oss-20b")
+                              ? "GPT-OSS 20B"
+                              : d.actual_model_id.includes("qwen3.8-27b")
+                                ? "Qwen 3.8 27B"
+                                : d.actual_model_id.includes("qwen3:4b")
+                                  ? "Qwen3 4B"
+                                  : d.actual_model_id.includes("gemma3")
+                                    ? "Gemma 3 4B"
+                                    : d.actual_model_id;
+                          const shortProvider =
+                            d.actual_provider === "groq_free"
+                              ? "Groq Free"
+                              : d.actual_provider === "ollama_local"
+                                ? "Local"
+                                : d.actual_provider === "openrouter_free"
+                                  ? "OpenRouter Free"
+                                  : d.actual_provider_label;
+                          const secs = d.latency_ms > 0 ? `${(d.latency_ms / 1000).toFixed(1)}s` : "";
+                          const isOpen = expandedDiagTurnId === turn.id;
+                          const pipelineLabel =
+                            d.translation_pipeline === "direct_native"
+                              ? "Direct Native Sinhala (No NMT)"
+                              : d.translation_pipeline === "two_stage_madlad_nmt"
+                                ? "Two-Stage Local MADLAD-400 NMT"
+                                : d.translation_pipeline === "two_stage_gemma"
+                                  ? "Two-Stage Local Gemma3"
+                                  : d.translation_pipeline === "direct_local_multilingual"
+                                    ? "Direct Local Multilingual"
+                                    : "None (Direct English)";
+                          return (
+                            <div className="mt-2">
+                              <button
+                                type="button"
+                                data-testid="integral-ai-diagnostic-pill"
+                                onClick={() => setExpandedDiagTurnId((cur) => (cur === turn.id ? null : turn.id))}
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                  d.actual_provider === "groq_free"
+                                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
+                                    : "border-border bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                }`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${d.actual_provider === "groq_free" ? "bg-emerald-500" : "bg-amber-500"}`} />
+                                <span>
+                                  {shortModel} · {shortProvider}
+                                  {secs ? ` · ${secs}` : ""}
+                                </span>
+                                {d.fallback_reason && d.actual_provider === "ollama_local" && (
+                                  <span className="text-[10px] text-amber-700 dark:text-amber-300">
+                                    (fallback)
+                                  </span>
+                                )}
+                                <ChevronDown className={`h-3 w-3 transition-transform ${isOpen ? "rotate-180" : ""}`} />
+                              </button>
+                              {isOpen && (
+                                <div
+                                  data-testid="integral-ai-diagnostic-details"
+                                  className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl border border-border/80 bg-secondary/40 px-3 py-2 text-[11px] text-muted-foreground sm:grid-cols-3"
+                                >
+                                  <div>
+                                    <span className="block text-[10px]">Actual Provider</span>
+                                    <strong className="text-foreground">{d.actual_provider_label} ({d.actual_provider})</strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">Actual Model ID</span>
+                                    <strong className="break-all font-mono text-[10.5px] text-foreground">{d.actual_model_id}</strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">Latency / TTFT</span>
+                                    <strong className="text-foreground">{(d.latency_ms / 1000).toFixed(2)}s / {d.ttft_ms} ms</strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">Tokens (In / Out)</span>
+                                    <strong className="text-foreground">{d.input_tokens} / {d.output_tokens}</strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">Translation Pipeline</span>
+                                    <strong className="text-foreground">{pipelineLabel}</strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">SymPy Verification</span>
+                                    <strong className="text-foreground">{d.verification_status}</strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">Auto Continuations</span>
+                                    <strong className="text-foreground">{d.continuation_segments}</strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">Fallback / Route Reason</span>
+                                    <strong className="break-all text-foreground">{d.fallback_reason || d.route_reason || "direct"}</strong>
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px]">Free Quota Remaining</span>
+                                    <strong className="text-foreground">
+                                      {d.free_quota_remaining
+                                        ? `${d.free_quota_remaining.remaining_requests ?? "?"}/${d.free_quota_remaining.limit_requests ?? "?"} req · ${d.free_quota_remaining.remaining_tokens ?? "?"} TPM`
+                                        : d.actual_provider === "ollama_local"
+                                          ? "Local unlimited ($0.00)"
+                                          : "N/A ($0.00)"}
+                                    </strong>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {/* Subtle Response Action Bar (visible on hover/focus and accessible on touch) */}
                         <div className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground opacity-90 transition sm:opacity-60 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">

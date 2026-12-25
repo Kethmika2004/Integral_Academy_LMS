@@ -228,6 +228,27 @@ export function AdminTutorDesk({
     corrected: string;
     language: string;
   } | null>(null);
+  const [connTesting, setConnTesting] = useState(false);
+  const [connResult, setConnResult] = useState<{
+    groq: { configured: boolean; reachable: boolean; http_status: number; latency_ms: number; active_models: number; selected_model: string; error: string };
+    ollama: { reachable: boolean; models_count: number };
+    sympy: { ok: boolean; version: string };
+  } | null>(null);
+  const [sinhalaTesting, setSinhalaTesting] = useState(false);
+  const [sinhalaTestResult, setSinhalaTestResult] = useState<{
+    provider_mode: string;
+    model_used: string;
+    latency_ms: number;
+    ttft_ms: number;
+    content: string;
+    diagnostics?: {
+      actual_provider?: string;
+      actual_model_id?: string;
+      translation_pipeline?: string;
+      fallback_reason?: string;
+      verification_status?: string;
+    } | null;
+  } | null>(null);
 
   const refreshAll = (msg?: string) => {
     if (msg) setNotice(msg);
@@ -357,7 +378,10 @@ export function AdminTutorDesk({
                 ${dash.metrics.total_cost_usd.toFixed(2)} / ${dash.config.spending_cap_usd.toFixed(2)}
               </div>
               <div className="mt-0.5 text-[11px] text-muted-foreground">
-                Cloud AI: {dash.config.cloud_enabled ? "Enabled" : "Disabled ($0.00 local)"}
+                Paid Cloud AI: Disabled ($0.00 Cap) · Free External AI:{" "}
+                {dash.providerDashboard?.free_external_enabled
+                  ? `Enabled (${dash.providerDashboard.provider_mode})`
+                  : "Disabled (local_only)"}
               </div>
             </div>
           </div>
@@ -413,12 +437,16 @@ export function AdminTutorDesk({
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-2xl border border-border bg-background/80 p-3.5">
-                <div className="text-[11px] text-muted-foreground">Active Mode & Local Stack</div>
-                <div className="mt-1 text-base font-bold text-foreground">{pd.provider_mode}</div>
+              <div className="rounded-2xl border border-border bg-background/80 p-3.5" data-testid="admin-effective-config-card">
+                <div className="text-[11px] text-muted-foreground">Effective Mode & Source</div>
+                <div className="mt-1 text-base font-bold text-foreground">{pd.effective_config?.provider_mode || pd.provider_mode}</div>
                 <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  Ollama: {dash.ollama.reachable ? `${dash.ollama.models.length} models` : "Offline"} · NMT:{" "}
-                  {dash.nmtStatus?.available ? "MADLAD-400 INT8" : "Not installed"}
+                  Source: <strong className="text-foreground">{pd.effective_config?.config_source || "database"}</strong>
+                  {pd.effective_config?.db_provider_mode ? ` (DB: ${pd.effective_config.db_provider_mode})` : ""}
+                  {pd.effective_config?.env_provider_mode ? ` · Env: ${pd.effective_config.env_provider_mode}` : ""}
+                </div>
+                <div className="mt-0.5 text-[10px] text-muted-foreground">
+                  Paid Cloud: Disabled ($0.00) · Free External: {pd.free_external_enabled ? "Enabled" : "Disabled"}
                 </div>
               </div>
               <div className="rounded-2xl border border-border bg-background/80 p-3.5">
@@ -427,7 +455,7 @@ export function AdminTutorDesk({
                   {pd.total_daily_requests} total ({pd.total_external_daily_requests} external)
                 </div>
                 <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  Student Cap: {pd.student_free_daily_limit}/day · {pd.student_free_minute_limit}/min
+                  Ollama: {dash.ollama.reachable ? `${dash.ollama.models.length} models` : "Offline"} · Student Cap: {pd.student_free_daily_limit}/day
                 </div>
               </div>
               <div className="rounded-2xl border border-border bg-background/80 p-3.5">
@@ -468,12 +496,29 @@ export function AdminTutorDesk({
                       </span>
                     </div>
                     <div className="font-mono text-[11px] text-primary">{p.active_model}</div>
+                    <div className="flex flex-wrap gap-1 text-[10px]">
+                      <span className={`rounded-md border px-1.5 py-0.5 font-medium ${p.provider_available ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "border-border text-muted-foreground"}`}>
+                        Available: {p.provider_available ? "Yes" : "No"}
+                      </span>
+                      <span className={`rounded-md border px-1.5 py-0.5 font-medium ${p.provider_enabled ? "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300" : "border-border text-muted-foreground"}`}>
+                        Enabled: {p.provider_enabled ? "Yes" : "No"}
+                      </span>
+                      <span className={`rounded-md border px-1.5 py-0.5 font-medium ${p.provider_selected ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-muted-foreground"}`}>
+                        Selected: {p.provider_selected ? "Yes" : "No"}
+                      </span>
+                      <span className={`rounded-md border px-1.5 py-0.5 font-medium ${p.provider_actually_used_today ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "border-border text-muted-foreground"}`}>
+                        Used Today: {p.provider_actually_used_today ? `${p.daily_requests} req` : "None"}
+                      </span>
+                      <span className={`rounded-md border px-1.5 py-0.5 font-medium ${p.quota_status === "daily_quota_exhausted" || p.quota_status === "rate_limited_backoff" ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300" : "border-border text-muted-foreground"}`}>
+                        Quota: {p.quota_status || "ok"}
+                      </span>
+                    </div>
                     <div className="flex flex-wrap gap-1.5 text-[10px]">
                       <span className="rounded-md border border-border px-1.5 py-0.5">
                         Key: {p.requires_api_key ? (p.configured ? `${p.env_var} set (hidden)` : `${p.env_var} not set`) : "Not required"}
                       </span>
                       <span className="rounded-md border border-border px-1.5 py-0.5">
-                        Under-18: {p.allow_under_18 ? "Allowed (consented)" : "Blocked (18+ eval only)"}
+                        Under-18: {p.allow_under_18 ? "Allowed (consented)" : "Blocked (18+ / owner only)"}
                       </span>
                       <span className="rounded-md border border-border px-1.5 py-0.5">
                         Card: {p.requires_payment_method ? "Required" : "None"}
@@ -482,6 +527,11 @@ export function AdminTutorDesk({
                         Training: {p.trains_on_data ? "May train (free tier)" : "No training"}
                       </span>
                     </div>
+                    {p.privacy_policy_status && (
+                      <div className="text-[10px] font-medium text-muted-foreground">
+                        Privacy policy: {p.privacy_policy_status}
+                      </div>
+                    )}
                     <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] text-muted-foreground">
                       <div>
                         <span className="block text-[10px]">Today Used</span>
@@ -542,17 +592,23 @@ export function AdminTutorDesk({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="text-xs font-medium">
                   Provider Mode
-                  <select name="provider_mode" defaultValue={pd.provider_mode} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs">
-                    <option value="local_only">Local Only (100% Offline)</option>
-                    <option value="auto_free_hybrid">Automatic Free Hybrid ($0.00)</option>
-                    <option value="free_cloud">Free Cloud First ($0.00 + Local Fallback)</option>
+                  <select
+                    key={`pm-${pd.provider_mode}`}
+                    name="provider_mode"
+                    data-testid="admin-provider-mode-select"
+                    defaultValue={pd.provider_mode}
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs"
+                  >
+                    <option value="auto_free_hybrid">Automatic Free Hybrid (Recommended for eligible testing)</option>
+                    <option value="local_only">Local AI Only</option>
+                    <option value="free_cloud">Groq Free Evaluation (Eligible adults only)</option>
                   </select>
                 </label>
                 <label className="text-xs font-medium">
                   Preferred Sinhala Provider
-                  <select name="preferred_sinhala_provider" defaultValue={pd.preferred_sinhala_provider} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs">
+                  <select key={`ps-${pd.preferred_sinhala_provider}`} name="preferred_sinhala_provider" defaultValue={pd.preferred_sinhala_provider} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs">
                     <option value="auto">Auto (Best Available Free Multilingual)</option>
-                    <option value="groq_free">GroqCloud Free (gpt-oss-120b)</option>
+                    <option value="groq_free">GroqCloud Free (openai/gpt-oss-120b)</option>
                     <option value="openrouter_free">OpenRouter (:free strict)</option>
                     <option value="cloudflare_free">Cloudflare Workers AI Free</option>
                     <option value="ollama_local">Local Ollama + MADLAD-400 INT8</option>
@@ -560,10 +616,10 @@ export function AdminTutorDesk({
                 </label>
                 <label className="text-xs font-medium">
                   Preferred English Provider
-                  <select name="preferred_english_provider" defaultValue={pd.preferred_english_provider} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs">
+                  <select key={`pe-${pd.preferred_english_provider}`} name="preferred_english_provider" defaultValue={pd.preferred_english_provider} className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs">
+                    <option value="groq_free">GroqCloud Free (openai/gpt-oss-120b)</option>
                     <option value="ollama_local">Local Ollama (Qwen3 4B + SymPy)</option>
                     <option value="auto">Auto (Hybrid)</option>
-                    <option value="groq_free">GroqCloud Free</option>
                     <option value="openrouter_free">OpenRouter (:free strict)</option>
                     <option value="cloudflare_free">Cloudflare Workers AI Free</option>
                   </select>
@@ -610,13 +666,115 @@ export function AdminTutorDesk({
               </div>
 
               <label className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/5 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
-                <input type="checkbox" name="emergency_external_disabled" defaultChecked={pd.emergency_external_disabled} />
-                <span>Emergency External Provider Disable Switch (forces 100% Local Only immediately)</span>
+                <input key={`em-${pd.emergency_external_disabled}`} type="checkbox" name="emergency_external_disabled" defaultChecked={pd.emergency_external_disabled} />
+                <span>Emergency External AI Disable (forces 100% Local Only immediately)</span>
               </label>
 
-              <button type="submit" className="rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-xs hover:opacity-95">
-                {w("Save Zero-Cost Provider Policy", "ශූන්‍ය වියදම් සැපයුම්කරු සැකසුම් සුරකින්න")}
-              </button>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  data-testid="admin-provider-save-btn"
+                  className="rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-xs hover:opacity-95"
+                >
+                  {w("Save Changes", "වෙනස්කම් සුරකින්න")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="admin-provider-test-conn-btn"
+                  disabled={connTesting}
+                  onClick={async () => {
+                    setConnTesting(true);
+                    try {
+                      const res = await call<NonNullable<typeof connResult>>("admin-ai-provider-test-connection", {});
+                      setConnResult(res);
+                      refreshAll("Live provider connectivity checked ($0.00).");
+                    } catch (err) {
+                      setNotice(`Connection test failed: ${err instanceof Error ? err.message : "error"}`);
+                    } finally {
+                      setConnTesting(false);
+                    }
+                  }}
+                  className="rounded-xl border border-border bg-background px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+                >
+                  {connTesting ? "Testing..." : w("Test Connection", "සම්බන්ධතාව පරීක්ෂා කරන්න")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="admin-provider-test-sinhala-btn"
+                  disabled={sinhalaTesting}
+                  onClick={async () => {
+                    setSinhalaTesting(true);
+                    try {
+                      const res = await call<{ turn: NonNullable<typeof sinhalaTestResult> }>("admin-ai-provider-test-sinhala", {});
+                      setSinhalaTestResult(res.turn);
+                      refreshAll(`Sinhala test completed via ${res.turn.model_used} (${res.turn.latency_ms} ms).`);
+                    } catch (err) {
+                      setNotice(`Sinhala test failed: ${err instanceof Error ? err.message : "error"}`);
+                    } finally {
+                      setSinhalaTesting(false);
+                    }
+                  }}
+                  className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-500/15 disabled:opacity-50 dark:text-sky-200"
+                >
+                  {sinhalaTesting ? "Generating Sinhala..." : w("Test Sinhala Response", "සිංහල පිළිතුර පරීක්ෂා කරන්න")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="admin-provider-restore-btn"
+                  onClick={async () => {
+                    await call("admin-ai-provider-config-save", {
+                      provider_mode: "auto_free_hybrid",
+                      preferred_sinhala_provider: "groq_free",
+                      preferred_english_provider: "groq_free",
+                      student_free_daily_limit: 20,
+                      student_free_minute_limit: 6,
+                      global_free_daily_cap: 85,
+                      max_prompt_chars: 2400,
+                      max_tokens: 3200,
+                      emergency_external_disabled: false,
+                      allowed_external_categories: ["general_math", "sinhala_explanation", "singlish_explanation", "advanced_reasoning"],
+                    });
+                    refreshAll("Restored recommended Automatic Free Hybrid defaults ($0.00 cap).");
+                  }}
+                  className="rounded-xl border border-border bg-background px-3.5 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  {w("Restore Defaults", "පෙරනිමි ප්‍රතිසාධනය")}
+                </button>
+              </div>
+
+              {connResult && (
+                <div data-testid="admin-provider-conn-result" className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs">
+                  <div className="font-bold text-foreground">Live Connection Check Result ($0.00)</div>
+                  <div className="mt-1 flex flex-wrap gap-3 text-[11px]">
+                    <span>
+                      <strong>GroqCloud Free:</strong>{" "}
+                      {connResult.groq.reachable
+                        ? `Reachable (${connResult.groq.latency_ms} ms · ${connResult.groq.active_models} active models · ${connResult.groq.selected_model})`
+                        : `Unavailable (${connResult.groq.error || "not configured"})`}
+                    </span>
+                    <span>
+                      <strong>Ollama Local:</strong> {connResult.ollama.reachable ? `Online (${connResult.ollama.models_count} models)` : "Offline"}
+                    </span>
+                    <span>
+                      <strong>SymPy Engine:</strong> {connResult.sympy.ok ? `Ready (v${connResult.sympy.version})` : "Offline"}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {sinhalaTestResult && (
+                <div data-testid="admin-provider-sinhala-result" className="space-y-1.5 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-foreground">Live Sinhala Diagnostic Test Result</strong>
+                    <span className="rounded-full bg-primary/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-primary">
+                      {sinhalaTestResult.model_used} · {(sinhalaTestResult.latency_ms / 1000).toFixed(2)}s · pipeline: {sinhalaTestResult.diagnostics?.translation_pipeline || "direct"}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-border/70 bg-background/80 p-2.5 text-xs">
+                    <RichTex text={sinhalaTestResult.content} />
+                  </div>
+                </div>
+              )}
             </form>
 
             <div className="rounded-2xl border border-border bg-background/80 p-4">

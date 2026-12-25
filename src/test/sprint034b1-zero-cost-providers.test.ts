@@ -270,6 +270,13 @@ describe("Sprint 03.4B.1 — Zero-Cost ($0.00) Free Providers, Privacy Router, Q
   it("persists v27 provider usage, student consent, owner zero-cost policy, RBAC, and backup/restore coverage", async () => {
     await migrate();
     const sql = database();
+    const [origCfg] = await sql`
+      select provider_mode, preferred_sinhala_provider, preferred_english_provider,
+             student_free_daily_limit, student_free_minute_limit, global_free_daily_cap,
+             max_prompt_chars, max_tokens, emergency_external_disabled, allowed_external_categories,
+             updated_by, updated_at
+      from tutor_config where id = true
+    `;
     try {
       const pw = await passwordHash("ProviderTest#2026");
       const [owner] = await sql`
@@ -338,9 +345,6 @@ describe("Sprint 03.4B.1 — Zero-Cost ($0.00) Free Providers, Privacy Router, Q
       expect(dash.monetary_expenditure_usd).toBe(0);
       expect(dash.total_daily_requests).toBeGreaterThanOrEqual(1);
 
-      // Reset mode back to local_only so default preview stays strictly local
-      await integralAiAction(sql, "admin-ai-provider-config-save", { provider_mode: "local_only" }, owner, {});
-
       // Verify v27 tables included in backup
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ia-v27-bkp-"));
       try {
@@ -352,6 +356,26 @@ describe("Sprint 03.4B.1 — Zero-Cost ($0.00) Free Providers, Privacy Router, Q
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     } finally {
+      // Restore exact pre-test administrator tutor_config so automated tests NEVER clobber live owner settings!
+      if (origCfg) {
+        await sql`
+          update tutor_config set
+            provider_mode = ${origCfg["provider_mode"]},
+            preferred_sinhala_provider = ${origCfg["preferred_sinhala_provider"]},
+            preferred_english_provider = ${origCfg["preferred_english_provider"]},
+            student_free_daily_limit = ${origCfg["student_free_daily_limit"]},
+            student_free_minute_limit = ${origCfg["student_free_minute_limit"]},
+            global_free_daily_cap = ${origCfg["global_free_daily_cap"]},
+            max_prompt_chars = ${origCfg["max_prompt_chars"]},
+            max_tokens = ${origCfg["max_tokens"]},
+            emergency_external_disabled = ${origCfg["emergency_external_disabled"]},
+            allowed_external_categories = ${JSON.stringify(origCfg["allowed_external_categories"])}::jsonb,
+            updated_by = ${origCfg["updated_by"]},
+            updated_at = ${origCfg["updated_at"]}
+          where id = true
+        `;
+      }
+      await sql`delete from ai_provider_event where route_reason = 'unit_test'`;
       await sql.end();
     }
   });

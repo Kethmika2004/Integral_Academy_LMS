@@ -1188,6 +1188,32 @@ export type TutorVerification = {
   [key: string]: unknown;
 };
 
+export type TutorTurnDiagnostics = {
+  actual_provider: string;
+  actual_provider_label: string;
+  actual_model_id: string;
+  selected_route_target: string;
+  route_reason: string;
+  fallback_reason: string;
+  translation_pipeline: string;
+  verification_status: string;
+  continuation_segments: number;
+  latency_ms: number;
+  ttft_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  tokens_per_sec: number;
+  done_reason: string;
+  monetary_cost_usd: number;
+  free_quota_remaining: {
+    remaining_requests: number | null;
+    limit_requests: number | null;
+    remaining_tokens: number | null;
+    limit_tokens: number | null;
+    reset_requests: string | null;
+  } | null;
+};
+
 export type TutorTurn = {
   id: number;
   role: "student" | "tutor";
@@ -1218,6 +1244,7 @@ export type TutorTurn = {
   incomplete_reasons?: string[];
   unavailable?: boolean;
   original_prompt?: string;
+  diagnostics?: TutorTurnDiagnostics | null;
   created: string;
 };
 
@@ -1353,7 +1380,21 @@ export type AdminAiDashboard = {
     monetary_expenditure_usd: number;
     spending_cap_usd: number;
     paid_fallback_enabled: boolean;
+    paid_cloud_enabled?: boolean;
+    free_external_enabled?: boolean;
     provider_mode: "local_only" | "free_cloud" | "auto_free_hybrid";
+    effective_config?: {
+      provider_mode: "local_only" | "free_cloud" | "auto_free_hybrid";
+      config_source: "database" | "environment" | "default";
+      db_provider_mode: string | null;
+      env_provider_mode: string | null;
+      preferred_sinhala_provider: string;
+      preferred_english_provider: string;
+      emergency_external_disabled: boolean;
+      paid_cloud_enabled: boolean;
+      free_external_enabled: boolean;
+      updated_at: string | null;
+    };
     emergency_external_disabled: boolean;
     preferred_sinhala_provider: string;
     preferred_english_provider: string;
@@ -1384,6 +1425,12 @@ export type AdminAiDashboard = {
       reset_period: string;
       active_model: string;
       connection_status: string;
+      provider_available?: boolean;
+      provider_enabled?: boolean;
+      provider_selected?: boolean;
+      provider_actually_used_today?: boolean;
+      quota_status?: string;
+      privacy_policy_status?: string;
       backoff_remaining_ms: number;
       daily_requests: number;
       daily_cap_conservative: number;
