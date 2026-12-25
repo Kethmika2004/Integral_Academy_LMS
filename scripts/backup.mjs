@@ -106,6 +106,9 @@ export const TABLE_ORDER = [
   "ai_document_chunk",
   "ai_student_memory",
   "ai_glossary",
+  "ai_teaching_example",
+  "ai_singlish_phrase",
+  "ai_language_review",
   "ai_request_log",
 ];
 

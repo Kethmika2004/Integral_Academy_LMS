@@ -1,5 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { database } from "./local.mjs";
+import {
+  DEFAULT_SINGLISH_PHRASES,
+  DEFAULT_TEACHING_EXAMPLES,
+  SINHALA_MATH_GLOSSARY_SEED,
+} from "./sinhala-math-glossary.mjs";
 export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
   if (!/^[a-z0-9_]+$/i.test(name)) throw Error("Invalid database name");
   const bootstrap = database("postgres");
@@ -1919,6 +1924,128 @@ export async function migrate(name = process.env.IA_PG_DATABASE || "integral") {
           WHERE title_en = 'Critical Friction for Toppling Before Sliding' AND answer_key = '3/5';
         `);
         await tx`insert into academy_migration(version) values(25)`;
+      }
+      if (!(await tx`select version from academy_migration where version=26`).length) {
+        await tx.unsafe(`
+          -- v26: Sprint 03.4B Advanced Sinhala, Singlish & Multilingual Mathematical Tutoring Intelligence
+          -- Preserves all existing ai_glossary rows, extends schema for 340+ Sri Lankan A/L Combined Maths terms,
+          -- adds teacher-controlled retrieval/few-shot examples, editable Singlish phrase table,
+          -- Sinhala response quality review log, and multilingual config preferences.
+
+          ALTER TABLE ai_glossary
+            ADD COLUMN IF NOT EXISTS alt_terms text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT 'pure',
+            ADD COLUMN IF NOT EXISTS chapter text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS usage_example_si text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS provenance text NOT NULL DEFAULT 'NIE G.C.E. A/L Combined Mathematics Syllabus',
+            ADD COLUMN IF NOT EXISTS review_status text NOT NULL DEFAULT 'approved'
+              CHECK(review_status IN ('approved','pending_review','rejected'));
+
+          CREATE INDEX IF NOT EXISTS ai_glossary_chapter_idx ON ai_glossary(subject, chapter, review_status);
+
+          ALTER TABLE tutor_config
+            ADD COLUMN IF NOT EXISTS sinhala_model text NOT NULL DEFAULT 'gemma3:4b',
+            ADD COLUMN IF NOT EXISTS multilingual_strategy text NOT NULL DEFAULT 'auto_best'
+              CHECK(multilingual_strategy IN ('auto_best','direct_multilingual','two_stage_translate')),
+            ADD COLUMN IF NOT EXISTS default_teaching_lang text NOT NULL DEFAULT 'auto'
+              CHECK(default_teaching_lang IN ('auto','en','si','singlish')),
+            ADD COLUMN IF NOT EXISTS response_verbosity text NOT NULL DEFAULT 'balanced'
+              CHECK(response_verbosity IN ('concise','balanced','detailed')),
+            ADD COLUMN IF NOT EXISTS preferred_notation text NOT NULL DEFAULT 'sri_lankan_al'
+              CHECK(preferred_notation IN ('sri_lankan_al','international_si','mixed_bilingual'));
+
+          -- Teacher-approved bilingual teaching examples for retrieval & few-shot prompting (NOT model weight fine-tuning)
+          CREATE TABLE IF NOT EXISTS ai_teaching_example (
+            id serial PRIMARY KEY,
+            topic text NOT NULL,
+            language text NOT NULL DEFAULT 'si' CHECK(language IN ('si','en','singlish','both')),
+            style_tag text NOT NULL DEFAULT 'conceptual_example',
+            prompt_sample text NOT NULL,
+            approved_response text NOT NULL,
+            notes text NOT NULL DEFAULT '',
+            approved boolean NOT NULL DEFAULT true,
+            created_by bigint REFERENCES account(id),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS ai_teaching_example_lookup_idx ON ai_teaching_example(approved, language, topic);
+
+          -- Editable Sri Lankan student Singlish phrases & intent mapping
+          CREATE TABLE IF NOT EXISTS ai_singlish_phrase (
+            id serial PRIMARY KEY,
+            phrase text NOT NULL UNIQUE,
+            normalized_en text NOT NULL,
+            intent_hint text NOT NULL DEFAULT 'explain_this',
+            example_si text NOT NULL DEFAULT '',
+            active boolean NOT NULL DEFAULT true,
+            updated_by bigint REFERENCES account(id),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+
+          -- Language quality review & teacher terminology correction queue
+          CREATE TABLE IF NOT EXISTS ai_language_review (
+            id serial PRIMARY KEY,
+            turn_id int REFERENCES tutor_turn(id) ON DELETE SET NULL,
+            student_prompt text NOT NULL DEFAULT '',
+            generated_response text NOT NULL DEFAULT '',
+            corrected_response text NOT NULL DEFAULT '',
+            language text NOT NULL DEFAULT 'si',
+            model_used text NOT NULL DEFAULT '',
+            issue_type text NOT NULL DEFAULT 'awkward_sinhala'
+              CHECK(issue_type IN ('awkward_sinhala','wrong_terminology','unrelated_script','repetition','math_mismatch','singlish_misunderstood','other')),
+            reported_term text NOT NULL DEFAULT '',
+            preferred_term text NOT NULL DEFAULT '',
+            quality_flags_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+            status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','reviewed','saved_as_example','dismissed')),
+            reviewer bigint REFERENCES account(id),
+            review_note text NOT NULL DEFAULT '',
+            created_at timestamptz NOT NULL DEFAULT now(),
+            reviewed_at timestamptz
+          );
+          CREATE INDEX IF NOT EXISTS ai_language_review_status_idx ON ai_language_review(status, id desc);
+        `);
+
+        // Seed 340+ Sri Lankan A/L glossary terms non-destructively (never overwrites existing teacher edits!)
+        for (const g of SINHALA_MATH_GLOSSARY_SEED) {
+          await tx`
+            insert into ai_glossary(
+              category, term_en, term_si, alt_terms, singlish_aliases, subject, chapter,
+              symbol, explanation_en, explanation_si, usage_example_si, provenance, review_status
+            )
+            values(
+              ${g.category}, ${g.term_en}, ${g.term_si}, ${g.alt_terms}, ${g.singlish_aliases},
+              ${g.subject}, ${g.chapter}, ${g.symbol}, ${g.explanation_en}, ${g.explanation_si},
+              ${g.usage_example_si}, ${g.provenance}, ${g.review_status}
+            )
+            on conflict (term_en) do update set
+              alt_terms = case when ai_glossary.alt_terms = '' then excluded.alt_terms else ai_glossary.alt_terms end,
+              subject = case when ai_glossary.subject = '' then excluded.subject else ai_glossary.subject end,
+              chapter = case when ai_glossary.chapter = '' then excluded.chapter else ai_glossary.chapter end,
+              usage_example_si = case when ai_glossary.usage_example_si = '' then excluded.usage_example_si else ai_glossary.usage_example_si end,
+              provenance = case when ai_glossary.provenance = '' then excluded.provenance else ai_glossary.provenance end
+          `;
+        }
+
+        // Seed editable Singlish phrases
+        for (const sp of DEFAULT_SINGLISH_PHRASES) {
+          await tx`
+            insert into ai_singlish_phrase(phrase, normalized_en, intent_hint, example_si)
+            values(${sp.phrase}, ${sp.normalized_en}, ${sp.intent_hint}, ${sp.example_si})
+            on conflict (phrase) do nothing
+          `;
+        }
+
+        // Seed teacher-curated bilingual retrieval examples if table is empty
+        const existingExamples = await tx`select count(*)::int as n from ai_teaching_example`;
+        if (Number(existingExamples[0]?.n || 0) === 0) {
+          for (const ex of DEFAULT_TEACHING_EXAMPLES) {
+            await tx`
+              insert into ai_teaching_example(topic, language, style_tag, prompt_sample, approved_response, notes, approved)
+              values(${ex.topic}, ${ex.language}, ${ex.style_tag}, ${ex.prompt_sample}, ${ex.approved_response}, ${ex.notes}, true)
+            `;
+          }
+        }
+
+        await tx`insert into academy_migration(version) values(26)`;
       }
     });
   } finally {
