@@ -83,8 +83,7 @@ export function normalizeMathMarkdown(raw: string): string {
   // Remove standalone decorative markdown horizontal rules
   s = s.replace(/^\s*(?:---+|___+|\*\*\*+)\s*$/gm, "");
   // Convert raw markdown headings (### Step 1: ...) into clean bold standalone lines
-  s = s.replace(/^\s*#{1,4}\s+\*\*(.+?)\*\*\s*$/gm, "\n**$1**\n");
-  s = s.replace(/^\s*#{1,4}\s+(.+?)\s*$/gm, "\n**$1**\n");
+  s = s.replace(/^\s*#{1,4}\s+(.+?)\s*$/gm, (_m, heading: string) => `\n**${heading.replace(/\*\*/g, "").trim()}**\n`);
   // Collapse 3+ consecutive newlines
   s = s.replace(/\n{3,}/g, "\n\n");
   return s;
@@ -208,7 +207,7 @@ function renderInlinePlain(segment: string, keyPrefix: string): ReactNode[] {
     if (p.startsWith("*") && p.endsWith("*") && p.length > 2) {
       return <em key={key}>{p.slice(1, -1)}</em>;
     }
-    const cleaned = p.replace(/(^|\s)\*\*(\s|$)/g, "$1$2");
+    const cleaned = p.replace(/\*\*/g, "");
     return <span key={key}>{cleaned}</span>;
   });
 }

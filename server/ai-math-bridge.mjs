@@ -220,7 +220,21 @@ export function extractMathTask(prompt) {
     };
   }
 
-  // 1c. Plain text definite integral: integrate f(x) from a to b
+  // 1c. Plain text definite integral: "integrate f(x) from a to b" OR "integral from a to b of f(x) dx"
+  const textDefIntFromOf = norm.match(/(?:integral|integrate)\s+from\s+([^\s]+)\s+to\s+([^\s,]+)\s+of\s+([^\n?!]+?)(?:\s+d([xyt])\b|[.?!\n]|$)/i);
+  if (textDefIntFromOf) {
+    const expr = sanitizeMathFragment(textDefIntFromOf[3]);
+    const v = textDefIntFromOf[4] || (/\bt\b/.test(expr) && !/\bx\b/.test(expr) ? "t" : "x");
+    if (expr) {
+      return {
+        op: "integrate",
+        expr,
+        var: v,
+        lower: sanitizeMathFragment(textDefIntFromOf[1]),
+        upper: sanitizeMathFragment(textDefIntFromOf[2]),
+      };
+    }
+  }
   const textDefInt = norm.match(/(?:integrate|integral of)\s+(.+?)\s+from\s+([^\s]+)\s+to\s+([^\s?!.,]+)/i);
   if (textDefInt) {
     const expr = sanitizeMathFragment(textDefInt[1]);
@@ -731,7 +745,7 @@ export async function computeStructuredMathTools(
         for (const fn of promptFns.slice(0, 3)) {
           curvesToPlot.push({ label: fn.label, expr: fn.expr });
         }
-      } else if (/discriminant|විවේචක|ද්විඝාත.*තාත්වික\s+මූල|quadratic.*no\s+real\s+roots/i.test(raw)) {
+      } else if (/discriminant|විවේචක|ද්විඝාත.*තාත්වික\s+මූල|වර්ගජ.*තාත්වික\s+මූල|quadratic.*no\s+real\s+roots/i.test(raw)) {
         // Show BOTH upward (a > 0) and downward (a < 0) parabolas with Δ < 0 never crossing the x-axis!
         curvesToPlot.push(
           { label: "y = x² + 1 (a > 0, Δ = -4 < 0)", expr: "x**2 + 1" },

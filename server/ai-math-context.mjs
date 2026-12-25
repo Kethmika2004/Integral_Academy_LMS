@@ -117,7 +117,7 @@ export function replaceConstantTerm(exprStr, newConst) {
 export function detectGraphRequest(prompt, teachingMode = "explain_simply") {
   const lower = String(prompt || "").toLowerCase();
   if (teachingMode === "visual_mode") return true;
-  return /\b(?:draw|plot|sketch|graph|graphing|diagram|trajectory|trajectories|visuali[sz]e|show.*graph|same graph|both functions|both trajectories|unit\s+circle)\b|ප්‍රස්තාරය|රූප සටහන|ඒකක වෘත්තය/.test(
+  return /\b(?:draw|plot|sketch|graph|graphing|diagram|trajectory|trajectories|visuali[sz]e|show.*graph|same graph|both functions|both trajectories|unit\s+circle)\b|ප්‍රස්තාර|රූප සටහන|ඒකක වෘත්තය/.test(
     lower,
   );
 }
@@ -142,10 +142,10 @@ export function detectConstantModificationIntent(prompt) {
     return { kind: "explicit_constant", value: Number(explicitMatch[1]) };
   }
   // Target extremum on x-axis: "modify only the constant term so the local minimum lies on the x-axis"
-  if (/(?:modify|change|adjust|shift)\s+(?:only\s+)?(?:the\s+)?constant(?:\s+term)?.*(?:local\s+min(?:imum)?|min(?:imum)?).*(?:x[\s-]?axis|y\s*=\s*0|touches?\s+the\s+x[\s-]?axis)/i.test(lower)) {
+  if (/(?:modify|modifying|change|changing|adjust|shift)\s+(?:only\s+)?(?:the\s+)?constant(?:\s+term)?.*(?:local\s+min(?:imum)?|min(?:imum)?).*(?:x[\s-]?axis|y\s*=\s*0|touches?\s+the\s+x[\s-]?axis)/i.test(lower)) {
     return { kind: "align_local_min_x_axis" };
   }
-  if (/(?:modify|change|adjust|shift)\s+(?:only\s+)?(?:the\s+)?constant(?:\s+term)?.*(?:local\s+max(?:imum)?|max(?:imum)?).*(?:x[\s-]?axis|y\s*=\s*0|touches?\s+the\s+x[\s-]?axis)/i.test(lower)) {
+  if (/(?:modify|modifying|change|changing|adjust|shift)\s+(?:only\s+)?(?:the\s+)?constant(?:\s+term)?.*(?:local\s+max(?:imum)?|max(?:imum)?).*(?:x[\s-]?axis|y\s*=\s*0|touches?\s+the\s+x[\s-]?axis)/i.test(lower)) {
     return { kind: "align_local_max_x_axis" };
   }
   return null;

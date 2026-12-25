@@ -27,7 +27,7 @@ export const SINGLISH_CORE_WORDS = new Set([
   "api", "oya", "oyata", "machan", "ane", "podi", "harida", "haridha", "waradida", "varadida", "waradi",
   "balanna", "pennanna", "penwanna", "adinna", "andina", "liyanna", "hithanne", "dan", "ekka",
   "udaharanayak", "udaharana", "balayak", "issarahata", "thallu", "wisi", "wenawane", "gahuwama", "niyama",
-  "katapadam", "epa", "kochchara", "hadaganna", "mulin", "karapu", "hithenne", "ekapara", "yanakota", "apiwa",
+  "katapadam", "epa", "kochchara", "hadaganna", "mulin", "karapu", "hithenne", "ekapara", "ekaparatama", "karama", "yanne", "apita", "yanakota", "apiwa",
   // Romanized math/physics terms
   "anukalanaya", "anukalana", "anukalaya", "awakanaya", "avakalana", "awakalanaya", "avakalanaya",
   "prastharaya", "prastaraya", "balaya", "garshanaya", "prawegaya", "thwaranaya", "wisthapanaya",

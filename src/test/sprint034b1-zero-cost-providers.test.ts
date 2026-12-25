@@ -109,12 +109,24 @@ describe("Sprint 03.4B.1 — Zero-Cost ($0.00) Free Providers, Privacy Router, Q
     expect(privDoc.target).toBe("ollama_local");
     expect(privDoc.externalPermitted).toBe(false);
 
-    // Consented general Sinhala question -> routes to Groq Free with local Ollama fallback
-    const okHybrid = await selectZeroCostRoute(null, {
+    // Unverified / minor student -> stays strictly local on Groq (Groq Services Agreement requires 18+)
+    const minorStudent = await selectZeroCostRoute(null, {
       cfg,
       responseLang: "si",
       sensitivity: { allowExternal: true, category: "sinhala_explanation", sensitivity: "public_general" },
       userRole: "student",
+      studentExternalConsent: true,
+      verified18Plus: false,
+    });
+    expect(minorStudent.target).toBe("ollama_local");
+    expect(minorStudent.externalPermitted).toBe(false);
+
+    // Owner benchmark OR verified 18+ consented adult general Sinhala question -> routes to Groq Free with local Ollama fallback
+    const okHybrid = await selectZeroCostRoute(null, {
+      cfg,
+      responseLang: "si",
+      sensitivity: { allowExternal: true, category: "sinhala_explanation", sensitivity: "public_general" },
+      userRole: "owner",
       studentExternalConsent: true,
     });
     expect(okHybrid.target).toBe("groq_free");
@@ -143,6 +155,7 @@ describe("Sprint 03.4B.1 — Zero-Cost ($0.00) Free Providers, Privacy Router, Q
       generateWithFreeProvider({
         providerId: "groq_free",
         messages: [{ role: "user", content: "Explain inertia" }],
+        requesterRole: "owner",
         fetchImpl: mock429,
       }),
     ).rejects.toMatchObject({ code: "RATE_LIMITED_429", retryAfterMs: 30000 });
@@ -157,7 +170,7 @@ describe("Sprint 03.4B.1 — Zero-Cost ($0.00) Free Providers, Privacy Router, Q
       cfg: { provider_mode: "auto_free_hybrid" },
       responseLang: "si",
       sensitivity: { allowExternal: true, category: "sinhala_explanation", sensitivity: "public_general" },
-      userRole: "student",
+      userRole: "owner",
       studentExternalConsent: true,
     });
     expect(fallbackRoute.target).toBe("ollama_local");
@@ -168,6 +181,7 @@ describe("Sprint 03.4B.1 — Zero-Cost ($0.00) Free Providers, Privacy Router, Q
       generateWithFreeProvider({
         providerId: "groq_free",
         messages: [{ role: "user", content: "Hello" }],
+        requesterRole: "owner",
         fetchImpl: mock401,
       }),
     ).rejects.toMatchObject({ code: "AUTH_ERROR" });
@@ -180,6 +194,8 @@ describe("Sprint 03.4B.1 — Zero-Cost ($0.00) Free Providers, Privacy Router, Q
       generateWithFreeProvider({
         providerId: "groq_free",
         messages: [{ role: "user", content: "Hello" }],
+        requesterRole: "owner",
+        maxRetries: 0,
         fetchImpl: mockNetErr,
       }),
     ).rejects.toMatchObject({ code: "NETWORK_ERROR" });

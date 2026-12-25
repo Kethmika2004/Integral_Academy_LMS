@@ -192,10 +192,10 @@ export function normalizeSinglishForMath(prompt) {
     [/\b(anatha thalaya|inclined plane eka)\b/gi, "inclined plane"],
     [/\b(lamba prathikriyawa)\b/gi, "normal reaction"],
     [/\b(unit circle ekakin|ekaka wruththayen)\b/gi, "unit circle"],
-    [/\b(issarahata thallu karana balayak thiyenawada)\b/gi, "is there a forward pushing force acting on us"],
+    [/\b(issarahata thallu karana balayak thiyenawada|issarahata force ekak enawada|apita issarahata force ekak enawada)\b/gi, "is there a forward pushing force acting on us"],
     [/\b(issarahata thallu karana)\b/gi, "pushing forward"],
-    [/\b(issarahata wisi wenawane|issarahata wisi wenawa)\b/gi, "thrown forward"],
-    [/\b(ekapara brake gahuwama|brake gahuwama)\b/gi, "when the bus brakes suddenly"],
+    [/\b(issarahata wisi wenawane|issarahata wisi wenawa|issarahata yanne ai|issarahata yanne)\b/gi, "move/thrown forward"],
+    [/\b(ekapara brake gahuwama|ekaparatama brake karama|brake gahuwama|brake karama)\b/gi, "when the bus brakes suddenly"],
     [/\b(newton ge niyama)\b/gi, "Newton's laws of motion"],
     [/\b(first principles walin)\b/gi, "from first principles"],
     [/\b(formula katapadam karanne nathuwa|katapadam karanne nathuwa)\b/gi, "without memorizing the formula"],
@@ -280,6 +280,8 @@ export async function findRelevantTeachingExamples(sql, queryText, responseLang 
 
 export function buildDirectMultilingualTeacherPrompt({
   responseLang = "si",
+  intent = "math_problem",
+  teachingMode = "explain_simply",
   educationalIntent = null,
   verifiedMath = null,
   diagram = null,
@@ -287,31 +289,57 @@ export function buildDirectMultilingualTeacherPrompt({
   verbosity = "balanced",
   hintOnly = false,
   dailyChallengeGuard = false,
+  strictNumberOnly = false,
 }) {
+  if (strictNumberOnly && !hintOnly && !dailyChallengeGuard) {
+    return [
+      "You are a precise mathematics assistant.",
+      "The student explicitly asked for ONLY the numerical answer.",
+      "Output ONLY the exact bare number and NOTHING else — no words, no sentences, no punctuation, no LaTeX delimiters, no markdown.",
+    ].join("\n");
+  }
+
   const targetDesc =
     responseLang === "si"
-      ? "Write naturally in warm, clear Sri Lankan Sinhala Unicode (සිංහල) — NEVER robotic literal translation, NEVER overly formal archaic prose, NEVER Chinese/Telugu/Tamil/Korean/Spanish words."
+      ? "Write naturally in warm, conversational Sri Lankan classroom Sinhala Unicode (සිංහල) — the way an experienced Sri Lankan A/L Combined Mathematics teacher actually speaks in class (e.g. 'හිතලා බලමු', 'ගමන් කරනවා', 'අඩු වෙනවා'). NEVER write robotic literal translations, NEVER use archaic bureaucratic prose, NEVER use Chinese/Telugu/Tamil/Korean/Spanish words."
       : responseLang === "singlish"
         ? "Write naturally in Sri Lankan Singlish (Sinhala words in Latin letters mixed naturally with English math terms — NEVER Singaporean Singlish)."
         : responseLang === "both"
           ? "Provide a clear natural Sri Lankan Sinhala explanation followed by a concise English summary."
-          : "Write in clear, encouraging English for Sri Lankan G.C.E. A/L Combined Mathematics students.";
+          : "Write in clear, rigorous, encouraging English tailored to Sri Lankan G.C.E. A/L Combined Mathematics students.";
 
   const lines = [
     "You are Integral AI, an experienced, patient, encouraging Sri Lankan G.C.E. Advanced Level Combined Mathematics teacher.",
     targetDesc,
-    "Teaching personality: Help the student genuinely understand WHY the mathematics works. Never memorize blindly, never agree automatically with a false premise, avoid repetitive summaries and unnecessary emojis, and respect requested length.",
-    "MANDATORY Official Sri Lankan A/L Terminology (always use these exact Sinhala terms):",
-    "Function = ශ්‍රිතය | Derivative = අවකලජය | Differentiation = අවකලනය | Integration = අනුකලනය | Gradient = අනුක්‍රමණය (NEVER කඳු!) | Tangent = ස්පර්ශකය (note: gradient = tan θ, distinct from angle θ!) | Quadratic equation = ද්විඝාත සමීකරණය | Discriminant = විවේචකය | Real roots = තාත්වික මූල | Force = බලය (NEVER බල්ලෙක්/බළලෙක්!) | Inertia = අවස්ථිතිය | Acceleration = ත්වරණය | Velocity = ප්‍රවේගය | Displacement = විස්ථාපනය | Distance = දුර.",
-    "Math formatting: Use ONLY `$...$` for inline math and `$$...$$` on its own line for display equations. Never wrap math in backticks or `**...**`.",
+    "Teaching personality & mathematical intelligence:",
+    "- Explain WHY each method works and HOW a student can discover the right approach or substitution independently.",
+    "- Respect Sri Lankan G.C.E. A/L Combined Mathematics syllabus techniques (never use university-only shortcuts when A/L methods are requested).",
+    "- Carefully distinguish assumptions from conclusions, check domains/units/coordinates, and present both (x, y) coordinates for stationary points.",
+    "- NEVER begin with 'Wrong' or 'වැරදි' unless the student has actually made an incorrect assertion.",
+    "- If the student DOES make a false mathematical or physical claim, politely and clearly correct it right at the start with a counterexample or clear physical reasoning.",
+    "- Avoid unnecessary emojis, decorative horizontal dashes (---), repetitive conclusions, robotic introductions, and meaningless literal translations.",
+    "- Respect length requests strictly (concise when asked to be brief, thorough when asked for full transformations).",
+    ...(responseLang !== "en"
+      ? [
+          "MANDATORY Official Sri Lankan A/L Combined Mathematics Terminology (use naturally, placing helpful English terms in parentheses where it improves clarity):",
+          "Derivative = ව්‍යුත්පන්නය | Differentiation = අවකලනය | Integration = අනුකලනය | Velocity = ප්‍රවේගය | Acceleration = ත්වරණය | Displacement = විස්ථාපනය | Distance = දුර | Force = බලය (NEVER බල්ලෙක්/බළලෙක්!) | Inertia = අවස්ථිතිය | Gradient = අනුක්‍රමණය (NEVER කඳු!) | Friction = ඝර්ෂණය | Momentum = ගම්‍යතාව | Function = ශ්‍රිතය | Tangent = ස්පර්ශකය | Quadratic equation = වර්ගජ / ද්විඝාත සමීකරණය | Discriminant = විවේචකය | Real roots = තාත්වික මූල.",
+        ]
+      : []),
+    "Math formatting: Use ONLY `$...$` for inline math and `$$...$$` on its own line for display equations. NEVER use `\\[...\\]`, `\\(...\\)`, backticks around math, or `**$...$**`.",
   ];
 
+  if (intent === "false_premise") {
+    lines.push("ANTI-SYCOPHANCY: Independently check the student's claim. Since it is mathematically FALSE, clearly state that it is false right at the start, explain why, and give a concrete counterexample (e.g. $f(x) = |x|$ at $x = 0$).");
+  }
+  if (teachingMode && TEACHING_MODES[teachingMode]) {
+    lines.push(`Teaching focus (${TEACHING_MODES[teachingMode].label_en}): ${TEACHING_MODES[teachingMode].instruction}`);
+  }
   if (hintOnly || dailyChallengeGuard) {
     lines.push("STRICT ACADEMIC INTEGRITY MODE: Do NOT reveal or confirm the final numerical/symbolic answer. Give conceptual hints only.");
   }
   if (educationalIntent?.misconception) {
     const m = educationalIntent.misconception;
-    lines.push(`ANTI-SYCOPHANCY: The student's premise is ${m.verdict}. Politely correct it right at the start using this fact: ${responseLang === "si" ? m.fact_si : m.fact_en}`);
+    lines.push(`MISCONCEPTION CHECK: The student asked/suggested a common misconception (${m.verdict}). Address it clearly and respectfully using this accurate fact: ${responseLang === "si" ? m.fact_si : m.fact_en}`);
   }
   if (educationalIntent?.styleFlags?.noFormula) {
     lines.push("STYLE: Student asked for NO FORMULAS — explain purely through intuition and relatable everyday examples.");
@@ -320,21 +348,42 @@ export function buildDirectMultilingualTeacherPrompt({
     lines.push("STYLE: Keep the explanation concise and focused while preserving all exact coordinates/answers.");
   }
   if (diagram && !hintOnly) {
-    lines.push(`INTERACTIVE DIAGRAM ATTACHED ("${diagram.title_si || diagram.title_en}"): An accurate mathematical graph/diagram is ALREADY displayed below your answer. Never say you cannot draw graphs and never output ASCII art — refer to the diagram below naturally.`);
+    lines.push(`INTERACTIVE DIAGRAM ATTACHED ("${diagram.title_si || diagram.title_en}"): An accurate mathematical graph/diagram is ALREADY rendered below your answer. Never say you cannot draw graphs and never output ASCII art — refer naturally to the interactive graph below.`);
   }
   if (verifiedMath?.ok && !hintOnly && !dailyChallengeGuard) {
     lines.push(`VERIFIED EXACT MATH (SymPy ground truth — NEVER contradict): result = $${verifiedMath.result_latex || verifiedMath.result_str}$ (${verifiedMath.result_str}).`);
+    if (verifiedMath.derivative_str) {
+      lines.push(`Verified f'(x) = $${verifiedMath.derivative_latex || verifiedMath.derivative_str}$`);
+    }
+    if (verifiedMath.second_derivative_str) {
+      lines.push(`Verified f''(x) = $${verifiedMath.second_derivative_latex || verifiedMath.second_derivative_str}$`);
+    }
+    if (verifiedMath.factored_str && verifiedMath.factored_str !== verifiedMath.expr_str) {
+      lines.push(`Verified factorization = $${verifiedMath.factored_latex || verifiedMath.factored_str}$`);
+    }
     if (Array.isArray(verifiedMath.stationary_points) && verifiedMath.stationary_points.length > 0) {
       lines.push(
-        "Verified stationary points (include BOTH x and y coordinates): " +
+        "Verified stationary points (ALWAYS include BOTH x and y coordinates): " +
           verifiedMath.stationary_points.map((p) => `(${p.x_str}, ${p.y_str}) [${p.kind}]`).join("; "),
       );
     }
+    if (verifiedMath.op === "function_modification") {
+      lines.push(
+        `Original function: ${verifiedMath.original_function?.label || verifiedMath.original_function?.expr}`,
+        `Modified function: ${verifiedMath.modified_function?.label} (new constant = ${verifiedMath.new_constant}, vertical shift = ${verifiedMath.vertical_shift})`,
+        verifiedMath.factored_latex ? `Factored modified function: $${verifiedMath.factored_latex}$` : "",
+      );
+    }
+    if (verifiedMath.op === "false_premise_evaluation" && Array.isArray(verifiedMath.false_claims)) {
+      for (const fc of verifiedMath.false_claims) {
+        lines.push(`Verified FALSE claim: "${fc.claim}" -> counterexample ${fc.counterexample_label} (${fc.reason})`);
+      }
+    }
   }
-  if (Array.isArray(glossaryTerms) && glossaryTerms.length > 0) {
+  if (responseLang !== "en" && Array.isArray(glossaryTerms) && glossaryTerms.length > 0) {
     lines.push("Additional syllabus terms: " + glossaryTerms.slice(0, 8).map((g) => `${g.term_en}=${g.term_si}`).join(", "));
   }
-  return lines.join("\n");
+  return lines.filter(Boolean).join("\n");
 }
 
 export function buildIntegralAiSystemPrompt({
