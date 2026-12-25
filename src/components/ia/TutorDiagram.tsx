@@ -19,18 +19,22 @@ function VerticalCircleSvg({ diagram }: { diagram: Extract<TutorDiagramData, { k
   const toX = (nx: number) => cx + nx * R;
   const toY = (ny: number) => cy - ny * R;
 
+  const qNorm = Array.isArray(diagram.q_norm) && diagram.q_norm.length >= 2 ? diagram.q_norm : [0.745, 0.667];
+  const hNorm = Array.isArray(diagram.h_norm) && diagram.h_norm.length >= 2 ? diagram.h_norm : [0.414, 0.852];
+  const vxNorm = Number.isFinite(diagram.vx_norm) ? diagram.vx_norm : -0.667;
+  const vyNorm = Number.isFinite(diagram.vy_norm) ? diagram.vy_norm : 0.745;
   const px = toX(0);
   const py = toY(-1);
-  const qx = toX(diagram.q_norm[0]);
-  const qy = toY(diagram.q_norm[1]);
-  const hx = toX(diagram.h_norm[0]);
-  const hy = toY(diagram.h_norm[1]);
+  const qx = toX(qNorm[0] ?? 0.745);
+  const qy = toY(qNorm[1] ?? 0.667);
+  const hx = toX(hNorm[0] ?? 0.414);
+  const hy = toY(hNorm[1] ?? 0.852);
 
   // Unit tangent vector at Q pointing upward & left (scaled nicely for arrow display)
-  const vMag = Math.hypot(diagram.vx_norm, diagram.vy_norm) || 1;
+  const vMag = Math.hypot(vxNorm, vyNorm) || 1;
   const vScale = 58;
-  const vEndX = qx + (diagram.vx_norm / vMag) * vScale;
-  const vEndY = qy - (diagram.vy_norm / vMag) * vScale;
+  const vEndX = qx + (vxNorm / vMag) * vScale;
+  const vEndY = qy - (vyNorm / vMag) * vScale;
 
   // Projectile curve path (strictly tangent to circle at Q!)
   const projPath =

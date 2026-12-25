@@ -105,6 +105,27 @@ function sendWorkerRequest(payload, timeoutMs = 90000) {
 // Protect inline LaTeX ($...$), citations ([Source #...]), and specialized A/L Combined Maths terms
 // using [M0] / [T0] bracket placeholders that MADLAD-400 preserves bit-for-bit!
 const SPECIALIZED_TERM_LOCKS = [
+  [/\bfirst\s+principles\b/gi, "මූලික සිද්ධාන්ත (first principles)"],
+  [/\bdifference\s+quotient\b/gi, "වෙනස්වීම් අනුපාතය (difference quotient)"],
+  [/\bbinomial\s+expansion\b/gi, "ද්විපද ප්‍රසාරණය (binomial expansion)"],
+  [/\bcompleting\s+the\s+square\b/gi, "වර්ග පූර්ණ කිරීම (completing the square)"],
+  [/\bquadratic\s+equations?\b/gi, "ද්විඝාත සමීකරණය (quadratic equation)"],
+  [/\bquadratic\s+functions?\b/gi, "ද්විඝාත ශ්‍රිතය (quadratic function)"],
+  [/\bdiscriminants?\b/gi, "විවේචකය (discriminant)"],
+  [/\breal\s+roots?\b/gi, "තාත්වික මූල (real roots)"],
+  [/\btrigonometric\s+substitution\b/gi, "ත්‍රිකෝණමිතික ආදේශය (trigonometric substitution)"],
+  [/\bNewton(?:'s|’s)\s+first\s+law\b/gi, "නිව්ටන්ගේ පළමු නියමය (Newton's first law)"],
+  [/\bNewton(?:'s|’s)\s+second\s+law\b/gi, "නිව්ටන්ගේ දෙවන නියමය (Newton's second law)"],
+  [/\bground\s+reference\s+frame\b|\binertial\s+reference\s+frame\b/gi, "පොළොවට සාපේක්ෂ රාමුව (ground reference frame)"],
+  [/\breference\s+frame\b/gi, "නිර්දේශ රාමුව (reference frame)"],
+  [/\binertia\b/gi, "අවස්ථිතිය (inertia)"],
+  [/\bgradients?\b|\bslopes?\b/gi, "අනුක්‍රමණය (gradient)"],
+  [/\btangent\s+lines?\b/gi, "ස්පර්ශක රේඛාව (tangent line)"],
+  [/\btangents?\b/gi, "ස්පර්ශකය (tangent)"],
+  [/\bsecant\s+lines?\b|\bsecants?\b/gi, "ඡේදකය (secant)"],
+  [/\bparabolas?\b/gi, "පරාවලය (parabola)"],
+  [/\bx-axis\b/gi, "x-අක්ෂය"],
+  [/\by-axis\b/gi, "y-අක්ෂය"],
   [/\bindefinite\s+integrals?\b/gi, "අනිශ්චිත අනුකලනය (indefinite integral)"],
   [/\bdefinite\s+integrals?\b/gi, "නිශ්චිත අනුකලනය (definite integral)"],
   [/\bconstant\s+of\s+integration\b/gi, "අනුකලන නියතය (constant of integration)"],
@@ -115,12 +136,14 @@ const SPECIALIZED_TERM_LOCKS = [
   [/\blocal\s+minimum\b/gi, "ස්ථානීය අවමය (local minimum)"],
   [/\bunit\s+circle\b/gi, "ඒකක වෘත්තය (unit circle)"],
   [/\bcentripetal\s+acceleration\b/gi, "කේන්ද්‍රාභිසාරී ත්වරණය (centripetal acceleration)"],
-  [/\bvertical\s+circle\b/gi, "සිරස් වෘත්තය (vertical circle)"],
+  [/\bcentripetal\s+force\b/gi, "කේන්ද්‍රාභිසාරී බලය (centripetal force)"],
+  [/\bvertical\s+circle\b|\bvertical\s+circular\s+path\b/gi, "සිරස් වෘත්තය (vertical circle)"],
   [/\binextensible\s+string\b/gi, "ඇදිය නොහැකි තන්තුව (inextensible string)"],
   [/\btension\b/gi, "ආතතිය (tension)"],
   [/\bantiderivatives?\b/gi, "ප්‍රතිව්‍යුත්පන්නය (antiderivative)"],
   [/\bdifferentiation\b/gi, "අවකලනය (differentiation)"],
-  [/\bderivatives?\b/gi, "ව්‍යුත්පන්නය (derivative)"],
+  [/\bderivatives?\b/gi, "අවකලජය (derivative)"],
+  [/\bfunctions?\b/gi, "ශ්‍රිතය (function)"],
   [/\bintegrating\b/gi, "අනුකලනය කිරීම"],
   [/\bintegrate\b/gi, "අනුකලනය කරන්න"],
   [/\bintegration\b/gi, "අනුකලනය (integration)"],
@@ -216,16 +239,35 @@ export function applySriLankanMathTerminology(sinhalaText, sourceEnglish = "") {
   if (/\bunit\s+circle\b/.test(en)) {
     s = s.replace(/ඒකක\s+රවුම/g, "ඒකක වෘත්තය");
   }
-  // Remove any accidental "ප්‍රතිපත්තිය" for positive direction
+  // Remove any accidental "ප්‍රතිපත්තිය" for positive direction & guard against animal/hill mistranslations
   if (/\bpositive\b/.test(en)) {
     s = s.replace(/ප්‍රතිපත්තිය/g, "ධන දිශාව");
   }
-
+  if (/\bforce\b/.test(en)) {
+    s = s.replace(/බල්ලෙක්|බළලෙක්/g, "බලයක්");
+  }
+  if (/\bgradient\b|\bslope\b/.test(en)) {
+    s = s.replace(/කඳු(?:වක්|ව)?/g, "අනුක්‍රමණය");
+  }
+  if (/\bfunction\b/.test(en)) {
+    s = s.replace(/කාර්යයන්/g, "ශ්‍රිත").replace(/කාර්යයක්/g, "ශ්‍රිතයක්");
+  }
   return s;
 }
 
 // Pre-lock exact Sri Lankan A/L Sinhala math terms before Sinhala -> English NMT so Qwen3 receives exact math meaning
 const SINHALA_TO_EN_TERM_LOCKS = [
+  [/ද්විඝාත\s+සමීකරණ(?:ය|යක|යක්)?/g, "quadratic equation"],
+  [/විවේචක(?:ය|යක්)?/g, "discriminant"],
+  [/තාත්වික\s+මූල(?:යන්|යක්)?/g, "real roots"],
+  [/වර්ග\s+පූර්ණ\s+කිරීම(?:ේ\s+ක්‍රමය)?/g, "completing the square"],
+  [/මූලික\s+සිද්ධාන්ත/g, "first principles"],
+  [/අනුක්‍රමණ(?:ය|යක්)?/g, "gradient"],
+  [/ස්පර්ශක(?:ය|යක්)?/g, "tangent"],
+  [/ශ්‍රිත(?:ය|යක්|යක)?/g, "function"],
+  [/අවකලජ(?:ය|යක්)?/g, "derivative"],
+  [/අවස්ථිති(?:ය|යක්)?/g, "inertia"],
+  [/සිරස්\s+වෘත්ත(?:ය|යක)?/g, "vertical circle"],
   [/අනිශ්චිත\s+අනුකලන(?:ය|යකදී|යේදී|යක)?/g, "indefinite integral"],
   [/නිශ්චිත\s+අනුකලන(?:ය|යකදී|යේදී|යක)?/g, "definite integral"],
   [/කොටස්\s+අනුකලන(?:ය|යෙන්)?/g, "integration by parts"],

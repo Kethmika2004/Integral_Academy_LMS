@@ -26,7 +26,8 @@ export const SINGLISH_CORE_WORDS = new Set([
   "widihakin", "widiyakin", "widiya", "widiha", "kramayakin", "kramaya", "wena", "pahadili", "pahadiliwa",
   "api", "oya", "oyata", "machan", "ane", "podi", "harida", "haridha", "waradida", "varadida", "waradi",
   "balanna", "pennanna", "penwanna", "adinna", "andina", "liyanna", "hithanne", "dan", "ekka",
-  "udaharanayak", "udaharana",
+  "udaharanayak", "udaharana", "balayak", "issarahata", "thallu", "wisi", "wenawane", "gahuwama", "niyama",
+  "katapadam", "epa", "kochchara", "hadaganna", "mulin", "karapu", "hithenne", "ekapara", "yanakota", "apiwa",
   // Romanized math/physics terms
   "anukalanaya", "anukalana", "anukalaya", "awakanaya", "avakalana", "awakalanaya", "avakalanaya",
   "prastharaya", "prastaraya", "balaya", "garshanaya", "prawegaya", "thwaranaya", "wisthapanaya",
@@ -37,7 +38,7 @@ export const SINGLISH_CORE_WORDS = new Set([
 
 // Words that are distinctly Sri Lankan Singlish even as a single hit (not valid English words)
 const STRONG_SINGLE_SINGLISH_RE =
-  /\b(?:kohomada|kohomda|mokakda|mokadda|therenne+|therenney|terenne|pahadili|karanna|karanne|kiyanna|kiyadenna|puluwanda|waradida|varadida|harida|pennanna|adinna|kalina|anthima|witharak|methanadi|ethakota|thiyenawa|wenawada|unama|widihakin|kramayakin|ketiyen|saralawa|sinhalen|nathuwa|mulinma|yaddi|prashnayak|avakalanaya|awakalanaya|anukalanaya|wisthapanaya|prawegaya|thwaranaya|garshanaya|athathiya)\b/i;
+  /\b(?:kohomada|kohomda|mokakda|mokadda|therenne+|therenney|terenne|pahadili|karanna|karanne|kiyanna|kiyadenna|puluwanda|waradida|varadida|harida|pennanna|adinna|kalina|anthima|witharak|methanadi|ethakota|thiyenawa|wenawada|unama|widihakin|kramayakin|ketiyen|saralawa|sinhalen|nathuwa|mulinma|yaddi|prashnayak|avakalanaya|awakalanaya|anukalanaya|wisthapanaya|prawegaya|thwaranaya|garshanaya|athathiya|balayak|issarahata|thallu|wenawane|gahuwama|katapadam|hadaganna|kochchara|hithenne|ekapara|yanakota)\b/i;
 
 // Normalize natural Sri Lankan Singlish spelling variations (without corrupting LaTeX or math expressions)
 export function normalizeSinglishSpelling(raw) {
@@ -65,6 +66,7 @@ export function normalizeSinglishSpelling(raw) {
     [/\bavakalana(?:ya)?\b|\bawakalana(?:ya)?\b|\bawakanaya\b/gi, "avakalanaya"],
     [/\banukalana(?:ya)?\b|\banukalaya\b/gi, "anukalanaya"],
     [/\bkalin\s+step\b|\bkalina\s+step\b/gi, "kalina step"],
+    [/\bmulin\s+karapu\s+gana\b/gi, "mulin karapu gana"],
     [/\baye\s+kiyanna\b|\bayeth\s+kiyanna\b/gi, "aye kiyanna"],
     [/\bwunama\b|\bunama\b/gi, "unama"],
     [/\bsinhalen\b|\bsinhala\s+walin\b/gi, "sinhala walin"],
@@ -334,7 +336,7 @@ export function recognizeEducationalIntent(prompt, dbSinglishPhrases = []) {
     !hasNewMathExpr &&
     Boolean(explicitLang) &&
     raw.split(/\s+/).filter(Boolean).length <= 18 &&
-    /\b(?:dan|meka|that|this|kalin|kalina|answer|explain|kiyanna|denna|ketiyen|translate|previous)\b|මේක|කලින්|පිළිතුර/i.test(
+    /\b(?:dan|meka|that|this|kalin|kalina|mulin|karapu|gana|answer|explain|kiyanna|denna|ketiyen|translate|previous)\b|මේක|කලින්|පිළිතුර/i.test(
       lower,
     );
 

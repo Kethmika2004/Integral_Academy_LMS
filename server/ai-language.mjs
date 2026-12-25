@@ -120,7 +120,7 @@ export function detectConversationIntent(prompt) {
   // 2. Study coaching / exam preparation chat (no explicit equation to calculate)
   if (
     !/[=<>∫√^²³⁴]|\\int|\\frac|sin|cos|tan|differentiate|integrate\s+[a-z0-9]/i.test(raw) &&
-    /(?:studying for my a\/l|struggling with|what should i learn first|how should i study|study plan|exam tips|preparing for a\/l)/i.test(
+    /(?:studying for my a\/l|struggling with|what should i learn first|how should i study|study plan|exam tips|preparing for a\/l|maths\s+epa\s+wela|ganan\s+hadaganna\s+ba|mama\s+mokakda\s+karanna\s+one|kochchara\s+practice\s+karath)/i.test(
       lower,
     )
   ) {
@@ -145,7 +145,7 @@ export function detectConversationIntent(prompt) {
   // 5. Multi-turn follow-up referencing previous context (including cross-language switches)
   if (
     wordCount <= 20 &&
-    /(?:explain that in|previous answer|in sinhala|sinhala walin|sinhalen|singlish walin|english walin|roman letters walin|wena kramayakin|wena widihakin|kalina step|classify them|change the constant|another method|that step|why did we|more simply|simpler|ketiyen kiyanna)/i.test(
+    /(?:explain that in|previous answer|in sinhala|sinhala walin|sinhalen|singlish walin|english walin|roman letters walin|wena kramayakin|wena widihakin|kalina step|mulin karapu|classify them|change the constant|another method|that step|why did we|more simply|simpler|ketiyen kiyanna)/i.test(
       lower,
     ) &&
     !/[=∫]|\\int/.test(raw)
@@ -192,6 +192,18 @@ export function normalizeSinglishForMath(prompt) {
     [/\b(anatha thalaya|inclined plane eka)\b/gi, "inclined plane"],
     [/\b(lamba prathikriyawa)\b/gi, "normal reaction"],
     [/\b(unit circle ekakin|ekaka wruththayen)\b/gi, "unit circle"],
+    [/\b(issarahata thallu karana balayak thiyenawada)\b/gi, "is there a forward pushing force acting on us"],
+    [/\b(issarahata thallu karana)\b/gi, "pushing forward"],
+    [/\b(issarahata wisi wenawane|issarahata wisi wenawa)\b/gi, "thrown forward"],
+    [/\b(ekapara brake gahuwama|brake gahuwama)\b/gi, "when the bus brakes suddenly"],
+    [/\b(newton ge niyama)\b/gi, "Newton's laws of motion"],
+    [/\b(first principles walin)\b/gi, "from first principles"],
+    [/\b(formula katapadam karanne nathuwa|katapadam karanne nathuwa)\b/gi, "without memorizing the formula"],
+    [/\b(mulin karapu gana)\b/gi, "the problem we just solved earlier"],
+    [/\b(maths epa wela thiyenne|maths epa wela)\b/gi, "feeling discouraged and overwhelmed with maths"],
+    [/\b(kochchara practice karath ganan hadaganna ba)\b/gi, "no matter how much I practice I struggle to solve maths problems"],
+    [/\b(mama mokakda karanna one)\b/gi, "what should I do"],
+    [/\b(balayak|balaya|force eka)\b/gi, "force"],
     [/\b(awakanaya|avakalana|awakalanaya|avakalanaya|derivative eka)\b/gi, "differentiate"],
     [/\b(anukalanaya|anukalana|integral eka)\b/gi, "integrate"],
     [/\b(wisadanna|wisadanne|solve karanna|solve karala denna|mula hoyanna)\b/gi, "solve"],
@@ -264,6 +276,65 @@ export async function findRelevantTeachingExamples(sql, queryText, responseLang 
   } catch {
     return [];
   }
+}
+
+export function buildDirectMultilingualTeacherPrompt({
+  responseLang = "si",
+  educationalIntent = null,
+  verifiedMath = null,
+  diagram = null,
+  glossaryTerms = [],
+  verbosity = "balanced",
+  hintOnly = false,
+  dailyChallengeGuard = false,
+}) {
+  const targetDesc =
+    responseLang === "si"
+      ? "Write naturally in warm, clear Sri Lankan Sinhala Unicode (සිංහල) — NEVER robotic literal translation, NEVER overly formal archaic prose, NEVER Chinese/Telugu/Tamil/Korean/Spanish words."
+      : responseLang === "singlish"
+        ? "Write naturally in Sri Lankan Singlish (Sinhala words in Latin letters mixed naturally with English math terms — NEVER Singaporean Singlish)."
+        : responseLang === "both"
+          ? "Provide a clear natural Sri Lankan Sinhala explanation followed by a concise English summary."
+          : "Write in clear, encouraging English for Sri Lankan G.C.E. A/L Combined Mathematics students.";
+
+  const lines = [
+    "You are Integral AI, an experienced, patient, encouraging Sri Lankan G.C.E. Advanced Level Combined Mathematics teacher.",
+    targetDesc,
+    "Teaching personality: Help the student genuinely understand WHY the mathematics works. Never memorize blindly, never agree automatically with a false premise, avoid repetitive summaries and unnecessary emojis, and respect requested length.",
+    "MANDATORY Official Sri Lankan A/L Terminology (always use these exact Sinhala terms):",
+    "Function = ශ්‍රිතය | Derivative = අවකලජය | Differentiation = අවකලනය | Integration = අනුකලනය | Gradient = අනුක්‍රමණය (NEVER කඳු!) | Tangent = ස්පර්ශකය (note: gradient = tan θ, distinct from angle θ!) | Quadratic equation = ද්විඝාත සමීකරණය | Discriminant = විවේචකය | Real roots = තාත්වික මූල | Force = බලය (NEVER බල්ලෙක්/බළලෙක්!) | Inertia = අවස්ථිතිය | Acceleration = ත්වරණය | Velocity = ප්‍රවේගය | Displacement = විස්ථාපනය | Distance = දුර.",
+    "Math formatting: Use ONLY `$...$` for inline math and `$$...$$` on its own line for display equations. Never wrap math in backticks or `**...**`.",
+  ];
+
+  if (hintOnly || dailyChallengeGuard) {
+    lines.push("STRICT ACADEMIC INTEGRITY MODE: Do NOT reveal or confirm the final numerical/symbolic answer. Give conceptual hints only.");
+  }
+  if (educationalIntent?.misconception) {
+    const m = educationalIntent.misconception;
+    lines.push(`ANTI-SYCOPHANCY: The student's premise is ${m.verdict}. Politely correct it right at the start using this fact: ${responseLang === "si" ? m.fact_si : m.fact_en}`);
+  }
+  if (educationalIntent?.styleFlags?.noFormula) {
+    lines.push("STYLE: Student asked for NO FORMULAS — explain purely through intuition and relatable everyday examples.");
+  }
+  if (educationalIntent?.styleFlags?.concise || verbosity === "concise") {
+    lines.push("STYLE: Keep the explanation concise and focused while preserving all exact coordinates/answers.");
+  }
+  if (diagram && !hintOnly) {
+    lines.push(`INTERACTIVE DIAGRAM ATTACHED ("${diagram.title_si || diagram.title_en}"): An accurate mathematical graph/diagram is ALREADY displayed below your answer. Never say you cannot draw graphs and never output ASCII art — refer to the diagram below naturally.`);
+  }
+  if (verifiedMath?.ok && !hintOnly && !dailyChallengeGuard) {
+    lines.push(`VERIFIED EXACT MATH (SymPy ground truth — NEVER contradict): result = $${verifiedMath.result_latex || verifiedMath.result_str}$ (${verifiedMath.result_str}).`);
+    if (Array.isArray(verifiedMath.stationary_points) && verifiedMath.stationary_points.length > 0) {
+      lines.push(
+        "Verified stationary points (include BOTH x and y coordinates): " +
+          verifiedMath.stationary_points.map((p) => `(${p.x_str}, ${p.y_str}) [${p.kind}]`).join("; "),
+      );
+    }
+  }
+  if (Array.isArray(glossaryTerms) && glossaryTerms.length > 0) {
+    lines.push("Additional syllabus terms: " + glossaryTerms.slice(0, 8).map((g) => `${g.term_en}=${g.term_si}`).join(", "));
+  }
+  return lines.join("\n");
 }
 
 export function buildIntegralAiSystemPrompt({

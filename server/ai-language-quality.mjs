@@ -114,6 +114,18 @@ const BAD_SINHALA_TERM_RULES = [
     fixHint: "Replace 'අධරතාව' with the accurate term 'ත්වරණය' (acceleration).",
   },
   {
+    code: "wrong_term_animal_for_force",
+    re: /බල්ලෙක්|බළලෙක්|බල්ලා|බළලා/g,
+    condition: (txt) => /නිව්ටන්|බලය|අවස්ථිති|බස්|තිරිංග|චලිත|ත්වරණ|ප්‍රවේග/.test(txt),
+    fixHint: "CRITICAL: Never mistranslate Singlish 'balayak' (force) as 'බල්ලෙක්' (dog) or 'බළලෙක්' (cat) — use 'බලයක්' (a force)!",
+  },
+  {
+    code: "wrong_term_kandu_for_gradient",
+    re: /කඳු(?:ව|වක්|වල)?/g,
+    condition: (txt) => /අවකල|වක්‍ර|ස්පර්ශක|ප්‍රස්තාර|අනුක්‍රමණ|x\^2|2x/.test(txt),
+    fixHint: "Never translate mathematical 'gradient/slope' as 'කඳු' (mountains) — use 'අනුක්‍රමණය' (gradient).",
+  },
+  {
     code: "foreign_european_word_leak",
     re: /\b(?:bienvenidos|perfectamente|hola|gracias|por\s+favor|bonjour|merci|danke)\b/gi,
     condition: () => true,

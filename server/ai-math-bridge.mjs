@@ -714,6 +714,16 @@ export async function computeStructuredMathTools(
     } else if (/velocity.?time\s+graph|ප්‍රවේග.*කාල.*ප්‍රස්තාර/i.test(raw) && /negative|ඍණ|area|වර්ගඵල/i.test(raw)) {
       // Conceptual velocity-time negative area illustration matches v(t) = 2 - t signed area perfectly!
       diagram = buildVelocityDiagram(hintOnly ? "positive" : "both", lang === "si" ? "si" : "en");
+    } else if (/vertical\s+circ|සිරස්\s+වෘත්ත/i.test(raw) && /string|තන්තු|tension|ආතති|leave|වෙන්|path|මාර්ග/i.test(raw)) {
+      // Exact SymPy-computed vertical circle separation diagram (taut arc -> T=0 separation -> tangent parabolic projectile)
+      const vcRes = await runSympyWorker({ op: "mechanics_vertical_circle", u_factor: "2" }, 15000);
+      if (vcRes?.ok && vcRes.diagram) {
+        diagram = {
+          ...vcRes.diagram,
+          title_en: "Vertical Circular Motion: Tension T = 0 & Tangential Separation",
+          title_si: "සිරස් වෘත්ත චලිතය: ආතතිය T = 0 වී ස්පර්ශක දිශාවට වෙන්වීම",
+        };
+      }
     } else {
       // Determine actual curve(s) to plot from current prompt OR conversation context
       const curvesToPlot = [];
@@ -721,6 +731,18 @@ export async function computeStructuredMathTools(
         for (const fn of promptFns.slice(0, 3)) {
           curvesToPlot.push({ label: fn.label, expr: fn.expr });
         }
+      } else if (/discriminant|විවේචක|ද්විඝාත.*තාත්වික\s+මූල|quadratic.*no\s+real\s+roots/i.test(raw)) {
+        // Show BOTH upward (a > 0) and downward (a < 0) parabolas with Δ < 0 never crossing the x-axis!
+        curvesToPlot.push(
+          { label: "y = x² + 1 (a > 0, Δ = -4 < 0)", expr: "x**2 + 1" },
+          { label: "y = -x² - 1 (a < 0, Δ = -4 < 0)", expr: "-x**2 - 1" },
+        );
+      } else if (/x(?:\^2|²)/i.test(raw) && /first\s+principles|derivative|අවකලන|2x/i.test(lower)) {
+        // First-principles derivative of y = x² showing curve + tangent line at (1, 1) with gradient 2
+        curvesToPlot.push(
+          { label: "y = x²", expr: "x**2" },
+          { label: "Tangent at (1, 1): y = 2x - 1 (gradient = 2)", expr: "2*x - 1" },
+        );
       } else if (ctx.currentFunction) {
         curvesToPlot.push({
           label: ctx.currentFunction.label || `f(x) = ${ctx.currentFunction.expr}`,
