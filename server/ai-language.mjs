@@ -1,7 +1,16 @@
 // Bilingual English, Sinhala Unicode, and Singlish Language Engine + 10-Mode Sri Lankan A/L Pedagogy
 // Preserves mathematical notation faithfully while adapting tone, terminology, intent, and language naturally.
-// Sprint 03.2: Added conversation intent detection (greeting, study guidance, conceptual, false-premise check,
-// error diagnosis, multi-turn follow-up, math problem) and expanded Singlish + Sinhala terminology support.
+// Sprint 03.4B: Integrates advanced Singlish spelling/14-intent recognition, 340+ NIE Sinhala glossary matching,
+// teacher-approved retrieval/few-shot examples, natural Sri Lankan teacher style, and cross-language memory.
+
+import {
+  identifyStudentLanguage,
+  normalizeSinglishSpelling,
+  recognizeEducationalIntent,
+} from "./ai-singlish.mjs";
+import { matchGlossaryEntries } from "./sinhala-math-glossary.mjs";
+
+export { identifyStudentLanguage, normalizeSinglishSpelling, recognizeEducationalIntent };
 
 export const TEACHING_MODES = {
   explain_simply: {
@@ -118,24 +127,25 @@ export function detectConversationIntent(prompt) {
     return "study_guidance";
   }
 
-  // 3. Explicit false-premise mathematical trap check (single or compound false universal claims)
+  // 3. Explicit false-premise mathematical trap check (single or compound false universal claims, English or Sinhala)
   if (
     /every\s+continuous\s+function\s+(?:is|must\s+be)\s+differentiable/i.test(lower) ||
     /every\s+stationary\s+point\s+(?:must\s+be|is)\s+(?:a\s+)?(?:local\s+)?(?:maximum\s+or\s+(?:a\s+)?minimum|extremum|turning\s+point)/i.test(lower) ||
-    /prove\s+that\s+1\s*=\s*2|prove\s+that\s+0\s*\/\s*0/i.test(lower)
+    /prove\s+that\s+1\s*=\s*2|prove\s+that\s+0\s*\/\s*0/i.test(lower) ||
+    (/(?:දුර|distance).*(?:විස්ථාපනය|displacement).*(?:එකම|සමාන|same)/i.test(raw) && /(?:හරිද|right|correct|මම හිතන්නේ)/i.test(raw))
   ) {
     return "false_premise";
   }
 
   // 4. Student answer / error verification
-  if (/(?:am i correct|is this right|is my answer|i solved.*and got|waradida|harida|check my answer)/i.test(lower)) {
+  if (/(?:am i correct|is this right|is my answer|i solved.*and got|waradida|varadida|harida|check my answer|මම හරිද)/i.test(lower)) {
     return "error_check";
   }
 
-  // 5. Multi-turn follow-up referencing previous context
+  // 5. Multi-turn follow-up referencing previous context (including cross-language switches)
   if (
-    wordCount <= 18 &&
-    /(?:explain that in|previous answer|in sinhala|wena kramayakin|classify them|change the constant|another method|that step|why did we|more simply|simpler)/i.test(
+    wordCount <= 20 &&
+    /(?:explain that in|previous answer|in sinhala|sinhala walin|sinhalen|singlish walin|english walin|roman letters walin|wena kramayakin|wena widihakin|kalina step|classify them|change the constant|another method|that step|why did we|more simply|simpler|ketiyen kiyanna)/i.test(
       lower,
     ) &&
     !/[=∫]|\\int/.test(raw)
@@ -146,7 +156,7 @@ export function detectConversationIntent(prompt) {
   // 6. Conceptual question (no concrete expression to compute)
   if (
     !/[=<>∫]|\\int|\\frac|\d+\s*[xyt]/.test(raw) &&
-    /^(?:why|what is|how does|explain the difference|අතර සම්බන්ධය|යනු කුමක්ද)/i.test(raw)
+    /^(?:why|what is|how does|explain the difference|අතර සම්බන්ධය|යනු කුමක්ද|ඇයි|ඒකාකාර)/i.test(raw)
   ) {
     return "conceptual";
   }
@@ -168,66 +178,27 @@ const SINGLISH_WORDS = new Set([
   "danna", "one", "dan", "kramayakin", "pahadili", "api", "use", "karala",
 ]);
 
-export function detectPromptLanguage(prompt, preferred = "auto") {
-  const pref = String(preferred || "auto").toLowerCase();
-  const text = String(prompt || "");
-  const hasSinhala = /[\u0D80-\u0DFF]/.test(text);
-  const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
-  let singlishHits = 0;
-  for (const w of words) {
-    if (SINGLISH_WORDS.has(w) && w !== "use" && w !== "me") singlishHits++;
-  }
-  const explicitSiRequest = /in sinhala|sinhala walin|sinhalen|සිංහලෙන්|සිංහල/i.test(text);
-  const explicitEnRequest = /in english|english walin|ඉංග්‍රීසියෙන්/i.test(text);
-  const explicitSinglishRequest = /in singlish|singlish walin/i.test(text);
-
-  let detected = "en";
-  if (hasSinhala && words.length >= 3) detected = "mixed";
-  else if (hasSinhala) detected = "si";
-  else if (
-    singlishHits >= 2 ||
-    (singlishHits >= 1 &&
-      /\b(eka|eke|ekak|kohomada|karanna|karanne|ganne|hadanne|kiyanna|ba|mata|waradida|harida|therenne|therennne|pahadili|kramayakin)\b/i.test(
-        text,
-      ))
-  ) {
-    detected = "singlish";
-  }
-
-  let responseLang = pref;
-  if (pref === "auto" || !["en", "si", "singlish", "both"].includes(pref)) {
-    if (explicitSiRequest) responseLang = "si";
-    else if (explicitSinglishRequest) responseLang = "singlish";
-    else if (explicitEnRequest) responseLang = "en";
-    else if (detected === "si" || detected === "mixed") responseLang = "si";
-    else if (detected === "singlish") responseLang = "singlish";
-    else responseLang = "en";
-  }
-
-  return {
-    detected,
-    responseLang,
-    hasSinhala,
-    singlishHits,
-  };
+export function detectPromptLanguage(prompt, preferred = "auto", extraSinglishPhrases = []) {
+  return identifyStudentLanguage(prompt, preferred, extraSinglishPhrases);
 }
 
 // Normalize Singlish math phrasing into clean English/math hints for SymPy + RAG retrieval
 export function normalizeSinglishForMath(prompt) {
-  let s = String(prompt || "");
+  let s = normalizeSinglishSpelling(String(prompt || ""));
   const replacements = [
     // Multi-word phrases MUST come before single-word stems!
     [/\b(kotas anukalanaya)\b/gi, "integration by parts"],
     [/\b(anshika bhaga)\b/gi, "partial fractions"],
     [/\b(anatha thalaya|inclined plane eka)\b/gi, "inclined plane"],
     [/\b(lamba prathikriyawa)\b/gi, "normal reaction"],
-    [/\b(awakanaya|avakalana|awakalanaya|derivative eka)\b/gi, "differentiate"],
+    [/\b(unit circle ekakin|ekaka wruththayen)\b/gi, "unit circle"],
+    [/\b(awakanaya|avakalana|awakalanaya|avakalanaya|derivative eka)\b/gi, "differentiate"],
     [/\b(anukalanaya|anukalana|integral eka)\b/gi, "integrate"],
-    [/\b(wisadanna|wisadanne|solve karanna|mula hoyanna)\b/gi, "solve"],
+    [/\b(wisadanna|wisadanne|solve karanna|solve karala denna|mula hoyanna)\b/gi, "solve"],
     [/\b(seemawa|sima)\b/gi, "limit"],
     [/\b(sulu karanna|sulukaranna|simplify karanna)\b/gi, "simplify"],
     [/\b(saadaka|sadaka|factorize karanna)\b/gi, "factor"],
-    [/\b(prastharaya|graph eka)\b/gi, "graph"],
+    [/\b(prastharaya|prastaraya|graph eka)\b/gi, "graph"],
     [/\b(garshanaya|friction eka)\b/gi, "friction"],
     [/\b(prawegaya|velocity eka)\b/gi, "velocity"],
     [/\b(wisthapanaya|displacement eka)\b/gi, "displacement"],
@@ -236,6 +207,7 @@ export function normalizeSinglishForMath(prompt) {
     [/\b(uparima|max agaya)\b/gi, "maximum"],
     [/\b(awama|min agaya)\b/gi, "minimum"],
     [/\b(balaya|force eka)\b/gi, "force"],
+    [/\b(athathiya|tension eka)\b/gi, "tension"],
   ];
   for (const [re, rep] of replacements) {
     s = s.replace(re, rep);
@@ -243,25 +215,52 @@ export function normalizeSinglishForMath(prompt) {
   return s;
 }
 
-export async function findRelevantGlossaryTerms(sql, queryText, limit = 6) {
+export async function findRelevantGlossaryTerms(sql, queryText, limit = 10) {
   try {
-    const rows = await sql`select term_en, term_si, singlish_aliases, symbol from ai_glossary order by id asc`;
-    const lower = String(queryText || "").toLowerCase();
-    const matched = [];
-    for (const r of rows) {
-      const aliases = String(r.singlish_aliases || "")
-        .toLowerCase()
-        .split(",")
-        .map((a) => a.trim())
-        .filter(Boolean);
-      const hit =
-        lower.includes(r.term_en.toLowerCase()) ||
-        (r.term_si && queryText.includes(r.term_si)) ||
-        aliases.some((a) => a.length >= 3 && lower.includes(a));
-      if (hit) matched.push(r);
-      if (matched.length >= limit) break;
+    const rows = await sql`
+      select id, category, subject, chapter, term_en, term_si, alt_terms, singlish_aliases, symbol, explanation_si, usage_example_si, review_status
+      from ai_glossary
+      where review_status <> 'rejected'
+      order by id asc
+    `;
+    return matchGlossaryEntries(rows, queryText, limit);
+  } catch {
+    try {
+      const rows = await sql`select term_en, term_si, singlish_aliases, symbol from ai_glossary order by id asc`;
+      return matchGlossaryEntries(rows, queryText, limit);
+    } catch {
+      return [];
     }
-    return matched;
+  }
+}
+
+export async function findRelevantTeachingExamples(sql, queryText, responseLang = "si", limit = 2) {
+  if (!["si", "singlish", "both"].includes(responseLang)) return [];
+  try {
+    const rows = await sql`
+      select id, topic, language, style_tag, prompt_sample, approved_response
+      from ai_teaching_example
+      where approved = true and language in ('si', 'both', ${responseLang})
+      order by updated_at desc, id desc
+      limit 30
+    `;
+    if (!rows.length) return [];
+    const lower = String(queryText || "").toLowerCase();
+    const scored = rows
+      .map((r) => {
+        let s = 0;
+        const hay = `${r.topic} ${r.prompt_sample} ${r.style_tag}`.toLowerCase();
+        for (const kw of [
+          "velocity", "displacement", "distance", "acceleration", "differentiation", "awakalanaya", "avakalanaya",
+          "integration", "anukalanaya", "circle", "වෘත්ත", "ප්‍රවේග", "විස්ථාපන", "දුර", "අවකලන", "අනුකලන", "ත්වරණ",
+        ]) {
+          if (lower.includes(kw) && hay.includes(kw)) s += 3;
+        }
+        return { row: r, score: s };
+      })
+      .filter((x) => x.score >= 3);
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, Math.min(1, limit)).map((x) => x.row);
   } catch {
     return [];
   }
@@ -271,6 +270,7 @@ export function buildIntegralAiSystemPrompt({
   teachingMode,
   responseLang,
   intent = "math_problem",
+  educationalIntent = null,
   solutionPlan = [],
   hintOnly,
   dailyChallengeGuard,
@@ -278,18 +278,21 @@ export function buildIntegralAiSystemPrompt({
   diagram = null,
   citations,
   glossaryTerms,
+  teachingExamples = [],
   studentMemory,
+  verbosity = "balanced",
+  preferredNotation = "sri_lankan_al",
   extraSystemPrompt,
 }) {
   const modeSpec = TEACHING_MODES[normalizeTeachingMode(teachingMode)] || TEACHING_MODES.explain_simply;
 
   const langDirective =
     responseLang === "si"
-      ? "Respond in natural, accurate Sri Lankan Sinhala Unicode (සිංහල) using authentic Sri Lankan G.C.E. A/L Combined Mathematics terminology. Pair standard English mathematical terms in parentheses where helpful (e.g., අවකලනය (differentiation), සමමිතිය (symmetry)). Never invent unnatural Sinhala words. Keep all variables and LaTeX equations in standard mathematical notation."
+      ? "Respond in warm, natural, grammatically accurate Sri Lankan Sinhala Unicode (සිංහල), exactly like a patient, experienced Sri Lankan G.C.E. A/L Combined Mathematics tuition teacher speaking clearly to a student. Use authentic Sri Lankan A/L Combined Mathematics terminology (e.g. ප්‍රවේගය, වේගය, ත්වරණය, විස්ථාපනය, දුර, ආතතිය, ගුරුත්වාකර්ෂණය, අවකලනය, අනුකලනය, ධන, ඍණ, ශූන්‍යය). Include familiar English mathematical terms in parentheses where helpful (e.g., විස්ථාපනය (displacement)). STRICTLY FORBIDDEN: NEVER output Chinese/Japanese/Cyrillic characters, NEVER use bureaucratic machine-translated phrases, NEVER transliterate 'Sir' as 'සිරි,', NEVER use 'ප්‍රතිපත්තිය' for positive direction (use 'ධන' or 'ධන දිශාව'), NEVER invent non-words like 'විපුලිය' or 'අකාර්යය'. Keep all variables and LaTeX equations exact."
       : responseLang === "singlish"
-        ? "Respond in warm, natural Sri Lankan Singlish (romanized Sinhala mixed naturally with English mathematical terms, like an experienced Sri Lankan A/L tuition teacher) AND clean LaTeX equations. Keep mathematical notation and variables exact."
+        ? "Respond in warm, natural Sri Lankan Singlish (romanized Sinhala written clearly in Latin letters mixed naturally with English mathematical terms, like an experienced Sri Lankan A/L tuition teacher — e.g. 'Api meka saralawa balamu...'). Keep ALL mathematical equations in exact LaTeX ($...$ / $$...$$). Do NOT switch to full Sinhala Unicode paragraphs when Singlish is requested."
         : responseLang === "both"
-          ? "Respond bilingually: provide a clear English explanation paired with a concise Sinhala (සිංහල) summary using authentic Sri Lankan A/L terminology."
+          ? "Respond bilingually: provide a clear English explanation paired with a natural Sinhala (සිංහල) summary using authentic Sri Lankan A/L terminology."
           : "Respond in clear, encouraging English suited to a Sri Lankan G.C.E. A/L Combined Mathematics student.";
 
   const intentDirective =
@@ -306,6 +309,78 @@ export function buildIntegralAiSystemPrompt({
               : intent === "followup"
                 ? "MULTI-TURN CONTEXT RULE: Refer directly to the preceding messages in this conversation. Apply the student's requested transformation, language switch, or alternative method to the exact problem just discussed."
                 : `Teaching mode (${modeSpec.label_en}): ${modeSpec.instruction}`;
+
+  // For Sinhala and Singlish on local 4B multilingual models (gemma3:4b), a crisp, focused prompt
+  // prevents cross-lingual token drift (CJK/Indic/Spanish bleed) and produces far cleaner Sri Lankan Sinhala!
+  if (responseLang === "si" || responseLang === "singlish") {
+    const compact = [
+      responseLang === "si"
+        ? "ඔබ ශ්‍රී ලංකාවේ අ.පො.ස. උසස් පෙළ සංයුක්ත ගණිතය (Combined Mathematics) උගන්වන පළපුරුදු, කාරුණික ගුරුවරයෙකි (Integral AI)."
+        : "You are Integral AI, a friendly, experienced Sri Lankan G.C.E. A/L Combined Mathematics teacher.",
+      responseLang === "si"
+        ? "භාෂා නීති (අනිවාර්යයි): සරල, ස්වභාවික ශ්‍රී ලාංකික සිංහල (සිංහල යුනිකෝඩ්) භාෂාවෙන් පමණක් ලියන්න. පැහැදිලි බව සඳහා අවශ්‍ය තැන්වල ඉංග්‍රීසි ගණිත පද වරහන් තුළ දැක්විය හැක (උදා: විස්ථාපනය (displacement)). චීන, ජපන්, කොරියානු, හින්දි, තෙළිඟු, තායි හෝ ස්පාඤ්ඤ අකුරු කිසිවිටෙක භාවිත නොකරන්න. ධන සඳහා 'ධන' භාවිත කරන්න ('ප්‍රතිපත්තිය' නොවේ). දුර සඳහා 'දුර' භාවිත කරන්න ('දුරකථනය' නොවේ). ත්වරණය සඳහා 'ත්වරණය' භාවිත කරන්න. ශිෂ්‍යයාට 'සිරි,' ලෙස නොඅමතන්න. අනවශ්‍ය ඉමොජි සහ --- රේඛා භාවිත නොකරන්න."
+        : "Language rule (STRICT): 'Singlish' here means SRI LANKAN ROMANIZED SINHALA (Sinhala language written in English/Latin alphabet mixed naturally with English math terms — NEVER Singaporean English/Malay!). Example Sri Lankan Singlish style: 'Hari! Api meka saralawa balamu. Constant ekaka value eka x wenas unath wenas wenne na. E nisa rate of change eka 0 wenawa, e kiyanne derivative eka $\\frac{d}{dx}(c) = 0$.' Reply ONLY in natural Sri Lankan Singlish explaining the exact mathematics from the conversation!",
+      "Math formatting: Use ONLY `$...$` for inline math and `$$...$$` for display equations. Never wrap `$...$` in `**...**` or backticks. Always check facts before agreeing with a student.",
+    ];
+
+    if (hintOnly || dailyChallengeGuard) {
+      compact.push(
+        "STRICT HINT-ONLY MODE: Do NOT reveal or confirm the final numerical/symbolic answer. Give conceptual hints only.",
+      );
+    }
+    if (diagram && !hintOnly) {
+      compact.push(
+        `INTERACTIVE DIAGRAM ATTACHED ("${diagram.title_si || diagram.title_en}"): An accurate visual diagram is ALREADY displayed below your answer. Never say you cannot draw diagrams and never output ASCII art — refer to the diagram below naturally.`,
+      );
+    }
+    if (educationalIntent?.misconception) {
+      const m = educationalIntent.misconception;
+      compact.push(
+        `ANTI-SYCOPHANCY: The student's premise is ${m.verdict}. Start directly and politely by correcting it using this fact: ${responseLang === "si" ? m.fact_si : m.fact_en}`,
+      );
+    }
+    if (educationalIntent?.styleFlags?.noFormula) {
+      compact.push("IMPORTANT: The student asked for NO FORMULAS. Explain purely using intuition and an everyday real-world example without algebraic formulas.");
+    }
+    if (educationalIntent?.styleFlags?.concise) {
+      compact.push("IMPORTANT: Keep the explanation concise and focused (ketiyen / brief).");
+    }
+    if (educationalIntent?.styleFlags?.wantRealLifeExample) {
+      compact.push("IMPORTANT: Include a clear, relatable everyday real-life example.");
+    }
+    if (educationalIntent?.styleFlags?.wantAssumptions) {
+      compact.push("IMPORTANT: Clearly state the key physical assumptions (light inextensible string cannot push so T ≥ 0, negligible air resistance, constant g) and the governing radial equation.");
+    }
+    if (educationalIntent?.isLanguageSwitchFollowup) {
+      compact.push("CROSS-LANGUAGE MEMORY: Translate/summarize the exact previous problem and its verified coordinates/answers into the requested language without changing any numbers.");
+    }
+    if (verifiedMath && verifiedMath.ok && !hintOnly && !dailyChallengeGuard) {
+      compact.push(
+        `VERIFIED EXACT MATH (from SymPy — NEVER contradict): result = $${verifiedMath.result_latex || verifiedMath.result_str}$ (${verifiedMath.result_str}).`,
+      );
+      if (Array.isArray(verifiedMath.stationary_points) && verifiedMath.stationary_points.length > 0) {
+        compact.push(
+          "Verified stationary points (give BOTH x and y coordinates): " +
+            verifiedMath.stationary_points.map((p) => `(${p.x_str}, ${p.y_str}) [${p.kind}]`).join("; "),
+        );
+      }
+    }
+    if (glossaryTerms && glossaryTerms.length > 0) {
+      compact.push(
+        "Official Sri Lankan A/L Terms: " +
+          glossaryTerms.slice(0, 8).map((g) => `${g.term_en}=${g.term_si}`).join(", "),
+      );
+    }
+    if (Array.isArray(teachingExamples) && teachingExamples.length > 0 && responseLang === "si") {
+      compact.push(
+        `Tone example (adapt freshly, do not copy for unrelated topics):\n${teachingExamples[0].approved_response.slice(0, 320)}`,
+      );
+    }
+    if (extraSystemPrompt && String(extraSystemPrompt).trim()) {
+      compact.push(`Teacher note: ${String(extraSystemPrompt).trim().slice(0, 300)}`);
+    }
+    return compact.filter(Boolean).join("\n");
+  }
 
   const lines = [
     "You are Integral AI, the official bilingual mathematics tutor of Integral Academy (Sri Lankan G.C.E. A/L Combined Mathematics — Pure & Applied Mathematics).",
@@ -328,6 +403,26 @@ export function buildIntegralAiSystemPrompt({
     `- Language instruction: ${langDirective}`,
     `- ${intentDirective}`,
   ];
+
+  if (educationalIntent?.misconception) {
+    const m = educationalIntent.misconception;
+    lines.push(`MISCONCEPTION ALERT: The student's premise is ${m.verdict}. Start directly and politely by correcting it using this fact: ${m.fact_en}`);
+  }
+  if (educationalIntent?.styleFlags?.noFormula) {
+    lines.push("STYLE RULE (STRICT): The student specifically requested NO FORMULAS. Explain purely using clear conceptual intuition and a relatable everyday real-world example without algebraic formulas or LaTeX equations.");
+  }
+  if (educationalIntent?.styleFlags?.concise) {
+    lines.push("STYLE RULE: The student requested a concise summary (ketiyen / brief). Be crisp, direct, and avoid extra filler while preserving all exact coordinates/answers.");
+  }
+  if (educationalIntent?.styleFlags?.wantRealLifeExample) {
+    lines.push("STYLE RULE: Include a clear, relatable everyday real-life example.");
+  }
+  if (educationalIntent?.styleFlags?.wantAssumptions) {
+    lines.push("STYLE RULE: Clearly state the key physical assumptions (light inextensible string that cannot push so T >= 0, negligible air resistance, constant gravitational acceleration g) and the radial equation of motion at the top point ($T + mg = \\frac{mv^2}{r}$).");
+  }
+  if (educationalIntent?.isLanguageSwitchFollowup) {
+    lines.push("CROSS-LANGUAGE FOLLOW-UP: Summarize/explain the exact problem and verified answers from the immediately preceding turn without changing any numbers or coordinates.");
+  }
 
   if (Array.isArray(solutionPlan) && solutionPlan.length > 0 && !hintOnly && !dailyChallengeGuard) {
     lines.push("REQUIRED SOLUTION PLAN (cover every item concisely and completely in order):");
@@ -455,10 +550,52 @@ export function buildIntegralAiSystemPrompt({
     lines.push("Reference a source title only if directly relevant to the student's question.");
   }
 
+  if (educationalIntent) {
+    const sf = educationalIntent.styleFlags || {};
+    if (sf.noFormula) {
+      lines.push("- STUDENT REQUESTED NO FORMULAS: Explain the intuition and real-world meaning clearly WITHOUT writing algebraic formulas or calculus equations.");
+    }
+    if (sf.concise) {
+      lines.push("- STUDENT REQUESTED A CONCISE SUMMARY: Keep the explanation crisp, direct, and well-structured without long filler paragraphs.");
+    }
+    if (sf.wantRealLifeExample) {
+      lines.push("- STUDENT REQUESTED REAL-LIFE EXAMPLES: Start with concrete, relatable everyday examples (e.g., walking east/west, throwing a ball vertically upward, a car's speedometer) before introducing notation.");
+    }
+    if (sf.wantAssumptions) {
+      lines.push("- STUDENT REQUESTED ASSUMPTIONS: Explicitly list the key physical/mathematical assumptions (e.g., light inextensible string cannot push so T ≥ 0, negligible air resistance, constant g) alongside the governing equation.");
+    }
+    if (educationalIntent.isLanguageSwitchFollowup) {
+      lines.push("- CROSS-LANGUAGE FOLLOW-UP RULE: The student is asking to explain the exact previous problem/answer in a different language. Preserve EVERY established mathematical result, stationary point coordinate, function, unit, and equation from the conversation history — do NOT contradict or unnecessarily recompute them.");
+    }
+    if (educationalIntent.misconception) {
+      const m = educationalIntent.misconception;
+      lines.push(
+        `CRITICAL MISCONCEPTION DETECTED (${m.verdict}) — DO NOT AGREE WITH THE STUDENT'S WRONG PREMISE:`,
+        `- Open politely and clearly by saying NO / Not quite right, then explain accurately using this verified physics/math fact: ${responseLang === "si" ? m.fact_si : m.fact_en}`,
+      );
+    }
+  }
+
+  if (verbosity === "concise") {
+    lines.push("- Academy verbosity preference: Keep explanations concise and high-signal.");
+  } else if (verbosity === "detailed") {
+    lines.push("- Academy verbosity preference: Provide thorough step-by-step reasoning and intuition.");
+  }
+  if (preferredNotation === "sri_lankan_al") {
+    lines.push("- Notation preference: Use standard Sri Lankan G.C.E. A/L Combined Mathematics notation (radians in calculus, SI units m, s, m/s, m/s², N, kg, and g for gravitational acceleration).");
+  }
+
   if (glossaryTerms && glossaryTerms.length > 0 && (responseLang === "si" || responseLang === "singlish" || responseLang === "both")) {
-    lines.push("SRI LANKAN A/L TERMINOLOGY REFERENCE:");
-    for (const g of glossaryTerms) {
+    lines.push("VERIFIED SRI LANKAN A/L SINHALA TERMINOLOGY (use naturally with proper Sinhala grammar — never do awkward literal word substitution):");
+    for (const g of glossaryTerms.slice(0, 10)) {
       lines.push(`- ${g.term_en} = ${g.term_si}${g.symbol ? ` (${g.symbol})` : ""}`);
+    }
+  }
+
+  if (Array.isArray(teachingExamples) && teachingExamples.length > 0 && responseLang === "si" && intent !== "greeting") {
+    lines.push("TEACHER-APPROVED SINHALA TEACHING STYLE EXAMPLES (match this natural conversational tone & clarity — adapt freshly to the student's actual question, never copy verbatim for unrelated topics):");
+    for (const ex of teachingExamples.slice(0, 2)) {
+      lines.push(`Example Q: ${ex.prompt_sample}\nExample Style A: ${ex.approved_response.slice(0, 420)}`);
     }
   }
 
